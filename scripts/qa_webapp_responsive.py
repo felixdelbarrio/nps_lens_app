@@ -58,9 +58,11 @@ def assert_no_overflow(page, width, route):
         ),
     )
     if width <= 780:
-        overflowing = page.evaluate("""[...document.querySelectorAll('.record-table-shell,.record-table,.chart,.plotly-graph,.hero-banner,.spotlight-card,.metric-card,.main-nav,.nav-button')]
+        overflowing = page.evaluate(
+            """[...document.querySelectorAll('.record-table-shell,.record-table,.chart,.plotly-graph,.hero-banner,.spotlight-card,.metric-card,.main-nav,.nav-button')]
             .filter(e=>e.getClientRects().length && e.scrollWidth>e.clientWidth+2)
-            .map(e=>[e.className,e.clientWidth,e.scrollWidth])""")
+            .map(e=>[e.className,e.clientWidth,e.scrollWidth])"""
+        )
         assert not overflowing, (width, route, overflowing)
 
 
@@ -74,23 +76,68 @@ CATEGORIES = [
 ]
 BAR = {
     "data": [{"type": "bar", "orientation": "h", "x": [2, 4, 6, 8, 10, 12], "y": CATEGORIES}],
-    "layout": {"width": 1100, "height": 360, "showlegend": False,
-               "xaxis": {"title": {"text": "Comentarios del grupo seleccionado (n)"}},
-               "yaxis": {"categoryorder": "array", "categoryarray": CATEGORIES}},
+    "layout": {
+        "width": 1100,
+        "height": 360,
+        "showlegend": False,
+        "xaxis": {"title": {"text": "Comentarios del grupo seleccionado (n)"}},
+        "yaxis": {"categoryorder": "array", "categoryarray": CATEGORIES},
+    },
 }
 LINE = {
     "data": [
-        {"type": "scatter", "mode": "lines+markers", "name": "NPS clásico", "x": ["2026-11-01", "2026-11-15", "2026-11-30"], "y": [12, 35, 38]},
-        {"type": "scatter", "mode": "lines+markers", "name": "% detractores", "x": ["2026-11-01", "2026-11-15", "2026-11-30"], "y": [28, 22, 18], "yaxis": "y2"},
+        {
+            "type": "scatter",
+            "mode": "lines+markers",
+            "name": "NPS clásico",
+            "x": ["2026-11-01", "2026-11-15", "2026-11-30"],
+            "y": [12, 35, 38],
+        },
+        {
+            "type": "scatter",
+            "mode": "lines+markers",
+            "name": "% detractores",
+            "x": ["2026-11-01", "2026-11-15", "2026-11-30"],
+            "y": [28, 22, 18],
+            "yaxis": "y2",
+        },
     ],
-    "layout": {"width": 960, "height": 320, "xaxis": {"type": "date", "title": "Día"},
-               "yaxis": {"title": "NPS clásico (pp)"}, "yaxis2": {"title": "% detractores", "overlaying": "y", "side": "right"}, "legend": {"orientation": "h", "y": 1.18}},
+    "layout": {
+        "width": 960,
+        "height": 320,
+        "xaxis": {"type": "date", "title": "Día"},
+        "yaxis": {"title": "NPS clásico (pp)"},
+        "yaxis2": {"title": "% detractores", "overlaying": "y", "side": "right"},
+        "legend": {"orientation": "h", "y": 1.18},
+    },
 }
 HEATMAP = {
-    "data": [{"type": "heatmap", "x": ["Alta de usuarios", "Transferencias", "Documentación", "Autorizaciones"], "y": CATEGORIES, "z": [[1, 2, 3, 4]] * len(CATEGORIES), "coloraxis": "coloraxis"}],
-    "layout": {"width": 1100, "height": 420, "showlegend": False, "xaxis": {"title": "Subpalanca"}, "yaxis": {"title": "Palanca"}, "coloraxis": {"cmin": 0, "cmax": 10, "colorbar": {"title": "Score", "tickvals": [0, 2, 6, 8, 10]}}},
+    "data": [
+        {
+            "type": "heatmap",
+            "x": ["Alta de usuarios", "Transferencias", "Documentación", "Autorizaciones"],
+            "y": CATEGORIES,
+            "z": [[1, 2, 3, 4]] * len(CATEGORIES),
+            "coloraxis": "coloraxis",
+        }
+    ],
+    "layout": {
+        "width": 1100,
+        "height": 420,
+        "showlegend": False,
+        "xaxis": {"title": "Subpalanca"},
+        "yaxis": {"title": "Palanca"},
+        "coloraxis": {
+            "cmin": 0,
+            "cmax": 10,
+            "colorbar": {"title": "Score", "tickvals": [0, 2, 6, 8, 10]},
+        },
+    },
 }
-LONG_TEXT = "Comentario sintético con una explicación completa y un identificador largo: " + "ABCDEFGHIJ" * 12
+LONG_TEXT = (
+    "Comentario sintético con una explicación completa y un identificador largo: "
+    + "ABCDEFGHIJ" * 12
+)
 
 FIXTURE = {
     "generated_at": "2026-11-30T12:00:00Z",
@@ -100,8 +147,17 @@ FIXTURE = {
         "dashboard": {
             "context_label": "Noviembre 2026",
             "kpis": {"comments": 20, "classic_nps": 35},
-            "overview": {"period_aggregates_figure": LINE, "daily_kpis_figure": LINE, "daily_mix_figure": LINE, "daily_volume_mix_figure": LINE},
-            "cohorts": {"figure": HEATMAP, "row_dimension": "Palanca", "column_dimension": "Subpalanca"},
+            "overview": {
+                "period_aggregates_figure": LINE,
+                "daily_kpis_figure": LINE,
+                "daily_mix_figure": LINE,
+                "daily_volume_mix_figure": LINE,
+            },
+            "cohorts": {
+                "figure": HEATMAP,
+                "row_dimension": "Palanca",
+                "column_dimension": "Subpalanca",
+            },
         },
         "comments": {
             "controls": {
@@ -125,9 +181,23 @@ FIXTURE = {
         },
         "linking": {
             "available": True,
-            "entity_summary": {"figure": BAR, "title": "Detalle de evidencia", "table": [{"Journey": CATEGORIES[0], "Evidencia": LONG_TEXT}]},
+            "entity_summary": {
+                "figure": BAR,
+                "title": "Detalle de evidencia",
+                "table": [{"Journey": CATEGORIES[0], "Evidencia": LONG_TEXT}],
+            },
             "situation": {
-                "narrative": {"title": "Evidencia observada", "metrics": [{"label": "Método de agrupación", "value": "Journeys de detracción", "hint": LONG_TEXT}] + [{"label": "Comentarios enlazados", "value": i} for i in range(1, 6)]},
+                "narrative": {
+                    "title": "Evidencia observada",
+                    "metrics": [
+                        {
+                            "label": "Método de agrupación",
+                            "value": "Journeys de detracción",
+                            "hint": LONG_TEXT,
+                        }
+                    ]
+                    + [{"label": "Comentarios enlazados", "value": i} for i in range(1, 6)],
+                },
                 "evidence": {"rows": [{"NPS Topic": "Acceso", "Comentario": "Ejemplo sintético"}]},
             },
             "scenarios": {
@@ -136,7 +206,9 @@ FIXTURE = {
                         "title": "Prueba de escenario con descripción larga",
                         "statement": LONG_TEXT,
                         "identity_rows": [{"label": "Palanca funcional", "value": LONG_TEXT}],
-                        "spotlight_metrics": [{"label": f"Indicador {i}", "value": i} for i in range(6)],
+                        "spotlight_metrics": [
+                            {"label": f"Indicador {i}", "value": i} for i in range(6)
+                        ],
                         "incident_records": [{"incident_id": "INC123", "summary": "Prueba"}],
                         "comment_records": [{"comment_id": "QA123", "comment": "Prueba"}],
                     },
@@ -144,7 +216,17 @@ FIXTURE = {
             },
         },
         "data": {
-            "nps": {"rows": [{"ID": "QA", "Comentario": LONG_TEXT, "Palanca": CATEGORIES[0], "Fecha": "2026-11-30", "Score": 3}]},
+            "nps": {
+                "rows": [
+                    {
+                        "ID": "QA",
+                        "Comentario": LONG_TEXT,
+                        "Palanca": CATEGORIES[0],
+                        "Fecha": "2026-11-30",
+                        "Score": 3,
+                    }
+                ]
+            },
             "helix": {"rows": []},
         },
     },
@@ -174,7 +256,9 @@ def check_reader(page, index, width):
     assert page.locator("#admin-nav").count() == 0
     if width <= 780:
         assert page.locator("#primary-nav").evaluate("e=>getComputedStyle(e).position") == "fixed"
-        assert page.locator("#primary-nav button").evaluate_all("es=>es.every(e=>parseFloat(getComputedStyle(e).fontSize)>=12 && e.getBoundingClientRect().height>=44)")
+        assert page.locator("#primary-nav button").evaluate_all(
+            "es=>es.every(e=>parseFloat(getComputedStyle(e).fontSize)>=12 && e.getBoundingClientRect().height>=44)"
+        )
     for route in ("summary", "nps-analysis", "linking"):
         page.locator(f'#primary-nav [data-view="{route}"]').click()
         assert page.locator("#content .error").count() == 0, (
@@ -192,7 +276,9 @@ def check_reader(page, index, width):
     page.locator('#primary-nav [data-view="nps-analysis"]').click()
     assert page.locator(".record-table").count() > 0
     assert page.locator(".record-table td .record-label").first.is_visible() == (width <= 780)
-    assert page.locator(".record-table td").first.evaluate("e=>getComputedStyle(e).display") == ("block" if width <= 780 else "table-cell")
+    assert page.locator(".record-table td").first.evaluate("e=>getComputedStyle(e).display") == (
+        "block" if width <= 780 else "table-cell"
+    )
     assert LONG_TEXT in page.locator(".record-table").inner_text()
     panel = page.locator("#screen-filters")
     chips = panel.locator(".filter-chips")
@@ -222,7 +308,11 @@ def check_admin(page, index, width):
     page.set_viewport_size({"width": width, "height": 900})
     load(page, index, "/admin")
     page.locator("#admin-nav").click()
-    routes = ("import", "data", "newsletter", "settings") if width > 780 else ("data", "newsletter", "settings")
+    routes = (
+        ("import", "data", "newsletter", "settings")
+        if width > 780
+        else ("data", "newsletter", "settings")
+    )
     assert page.locator('[data-admin-route="import"]').count() == int(width > 780)
     for route in routes:
         page.locator(f'#secondary-nav [data-admin-route="{route}"]').click()
@@ -241,10 +331,20 @@ def check_admin(page, index, width):
 def check_charts(page, index):
     page.set_viewport_size({"width": 390, "height": 900})
     load(page, index, "/reader")
-    for section, view, expected in (("summary", "period-aggregates", 1), ("summary", "daily", 2), ("summary", "cohorts", 1), ("nps-analysis", "topics", 1), ("linking", "entity-summary", 1)):
+    for section, view, expected in (
+        ("summary", "period-aggregates", 1),
+        ("summary", "daily", 2),
+        ("summary", "cohorts", 1),
+        ("nps-analysis", "topics", 1),
+        ("linking", "entity-summary", 1),
+    ):
         page.locator(f'[data-view="{section}"]').click()
         page.locator(f'[data-detail="{view}"]').click()
-        page.wait_for_function("n=>document.querySelectorAll('.plotly-graph').length===n && [...document.querySelectorAll('.plotly-graph')].every(e=>e._fullLayout && e._fullLayout._size.w>=40)", arg=expected, timeout=10000)
+        page.wait_for_function(
+            "n=>document.querySelectorAll('.plotly-graph').length===n && [...document.querySelectorAll('.plotly-graph')].every(e=>e._fullLayout && e._fullLayout._size.w>=40)",
+            arg=expected,
+            timeout=10000,
+        )
         for width in (390, 320, 1024, 390):
             page.set_viewport_size({"width": width, "height": 900})
             page.wait_for_function(
@@ -293,7 +393,12 @@ def main():
             assert page.locator("#admin-nav").count() == 0
             assert page.locator("#secondary-nav").is_hidden()
             if plotly_js:
-                page.route("https://cdn.plot.ly/**", lambda route: route.fulfill(path=plotly_js, content_type="application/javascript"))
+                page.route(
+                    "https://cdn.plot.ly/**",
+                    lambda route: route.fulfill(
+                        path=plotly_js, content_type="application/javascript"
+                    ),
+                )
                 check_charts(page, template(plotly=True))
             assert not errors, errors
             print(
