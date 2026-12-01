@@ -31,8 +31,8 @@ afterEach(() => {
 it('starts with NPS visible or hidden and keeps navigation usable', async () => {
   for (const visible of [true, false]) {
     await open({evolutionNpsVisible: visible});
-    expect(document.getElementById('screen-title')?.textContent)
-      .toBe(visible ? 'Evolución NPS' : 'Comentarios');
+    expect(document.getElementById('screen-title'))
+      .toHaveAccessibleName(visible ? 'Evolución NPS' : 'Comentarios');
     expect(document.getElementById('content')?.innerHTML).not.toBe('');
   }
 });
@@ -114,7 +114,7 @@ it('starts and records activity without crypto.randomUUID', async () => {
   vi.stubGlobal('google', {script: {run}});
   await open({local: false});
   await vi.runOnlyPendingTimersAsync();
-  expect(document.getElementById('screen-title')?.textContent).toBe('Evolución NPS');
+  expect(document.getElementById('screen-title')).toHaveAccessibleName('Evolución NPS');
   expect(run.recordActivityEvents).toHaveBeenCalledOnce();
   const events = run.recordActivityEvents.mock.calls[0][0];
   expect(events).toHaveLength(2);
