@@ -1,0 +1,47 @@
+// Country artwork and labels from Market Pulse. Owner Support Company remains the query identity.
+const countryLabels = Object.freeze({AR:"Argentina",CO:"Colombia",ES:"España",MX:"México",PE:"Perú",TR:"Turquía",UY:"Uruguay",VE:"Venezuela"});
+const flags = Object.freeze({
+  "AR": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAeCAYAAABqpJ3BAAABsElEQVR42u2XzWoUQRSFv3u70pnpmTgZRqNkMeLCKLjLzjcQ4uPkRfIerlyLILhy60JERZwBRaIzzk86dE91XRftI1RjGvo8QFEf59S9p+T8xVejxVJarg6gA+gAWi4nbQfwwdoNMM5c9EMNQ0RB/iXUAmZGE27Ln9xb7OuLOqpdgfkCEMSlJHv7WPAQGUPMLHqGqu0l2x/vCeUGbIemBwyPT0mGd+I7EEIsAAMRys0lq48vKTc/ufo9R6gY3H2E608YnTxn/9ZtMIvmhJNojgrBe7bf3rDLVyw/vaJvHwBlvf7M6OSMq9lb0sdnqNu7mXvAzINmFHlOT2ZMDhdMxguS8gv5coEkKWZV3CkU9/0GxB1gu2tUCrwHJKDqCb4E7dVRu6kAog6qDelgxCo8wK8rQCn1PpOjKVbliCRxAeLNoIC4lOz4lHI95/DhM66XM1QTBuMpSXbEcPoUcSkW8RE3MkZD/ovN/B3mC8T1kaRHdu8JrokxumpwkYWqQNQhmtSLrIq/yNzF6+/NlBSRuk5gdWTiG10DLHPf7jLntN2F2rW7THdfyg6gA+gA/rf+AqNtr7Uh/RwzAAAAAElFTkSuQmCC",
+  "CO": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAYAAABU1PscAAAAd0lEQVR42u3VsQ2AMBBD0RyEGik0FMxBz1YsxhhsQUdPgSLMEKm+ZG/wZN05dCYlcLoEjwEGGGCAAQYYYEBD8qdgA7pBbMB1j2hALNsueAOFfgPVX8g70NJA0AEKdgm51Ie9A8e0sndghjeQ3+jpX0jeAQMMAOcHTgIXxSJUL9QAAAAASUVORK5CYII=",
+  "ES": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAYAAABU1PscAAADRElEQVR42u2YX4sbVRjGf++ZM5PNv02ym5hsUihVarHUVl0vpCIoInhjr+qFF73zRvADCN71E/TSb6A3SsGqhd5UREqpgraw4r+12262SU1idpNNMjsz5/RiIyIonbZstoG8cGAG5sx5n/PyPs9zjnxaWrJMcSimPGYAZgAeMTQy5QBMMN0IdLIYPdREAex/PE86pPeZeui1ZZz5fgqJnlswD564BSUw3BGUgOda7D5VQdsw/scWcAR8NNrVXFtPspAacrjmYv1tNObxZSE73vXNgbD+U55hUxMOIlqjDEHFwy05HDy6Rco1mHFfTAZAXMFQoFPQ7ypWPkpgWoagIIhyuNULSNc8Dpx10BlD4E+yAjF2XrvQqWtWv07zwuktjrzf5NsrSXB8TAgSaZ4/OSKTMvx2w6NUi8hkI4x5TCogQD80rM771H7XbF6aJ9wIyPtLJE6/hlMZ0c0LG+1L/FBvcyKbIJeLiKIxU+2rlRCBCDLVCoVX32PH1/x8xeV2poekPcqlVzi0doZW5xRRLk/xxXeZLy9iDXuffawKWLAaOlcVg1863O2nkCrMLefxL4f0BwOyyiepRvzxscd2c4U/nwspvslEiFXFEisDd3+cJ0wK1oaIhKRvulx0ljn/zXW6xRZBLkk63yPK5OiuJ4j8f4RuXwFYC6Jg8cQWc7+2GFVDfG3IrkT00yXW2prmVx/SOP8B8/kushVQPD7ATYON9p5PY/WAtTBspkieeYnUMUWghIV8yFt/fc4puUCrPCS4vcHck0L2nZfpN7IT6wEVS38NVN/ootzvcYYD7Aj80JIt9SinG6Q2BKMTmO0RJK6y9PomYsaeY88B/G1i/mdYA8qBT757mnNfarpejSPLI/rDJJ1DJ2kuvk3YzvPs0YhbTpVzX8DFGwcQDSYS7vf/Rx0SXL5Pm9ldFb7eqFDfrnH8iZvUMm3WVgs0EwVwElR2uhys3aExSnHtzjGeKtR5plSfiA7EttMp16AU+AEERuF5Bmd8lIgc2AkUrhgSHkQhDAM1EUMkFw6XbRwlNlYwCErM7gHG8i+KEdm11MYqFBY1ft9zIRu2nAec4sQ0HxMyc8qd6os5NHZ2LzQDMAMwzXEPGvVagPBwPYEAAAAASUVORK5CYII=",
+  "MX": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAcCAYAAAAnbDzKAAACzklEQVR42u2XSWjTURCHv3lJTZds1qRpE1NBja1dLlatS8UF0YOHQhVF8OJFBMFzD3ry7EVEPHkUQS/qoVjUKoILtYqitoHYltglRruq6ZL8/89D4oYXiylNNXN88Ib53ryZ+Y1wfK9mjqZEMFNJ/KU+OlvP4Xcvw9QaJfJnDkwTlCI5/J7wrv3MDg4jBQWg5xwKikVueYA8wP8OYJ1P59o00doEEZSyLCYAjdYgSiE/JVlrjfxpq11YAEEE4m9fEAs/o8jpJdS0DxFJQ+QmgAaERGKcmS8jRB93EO19TaTzHt2RGA3bd3Hk1EWK7Q60NrMGkbUi1pkpOpNMMhRp51OsHXNyCLV0ObrQRdvNNq6eP0OWf1D2AEQUxuwENv0F074aq7ea1PQUr15GKLYYBCs8vL5zjfCzh6Ak9wCUCGpJCdFYL8bnGO4iH73RGOVLbdQ2biSwsopEMkVfzwtEVK4AaEQpMA1edneQGg7jNQqZnnpLYuopM7Oa+Og4w/FJWk6epm73QZw+P6/e3CWlDUQUOhcyoDVYUiNMJixceNJDfLSMFZ5NHDp2gsqqBga6e7h16SzVGzYRDK0hOT2KymRBFrYLCYaRQiwWHPYAkfE+3GtraX/eRWeihJESD42bq1i1rZLoZCUBJbyLdeEqKkchJI3UwteAZN7Q5QlhnerjRI2PHXuaGXN7cQ4+4HLcRpejiX7/GpKhOmyiqAjUpO9moZj/HiDTF10OD9X1LVy/f4X6ogTrgmUcKB7jqLWfUIWP1q21DIZvEFixmdJS/y/wOTHIDNOkxFHO7p1HifY9Ivihn4HS9fjLCpCh23y01rFly2HszgDaNNPFn0uTOJ0JjcPho7qumeDKj8yMTqBsdmqs23C7/FitS9KdK3e1UFrrWJTgtHvB7v1tWn8DzVkx90Nt6oy8kO/n2Vai87wPzE/A+ZUyD5AH+McAvgKo8Pe+mfB9cgAAAABJRU5ErkJggg==",
+  "PE": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAYAAABU1PscAAAAcUlEQVR42u3PsQmAMBRF0ZeQ9HaiFhZO4ghO6gjOYWmh4gwJiY0DmEYQ7q3/h3fMWg1ZpRmjHIJc16pfZrmmllKSrH33/9zG89I2Tor7IeO9lMunWP08AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA4PtuWPsUS9N5C5EAAAAASUVORK5CYII=",
+  "TR": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAYAAABU1PscAAAD/klEQVR42u2YXYhVVRTHf2ufr5k7d5yZq+OoFRkEkoxlYWpaVhBYQcEUSAhSD1bQQw9BD71EYD1kECVE0UMPEfhU0ItFkKT0YKYhhJYlajOh4/VjmK977zl3n7162ONMWqNj89XArJfL2ZcD67fOWv+11paeQocyh80wx20eYB5gkhb+5zdFrnxWnSMAxnjnrUVtDigSRRCGkOczDhLeUMRF0KEhwGIWlDClNgBc+QJ5pYyRBUhTwUPMEEg44ahbi9ZSGh55iMKWpwlX3E5w8zKkUCA/3U12+AjDn+4mPfgDJin4LzIDEHLdRiaC2jomjmnduYOm55+DIBj9Oz/dTd57Ds0ycI7swI8MvPsBrr/fp9Y0Q1wbQATUAcLC3Z/Q+OTjkDswQu2bbxnc+R71X34nP3sWpUrQtozkwY0Eba1UvtyDVqoQmGkt8usCaK1K6aP3adr+LGQZxDEDr79F/5vvgDokTiCOfJplGa42SLBoCSZJyC/2gQDWQhx7CGN8UHS6AcSg1QrJfetYvP8rcA7CkMruz7mwdRumqcU749xYdEX8Wb3uf/OcYHE7ptRGduxXJI7RShWJoymrkXEbmQQGdVUKzzzlnQkCtFpjYMfbSNTgnb1aNlX9mTFgjA9yYyOtu3YSLl2KDleI16wmvOUmNM3+2UumTIVE0KxO0NpBvH7t6Fl28BD21Gkkin3kr5l6NZwdQPuaiTpXsvCzj3GDQwSlVs53bR2rjekBALWWoNRBsKRj9Nie+gO1FkmS8T+/CNiccPmtFLZ0Ueh6AlMsEj+wAa3VKN+/mby3jDQXvSBMSwrpCETuUGsnUWE+rRSdYRkVGS3axV9/QbxhHQDpvu85/+hITVyvd6QpagcJSstY+ttP2GPHr0ihvK8fmYJC/vcUUj/f5APnSQ8f8QCqxOvWEN62nPqJE0jSMH4dqCINDVAPMO2LqB89zqVtL2C7e4jvvRtTLJJf6JvMKDkRGfU9IFm/lvbv9iBwlYy2ghlpdG72ZDR4JSq+MS5dHGNPnsS0tJBsXA9ZRrR6FdRz0r37IKuB4keGIABrcZV+TEuJoLmIVlO0WsWdKyMjjUySeAR8amrgmgAAEoake/cT3bGCqHMlqNLw8CaiOztxZ3oRwJXLaNqPaS7R+NhmknvuIvv5KNStl8sgGIv2FI8UExzmLCaJaH7tVZpffhEpFMaGuTO95D09vjE5R3bgEIO7PiS/eOl/MMxdNU672jBx5yqKL20n2bQB094O1pJ3/3nFOC1x44w4P3GAvxWoViqQZwRL/C6gaeoXmvqlWVlo5IYvti6vlGmGuhxE5shKedkua38UIhKOqclkOvas3Eqogs7fC80DzAPMtv0FqTzfLKW64F4AAAAASUVORK5CYII=",
+  "UY": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAYAAABU1PscAAADjElEQVR42u2Xy28bVRjFf3fGMx4/YmfysEMa51E1j0pFJS0gUTW0iKJ2xUMItmWBxB/Qgio2LItYISpYsKkKC6QWxIIAUkQ2EVVVSCrlUZm2bpPGIXUiB7uOnXjsmbkskhpRHmLFZKQe6W5mce899zvf+c4IKaXkbyEBgZQuAgFCNL7tJIh/JvDfISU4rtwhBKRESgfHlqhagOK9NEa0lWDYxNooYTS1IISyYyoQ+ItshMCqrJP+4T2GX/6I7PRXdAweJz17jtS+FwjFjuA6NoqqIqVACMitVRm7mvOegJSSu9cu0dE/gl2tkps9j1VeZ/X65xSWbnLgxTNk58YIRUza+p7CdV1UVWEmU+TkqQlvCUjpIoRCc9fTzIy+i26o/PzlabRoL/X1G7Sl+pn8+iyqO8/eEx+zWcoRjCYB0AIKaovhFYEtZ9ks5VlOj5HoNDHCARYmLxCMNGFvZDDbFOau3qFj1zk6h08xdfEkZmqEoedPb22iCgxdQXrVxFJKhBAsTo+SHn+fammJamWdgb0Ond0a9Zpk4ZbLWl5DM3QOv/EZsV3PNTbZtBwW7lW8cSHXdaQQCsXcTfKZ77EKM9z6aZT2dovdgwF03cWxoVpVuDIBZvchWrqGicTjpPa/SrS1x9P5oIjtg/VQnFDzHqQSQ8FiedGmpV3FshSMiEIkppBot6gVpmgyTRJ7jqGHmh+8g4c2KrYOD8eTaMEjlLLfoEV7aW5f5fq1Mh2pMIV8neydDbKL0L+/m5XMFYxYDy2pxwFJaX2Ty7NFXG96wJUgsGubpMc/JBhtQ1q3+WXiPJWywDQrZBdcOnsTaDr0HTpD94HXub88h5k6iG6EGZ9c4dhb495I6EH5VS3IvuNv09b3DIWVPAdfOUtrZ5JQrIuegQ5cV2Xg2XcoLE1R3yiS7B8hoIe2dShAVz1ZjTkghAJCwSqv8uRrn1BZ/o5YYohEqpuaHSYSi5Jfus0TL31Aee0uUroN/QuxNQt2QBb6w03mJ78gnhxgbXGaaOtuHhs6yo2JTxkceRMeykL3y3VmMsX///JCIOyHY+Q2H8e20IMhSvksWiiObkQQirr98qLhPRJQFeHvOO1pGv1xOs+/c9h5PzF/kpB2+KK/K1C3XXxNgJrjawJi9PKvvpaQ711IwecIpBdK/u6B8NFL/rZRq+ZzG3V+q/pbQhe+nX9ko55KyHYkjyrgIX4Hkn51MUOR6IsAAAAASUVORK5CYII=",
+  "VE": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAbBAMAAAD8PtBdAAAAMFBMVEXPFCsAJH3/zAACI3z9ygELLYPN0+VTbKcqR5La3+s+WZyjr8+mstHv8vcfP42DlcCkRU/4AAAAUUlEQVQoz2NwUsIAKgxDRdBQEAMIwwVFT60JRBeU33dr7euPaILRiYGiYkdRBcUSESRcMLwQRIqXIgtKzIBo7GxEEhSdChGMDER1Eoo7hzIAAApBMYrXtxjsAAAAAElFTkSuQmCC"
+});
+const normalizeCountry = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLocaleLowerCase('es');
+
+// Only recognize exact country labels/codes and their existing BBVA owner form.
+// A custom owner is never merged with another owner or assigned an invented flag.
+export function geographyOptions(owners) {
+  const values = [...new Set(owners.filter(value => typeof value === 'string' && value.trim()))];
+  const items = values.map(value => {
+    const normalized = normalizeCountry(value).replace(/^bbva\s+/, '');
+    const code = Object.keys(countryLabels).find(key=>normalized===normalizeCountry(countryLabels[key]) || normalized===key.toLowerCase());
+    return {value,code:code||'',label:code?countryLabels[code]:value,flag:code?flags[code]:''};
+  });
+  const counts = items.reduce((result,item)=>(result[item.label]=(result[item.label]||0)+1,result),Object.create(null));
+  return items.map(item=>counts[item.label]>1?{...item,label:item.value}:item).sort((a,b)=>a.label.localeCompare(b.label,'es'));
+}
+
+// Same geography tab structure and focus/scroll behavior as Market Pulse.
+export function mountGeographies(target, {owners, selected, onSelect, disabled=false}) {
+  const focused = target.contains(document.activeElement) ? document.activeElement?.dataset.market : undefined;
+  const scroll = target.scrollLeft;
+  target.replaceChildren();
+  for(const item of geographyOptions(owners)) {
+    const button=document.createElement('button');
+    button.type='button';button.className='geography-tab';button.dataset.market=item.value;
+    button.setAttribute('aria-pressed',String(item.value===selected));button.disabled=disabled;
+    if(item.flag) {const image=document.createElement('img');image.className='radar-flag';image.src=item.flag;image.alt='';button.append(image);}
+    button.append(document.createTextNode(item.label));
+    button.addEventListener('click',()=>{if(item.value!==selected&&!disabled)onSelect(item.value);});target.append(button);
+  }
+  if(focused) [...target.children].find(button=>button.dataset.market===focused)?.focus({preventScroll:true});
+  target.scrollLeft=scroll;
+  const active=target.querySelector('[aria-pressed="true"]');
+  if(active){const bounds=target.getBoundingClientRect(),item=active.getBoundingClientRect();if(item.right>bounds.right)target.scrollLeft+=item.right-bounds.right;if(item.left<bounds.left)target.scrollLeft+=item.left-bounds.left;}
+  target.hidden=target.childElementCount===0;
+  return ()=>target.replaceChildren();
+}

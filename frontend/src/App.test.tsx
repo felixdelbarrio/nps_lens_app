@@ -1,5 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
-import { within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -495,6 +494,16 @@ describe("App", () => {
     vi.restoreAllMocks();
   });
 
+  function filterControl(label: string) {
+    return screen.getByTestId("analysis-filters").querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`);
+  }
+
+  async function applyFilter(user: ReturnType<typeof userEvent.setup>, label: string, value: string) {
+    await user.click(screen.getByTestId("analysis-filters").querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!);
+    fireEvent.change(filterControl(label)!, {target: {value}});
+    await user.click(screen.getByRole("button", {name: "Aplicar filtros"}));
+  }
+
   function renderApp() {
     return render(
       <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
@@ -520,11 +529,11 @@ describe("App", () => {
       return fallback(input, init);
     });
     renderApp();
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "Mes" })).toHaveValue("09"));
-    const company = screen.getByRole("combobox", { name: "Owner Support Company" });
+    await waitFor(() => expect(filterControl("Mes")!).toHaveValue("09"));
+    const company = screen.getByRole("button", { name: "Argentina", exact: true });
     await waitFor(() => expect(company).toBeEnabled());
-    await user.selectOptions(company, "BBVA Argentina");
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "Mes" })).toHaveValue("08"));
+    await user.click(company);
+    await waitFor(() => expect(filterControl("Mes")!).toHaveValue("08"));
     const report = screen.getByTestId("generate-report-button");
     await waitFor(() => expect(report).toBeEnabled());
     await user.click(report);
@@ -533,10 +542,10 @@ describe("App", () => {
       return url.pathname === "/api/dashboard/report/pptx" &&
         url.searchParams.get("service_origin") === "BBVA Argentina" && url.searchParams.get("pop_month") === "08";
     })).toBe(true));
-    const month = screen.getByRole("combobox", { name: "Mes" });
+    const month = filterControl("Mes")!;
     await waitFor(() => expect(month).toBeEnabled());
-    await user.selectOptions(month, "Todos");
-    await waitFor(() => expect(month).toHaveValue("Todos"));
+    await applyFilter(user, "Mes", "Todos");
+    await waitFor(() => expect(filterControl("Mes")).toHaveValue("Todos"));
   });
 
   it("renders restored navigation, filters, traceability and uploads", async () => {
@@ -551,23 +560,23 @@ describe("App", () => {
     );
 
     expect(screen.getByRole("heading", { name: /NPS Lens/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Ingesta/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Administración" })).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Media semanal" })).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Agregados por periodo" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Comparativas cruzadas" })).toBeInTheDocument();
     expect(
       screen.queryByRole("tab", { name: "Evolución promotores vs detractores" })
     ).not.toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Evolución NPS" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Comentarios" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Evolución NPS" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Comentarios" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Insights operativos" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: /Owner Support Company/i })).toBeInTheDocument();
-    expect(screen.getByText("PERIOD CONTAINER")).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "FILTROS" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "México", exact: true })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("analysis-filters")).toHaveTextContent("Mes: Marzo");
+    expect(screen.queryByRole("dialog", { name: "Filtros" })).not.toBeInTheDocument();
     expect(screen.queryByRole("listbox", { name: "N2" })).not.toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.getByRole("combobox", { name: "Año" })).toHaveValue("2026");
-      expect(screen.getByRole("combobox", { name: "Mes" })).toHaveValue("03");
+      expect(filterControl("Año")!).toHaveValue("2026");
+      expect(filterControl("Mes")!).toHaveValue("03");
     });
     expect(
       fetchMock.mock.calls.filter(([input]) =>
@@ -575,7 +584,7 @@ describe("App", () => {
       )
     ).toHaveLength(1);
     expect(
-      screen.getByRole("combobox", { name: "Mes" }).querySelector('option[value="03"]')
+      filterControl("Mes")!.querySelector('option[value="03"]')
     ).toHaveTextContent("Marzo");
     expect(screen.getAllByText("Score Medio").length).toBeGreaterThan(0);
     expect(screen.getAllByText("NPS Clásico").length).toBeGreaterThan(0);
@@ -585,19 +594,19 @@ describe("App", () => {
     expect(
       screen.getByText("KPIs agregados para el periodo del 2026-01-01 al 2026-03-31.")
     ).toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: "Comentarios" }));
-    expect(screen.getByRole("heading", { name: "FILTROS" })).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Canal" })).toHaveValue("Todos");
-    expect(screen.getByRole("combobox", { name: "Grupo Score" })).toHaveValue("Detractores");
+    await user.click(screen.getByRole("button", { name: "Comentarios" }));
+    expect(screen.getByTestId("analysis-filters")).toHaveTextContent("Canal: Todos");
+    expect(filterControl("Canal")!).toHaveValue("Todos");
+    expect(filterControl("Grupo Score")!).toHaveValue("Detractores");
     expect(screen.getByRole("tab", { name: "Brechas NPS" })).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Comparativas cruzadas" })).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Qué dicen los clientes" })).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Oportunidades priorizadas" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("tab", { name: "Brechas NPS" }));
-    expect(screen.queryByRole("combobox", { name: "Grupo Score" })).not.toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Canal" })).toHaveValue("Todos");
-    expect(screen.getByRole("combobox", { name: "Dimensión" })).toHaveValue("Palanca");
+    expect(filterControl("Grupo Score")).toBeNull();
+    expect(filterControl("Canal")!).toHaveValue("Todos");
+    expect(filterControl("Dimensión")!).toHaveValue("Palanca");
     for (const column of [
       "Peso en la muestra",
       "Total opiniones [Marzo 26]",
@@ -611,19 +620,20 @@ describe("App", () => {
     }
     expect(screen.getByRole("cell", { name: "48" })).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByRole("combobox", { name: "Canal" }), "App");
+    await applyFilter(user, "Canal", "App");
     await waitFor(() =>
       expect(screen.getByTestId("operational-state")).toHaveTextContent("OPERATIVO")
     );
-    await user.click(screen.getByRole("tab", { name: "Evidencia Helix ↔ VoC" }));
-    expect(screen.getByRole("combobox", { name: "Canal" })).toHaveValue("App");
-    expect(screen.queryByRole("combobox", { name: "Grupo Score" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Evidencia Helix ↔ VoC" }));
+    expect(filterControl("Canal")!).toHaveValue("App");
+    expect(filterControl("Grupo Score")).toBeNull();
     expect(screen.queryByLabelText("Método de vinculación")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Clasificación de comentarios")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Importar ZIP de vínculos evaluados")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /Ingesta/i }));
-    expect(screen.queryByRole("heading", { name: "FILTROS" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Administración" }));
+    await user.click(screen.getByRole("tab", { name: "Ingesta" }));
+    expect(screen.queryByRole("dialog", { name: "Filtros" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Histórico" }));
     expect(screen.getByText("Histórico de cargas")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Ver issues" }));
@@ -641,7 +651,7 @@ describe("App", () => {
     await user.click(screen.getByRole("button", { name: "Generar y descargar edición" }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/dashboard/publication.zip"))).toBe(true));
 
-    await user.click(screen.getByRole("button", { name: /Datos/i }));
+    await user.click(screen.getByRole("tab", { name: "Datos" }));
     expect(screen.getByTestId("data-table")).toHaveTextContent("Acceso");
   });
 
@@ -701,7 +711,8 @@ describe("App", () => {
     await waitFor(() =>
       expect(screen.getByTestId("operational-state")).toHaveTextContent("OPERATIVO")
     );
-    await user.click(screen.getByRole("button", { name: /Ingesta/i }));
+    await user.click(screen.getByRole("button", { name: "Administración" }));
+    await user.click(screen.getByRole("tab", { name: "Ingesta" }));
     await user.click(screen.getByRole("tab", { name: "Histórico" }));
     await user.click(screen.getByRole("button", { name: "Ver issues" }));
     await user.click(screen.getByRole("button", { name: "Reemplazar carga anterior" }));
@@ -731,11 +742,11 @@ describe("App", () => {
       ).toBeInTheDocument()
     );
 
-    await user.click(screen.getByRole("tab", { name: "Evidencia Helix ↔ VoC" }));
+    await user.click(screen.getByRole("button", { name: "Evidencia Helix ↔ VoC" }));
     await waitFor(() =>
       expect(screen.getByText("2 journeys de detracción con vínculos para detractores")).toBeInTheDocument()
     );
-    expect(screen.getByRole("combobox", { name: "Método de agrupación" })).toHaveValue("executive_journeys");
+    expect(filterControl("Método de agrupación")!).toHaveValue("executive_journeys");
     expect(screen.getByText("Respuestas analizadas")).toBeInTheDocument();
     const linkedCommentsMetric = screen.getByText("Comentarios enlazados");
     const incidentsMetric = screen.getByText("Incidencias del periodo");
@@ -795,7 +806,7 @@ describe("App", () => {
     expect(screen.getByTestId("error-banner")).toHaveTextContent("No se pudo guardar la presentación");
   });
 
-  it("places the linking toggle inside Evidence filters and persists the selected method", async () => {
+  it("keeps the linking toggle inside country-specific Evidence and persists the selected method", async () => {
     const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
     const fetcher = fetchMock.getMockImplementation() as (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
     let engine = "rules";
@@ -811,10 +822,11 @@ describe("App", () => {
     const user = userEvent.setup();
     await waitFor(() => expect(screen.getByTestId("operational-state")).toHaveTextContent("OPERATIVO"));
     expect(screen.queryByRole("switch", {name:"Vinculación con LLM"})).not.toBeInTheDocument();
-    await user.click(screen.getByRole("tab", {name:"Evidencia Helix ↔ VoC"}));
+    await user.click(screen.getByRole("button", { name: "Evidencia Helix ↔ VoC"}));
     const toggle = await screen.findByRole("switch", {name:"Vinculación con LLM"});
     await waitFor(() => expect(toggle).toBeEnabled());
-    expect(toggle.closest('[data-testid="analysis-filters"]')).toBeInTheDocument();
+    expect(toggle.closest(".classification-engine")).toBeInTheDocument();
+    expect(toggle.closest('[data-testid="analysis-filters"]')).toBeNull();
     await user.click(toggle);
     await waitFor(() => expect(toggle).toBeChecked());
     expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/helix\/engine\?.*engine=llm/), expect.objectContaining({method:"PUT"}));

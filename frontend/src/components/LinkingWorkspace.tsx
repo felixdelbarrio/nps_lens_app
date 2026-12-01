@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { LinkingPayload, PlotlyFigureSpec } from "../api";
 import { formatDisplayValue } from "../utils/numberFormat";
 import { NavigationTabs } from "./NavigationTabs";
+import { FilterPanel, filterOptions } from "./FilterPanel";
 import { PlotFigure } from "./PlotFigure";
 import { EvidenceText } from "./EvidenceText";
 import { RecordTable } from "./RecordTable";
@@ -104,12 +105,7 @@ function renderVocCards(records: Array<Record<string, unknown>>) {
 function TopicFilter({ topics, value, onChange }: {
   topics: string[]; value: string; onChange: (value: string) => void;
 }) {
-  return <label className="field">NPS topic
-    <select value={value} onChange={(event) => onChange(event.target.value)}>
-      <option value="">Todos</option>
-      {topics.map((topic) => <option key={topic} value={topic}>{topic}</option>)}
-    </select>
-  </label>;
+  return <FilterPanel testId="topic-filters" fields={[{key:"topic",label:"Tópico NPS",options:[{value:"",label:"Todos"},...filterOptions(topics)],clear:""}]} values={{topic:value}} initial={{topic:""}} commit={next=>onChange(next.topic)}/>;
 }
 
 export function LinkingWorkspace({ linking, tab, onTabChange }: LinkingWorkspaceProps) {
@@ -210,25 +206,25 @@ export function LinkingWorkspace({ linking, tab, onTabChange }: LinkingWorkspace
   }));
 
   return (
-    <section className="surface-card stack-panel linking-workspace">
-      <div className="section-heading">
+    <section className="panel stack-panel linking-workspace">
+      <div className="panel-head">
         <div>
           <p className="eyebrow">Evidencia Helix ↔ VoC</p>
           <h2>Evidencia NPS ↔ Helix</h2>
-          <p className="secondary-copy">
+          <p className="muted">
             {asString(method.summary, "Base cruzada entre incidencias y Voz del Cliente.")}
           </p>
         </div>
       </div>
 
-      <NavigationTabs compact items={navigationItems} onChange={onTabChange} value={tab} />
+      <NavigationTabs items={navigationItems} onChange={onTabChange} value={tab} />
 
       {tab === "situation" ? (
         <div className="linking-stack">
           <section className="hero-banner hero-banner-wow">
             <p className="eyebrow">{asString(narrative.kicker, "Evidencia observada")}</p>
             <h3>{asString(narrative.title, "Sin vínculos semánticos en esta ventana")}</h3>
-            <p className="secondary-copy">{asString(narrative.summary)}</p>
+            <p className="muted">{asString(narrative.summary)}</p>
             <div className="hero-metrics hero-metrics-wow">
               {narrativeMetrics.map((metric, index) => {
                 const label = asString(metric.label);
@@ -259,14 +255,14 @@ export function LinkingWorkspace({ linking, tab, onTabChange }: LinkingWorkspace
 
           {asString(situation.note) ? (
             <article className="note-card">
-              <p className="secondary-copy">{asString(situation.note)}</p>
+              <p className="muted">{asString(situation.note)}</p>
             </article>
           ) : null}
 
           <section className="linking-panel">
-            <div className="section-heading"><div>
+            <div className="panel-head"><div>
               <h3>{asString(situationEvidence.title, "Evidencias")}</h3>
-              <p className="secondary-copy">{asString(situationEvidence.subtitle)}</p>
+              <p className="muted">{asString(situationEvidence.subtitle)}</p>
             </div></div>
             <TopicFilter topics={evidenceTopics} value={selectedEvidenceTopic} onChange={setEvidenceTopic} />
             <RecordTable
@@ -280,10 +276,10 @@ export function LinkingWorkspace({ linking, tab, onTabChange }: LinkingWorkspace
 
       {tab === "entity-summary" ? (
         <div className="linking-stack">
-          <div className="section-heading">
+          <div className="panel-head">
             <div>
               <h3>{asString(entitySummary.title)}</h3>
-              <p className="secondary-copy">{asString(entitySummary.subtitle)}</p>
+              <p className="muted">{asString(entitySummary.subtitle)}</p>
             </div>
           </div>
 
@@ -298,7 +294,7 @@ export function LinkingWorkspace({ linking, tab, onTabChange }: LinkingWorkspace
 
           {asString(method.value) === "broken_journeys" ? <TopicFilter topics={journeyTopics} value={selectedJourneyTopic} onChange={setJourneyTopic} /> : null}
           <section className="linking-panel">
-            <div className="section-heading">
+            <div className="panel-head">
               <div>
                 <h3>{asString(entitySummary.figure_title)}</h3>
               </div>
@@ -311,7 +307,7 @@ export function LinkingWorkspace({ linking, tab, onTabChange }: LinkingWorkspace
           </section>
 
           <section className="linking-panel">
-            <div className="section-heading">
+            <div className="panel-head">
               <div>
                 <h3>{asString(entitySummary.table_title)}</h3>
               </div>
@@ -327,10 +323,10 @@ export function LinkingWorkspace({ linking, tab, onTabChange }: LinkingWorkspace
 
       {tab === "scenarios" ? (
         <div className="linking-stack">
-          <div className="section-heading">
+          <div className="panel-head">
             <div>
               <h3>{asString(scenarios.title, "Evidencia por escenario")}</h3>
-              <p className="secondary-copy">{asString(scenarios.subtitle)}</p>
+              <p className="muted">{asString(scenarios.subtitle)}</p>
             </div>
           </div>
 
@@ -342,7 +338,7 @@ export function LinkingWorkspace({ linking, tab, onTabChange }: LinkingWorkspace
             <>
               <div className="scenario-nav">
                 <button
-                  className="secondary-button"
+                  className="button secondary"
                   disabled={scenarioCards.length <= 1}
                   onClick={() =>
                     setActiveChainIndex((current) =>
@@ -358,7 +354,7 @@ export function LinkingWorkspace({ linking, tab, onTabChange }: LinkingWorkspace
                   <span>{asString(activeCard.title)}</span>
                 </div>
                 <button
-                  className="secondary-button"
+                  className="button secondary"
                   disabled={scenarioCards.length <= 1}
                   onClick={() =>
                     setActiveChainIndex((current) =>
@@ -427,7 +423,7 @@ export function LinkingWorkspace({ linking, tab, onTabChange }: LinkingWorkspace
                             );
                           })
                         ) : (
-                          <span className="secondary-copy">Sin incidencias visibles para este escenario.</span>
+                          <span className="muted">Sin incidencias visibles para este escenario.</span>
                         )}
                       </div>
                     </article>
@@ -479,7 +475,6 @@ export function LinkingWorkspace({ linking, tab, onTabChange }: LinkingWorkspace
               </div>
 
               <NavigationTabs
-                compact
                 items={SCENARIO_DETAIL_TABS.map((item) => ({
                   ...item,
                   label:

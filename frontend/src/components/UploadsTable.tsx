@@ -49,7 +49,7 @@ export function UploadsTable({
         />
       </div>
 
-      <div className="table-shell">
+      <div className="table-scroll">
         <table className="data-table" data-testid="uploads-table">
           <thead>
             <tr>
@@ -82,7 +82,7 @@ export function UploadsTable({
                   <td>{new Date(upload.uploaded_at).toLocaleString("es-ES")}</td>
                   <td>
                     <button
-                      className="secondary-button"
+                      className="button secondary"
                       data-testid={`show-issues-${upload.upload_id}`}
                       onClick={() => onSelectUpload(upload.upload_id)}
                       type="button"
@@ -91,7 +91,7 @@ export function UploadsTable({
                     </button>
                     {onDeleteUpload ? (
                       <button
-                        className="secondary-button danger-button"
+                        className="button secondary button danger"
                         onClick={() => onDeleteUpload(upload)}
                         type="button"
                       >

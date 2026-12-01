@@ -5,7 +5,6 @@ import { TaxonomyProject } from "./TaxonomyProject";
 import type { EngineStatus } from "./ClassificationEngineControl";
 
 import type { ServiceOriginHierarchyPayload } from "../api";
-import type { ThemeMode } from "../theme";
 import { Icon } from "./Icon";
 import { NavigationTabs } from "./NavigationTabs";
 import { ServiceOriginMaintenance } from "./ServiceOriginMaintenance";
@@ -26,8 +25,6 @@ type SettingsSheetProps = {
   activeTab: SettingsTab;
   onTabChange: (value: SettingsTab) => void;
   onClose: () => void;
-  themeMode: ThemeMode;
-  setThemeMode: (value: ThemeMode) => void;
   downloadsPath: string;
   setDownloadsPath: (value: string) => void;
   helixBaseUrl: string;
@@ -70,8 +67,6 @@ export function SettingsSheet({
   onClose,
   classificationContext = {},
   localTaxonomy = false,
-  themeMode,
-  setThemeMode,
   downloadsPath,
   setDownloadsPath,
   helixBaseUrl,
@@ -126,17 +121,16 @@ export function SettingsSheet({
           <div className="settings-sheet-title-wrap">
             <p className="eyebrow">Configuración global</p>
             <h2 id="settings-sheet-title">Preferencias del producto</h2>
-            <p className="secondary-copy">
+            <p className="muted">
               Ajusta ambientación, descargas, vinculación y mantenimiento del catálogo de servicio.
             </p>
           </div>
-          <button aria-label="Cerrar configuración" className="icon-button" onClick={onClose} type="button">
+          <button aria-label="Cerrar configuración" className="button icon-button" onClick={onClose} type="button">
             <Icon label="Cerrar configuración" name="settings" />
           </button>
         </header>
 
         <NavigationTabs
-          compact
           items={SETTINGS_TABS.map((tab) => ({ ...tab }))}
           onChange={(value) => onTabChange(value as SettingsTab)}
           value={activeTab}
@@ -145,40 +139,19 @@ export function SettingsSheet({
 
         {activeTab === "appearance" ? (
           <section className="settings-group">
-            <div className="section-heading">
+            <div className="panel-head">
               <div>
                 <h3>Configuración</h3>
-                <p className="secondary-copy">
-                  La ambientación y la ruta de descarga se persisten en la configuración operativa del producto.
+                <p className="muted">
+                  La ruta de descarga y los ajustes de conexión se conservan en la configuración operativa del producto.
                 </p>
               </div>
             </div>
             <div className="settings-section-stack">
               <article className="settings-subsection">
                 <div className="settings-subsection-copy">
-                  <h4>Apariencia</h4>
-                  <p className="secondary-copy">
-                    El ambient light/dark se apoya solo en tokens BBVA y se conserva entre sesiones.
-                  </p>
-                </div>
-                <div className="field-grid">
-                  <label className="field-span-2">
-                    <span>Ambient</span>
-                    <select
-                      onChange={(event) => setThemeMode(event.target.value as ThemeMode)}
-                      value={themeMode}
-                    >
-                      <option value="light">Light</option>
-                      <option value="dark">Dark</option>
-                    </select>
-                  </label>
-                </div>
-              </article>
-
-              <article className="settings-subsection">
-                <div className="settings-subsection-copy">
                   <h4>Descargas</h4>
-                  <p className="secondary-copy">
+                  <p className="muted">
                     Todas las exportaciones generan una copia server-side en esta ruta validada.
                   </p>
                 </div>
@@ -201,7 +174,7 @@ export function SettingsSheet({
               <article className="settings-subsection">
                 <div className="settings-subsection-copy">
                   <h4>Reporte</h4>
-                  <p className="secondary-copy">
+                  <p className="muted">
                     Define la dimensión que se mostrará en las slides analíticas del PPTX.
                   </p>
                 </div>
@@ -223,7 +196,7 @@ export function SettingsSheet({
               <article className="settings-subsection">
                 <div className="settings-subsection-copy">
                   <h4>Ruta base de Helix</h4>
-                  <p className="secondary-copy">
+                  <p className="muted">
                     Se usa para abrir incidencias desde tablas, escenarios de vinculación y evidencia enlazada.
                   </p>
                 </div>
@@ -247,9 +220,9 @@ export function SettingsSheet({
 
         {activeTab === "ingestion" ? (
           <section className="settings-group">
-            <div className="section-heading"><div>
+            <div className="panel-head"><div>
               <h3>Reglas de ingesta</h3>
-              <p className="secondary-copy">
+              <p className="muted">
                 La clasificación se calcula automáticamente desde la puntuación NPS.
                 Las etiquetas del archivo importado no intervienen en los resultados.
               </p>
@@ -257,7 +230,7 @@ export function SettingsSheet({
             <article className="settings-subsection">
               <div className="settings-subsection-copy">
                 <h4>Clasificación automática NPS</h4>
-                <p className="secondary-copy">Regla fija para todas las respuestas con una nota entera de 0 a 10.</p>
+                <p className="muted">Regla fija para todas las respuestas con una nota entera de 0 a 10.</p>
               </div>
               <ul>
                 <li>≤6: detractor</li>
@@ -274,9 +247,9 @@ export function SettingsSheet({
 
         {activeTab === "column-aliases" ? (
           <section className="settings-group">
-            <div className="section-heading"><div>
+            <div className="panel-head"><div>
               <h3>Alias de columnas NPS</h3>
-              <p className="secondary-copy">
+              <p className="muted">
                 Adapta nombres de cabeceras de nuevos formatos sin alterar sus datos.
               </p>
             </div></div>
@@ -290,10 +263,10 @@ export function SettingsSheet({
 
         {activeTab === "advanced" ? (
           <section className="settings-group">
-            <div className="section-heading">
+            <div className="panel-head">
               <div>
                 <h3>Evidencia Helix ↔ VoC</h3>
-                <p className="secondary-copy">
+                <p className="muted">
                   El método de vinculación ya se selecciona en los filtros de Evidencia Helix ↔ VoC; aquí se mantienen únicamente los umbrales operativos.
                 </p>
               </div>
@@ -302,7 +275,7 @@ export function SettingsSheet({
               <article className="settings-subsection">
                 <div className="settings-subsection-copy">
                   <h4>Parámetros de vinculación</h4>
-                  <p className="secondary-copy">
+                  <p className="muted">
                     Ajusta el matching semántico y la ventana temporal que gobiernan el cruce Helix ↔ VoC.
                   </p>
                 </div>
@@ -336,7 +309,7 @@ export function SettingsSheet({
               <article className="settings-subsection">
                 <div className="settings-subsection-copy">
                   <h4>Umbrales avanzados</h4>
-                  <p className="secondary-copy">
+                  <p className="muted">
                     Ajusta el volumen mínimo exigido a las comparativas cruzadas.
                   </p>
                 </div>
@@ -354,7 +327,7 @@ export function SettingsSheet({
                 </div>
                 <div className="settings-subsection-actions">
                   <button
-                    className="secondary-button"
+                    className="button secondary"
                     data-testid="reprocess-button"
                     onClick={() => void onReprocess()}
                     disabled={actionsDisabled || reprocessPending}
@@ -370,10 +343,10 @@ export function SettingsSheet({
 
         {activeTab === "maintenance" ? (
           <section className="settings-group">
-            <div className="section-heading">
+            <div className="panel-head">
               <div>
                 <h3>Mantenimiento del Canal</h3>
-                <p className="secondary-copy">
+                <p className="muted">
                   Gestiona compañías y la asignación opcional de N1/N2 de Helix a cada Canal.
                 </p>
               </div>
@@ -390,9 +363,9 @@ export function SettingsSheet({
 
         {activeTab === "equivalences" ? (
           <section className="settings-group">
-            <div className="section-heading"><div>
+            <div className="panel-head"><div>
               <h3>Unificar conceptos</h3>
-              <p className="secondary-copy">
+              <p className="muted">
                 Decide qué nombre verá el cliente y agrupa debajo todas las formas equivalentes de escribirlo.
               </p>
             </div></div>
@@ -406,9 +379,9 @@ export function SettingsSheet({
 
         {activeTab === "telemetry" ? (
           <section className="settings-group">
-            <div className="section-heading"><div>
+            <div className="panel-head"><div>
               <h3>Telemetría</h3>
-              <p className="secondary-copy">Exporta un diagnóstico reproducible y seguro para mejorar el código.</p>
+              <p className="muted">Exporta un diagnóstico reproducible y seguro para mejorar el código.</p>
             </div></div>
             <TelemetryPanel disabled={actionsDisabled} />
           </section>

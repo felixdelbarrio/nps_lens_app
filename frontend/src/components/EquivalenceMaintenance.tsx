@@ -39,11 +39,11 @@ export function EquivalenceMaintenance({ disabled = false, context = {}, onChang
       <td><div className="alias-chips">{group.aliases.map((alias, ai) => <span className="alias-chip" key={ai}>{alias}<button aria-label={`Eliminar ${alias}`} disabled={disabled || saving} onClick={() => edit(index, group.canonical, group.aliases.filter((_, i) => ai !== i))}>×</button></span>)}</div>
       <input aria-label="Añadir alias" placeholder="Escribe un alias y pulsa Intro" disabled={disabled || saving} onKeyDown={e => { if (e.key !== "Enter") return; e.preventDefault(); const value = e.currentTarget.value; if (value.trim()) edit(index, group.canonical, [...new Set([...group.aliases, value])]); e.currentTarget.value = ""; }} /></td>
       <td>{stats?.groups.find(row => row.canonical === group.canonical)?.affected ?? 0}</td>
-      <td><button className="secondary-button" disabled={disabled || saving} onClick={() => setDraft({ ...registry, dimensions: { ...registry.dimensions, [dimension]: groups.filter((_, i) => i !== index) } })}>Eliminar grupo</button></td>
+      <td><button className="button secondary" disabled={disabled || saving} onClick={() => setDraft({ ...registry, dimensions: { ...registry.dimensions, [dimension]: groups.filter((_, i) => i !== index) } })}>Eliminar grupo</button></td>
     </tr>)}</tbody></table></div>
-    <button className="secondary-button" disabled={disabled || saving} onClick={() => edit(groups.length, "Nuevo concepto", [])}>Añadir concepto</button>
+    <button className="button secondary" disabled={disabled || saving} onClick={() => edit(groups.length, "Nuevo concepto", [])}>Añadir concepto</button>
     <article className="settings-subsection"><h4>Posibles variantes triviales</h4><p>Coincidencias por espacios, mayúsculas, acentos o separadores. Revísalas antes de añadirlas.</p>{stats?.suggestions.length ? stats.suggestions.map((suggestion, index) => <p key={index}>{suggestion.variants.join(" · ")} <button disabled={disabled || saving} onClick={() => edit(groups.length, suggestion.variants[0], suggestion.variants.slice(1))}>Añadir a borrador</button></p>) : <p>No se detectan variantes pendientes.</p>}</article>
-    <button className="primary-button" disabled={disabled || saving} onClick={() => void save()}>{saving ? "Guardando…" : "Guardar equivalencias"}</button>
+    <button className="button primary" disabled={disabled || saving} onClick={() => void save()}>{saving ? "Guardando…" : "Guardar equivalencias"}</button>
     {message ? <p role="status">{message}</p> : null}
   </div>;
 }

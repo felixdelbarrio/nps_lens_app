@@ -78,7 +78,7 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   ).toBeVisible();
   await expect(page.getByTestId("upload-input")).toBeVisible();
 
-  await page.getByRole("button", { name: /Ingesta/i }).click();
+  await page.getByRole("tab", { name: "Ingesta" }).click();
   await page.getByTestId("upload-input").setInputFiles(marchFixture);
   await page.getByRole("button", { name: "Importar / actualizar NPS" }).click();
   await expect(page.getByTestId("uploads-table")).toContainText(marchFixtureSuffix, {
@@ -88,8 +88,7 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await expect(page.getByTestId("selected-upload-name")).toContainText(marchFixtureSuffix);
   await expect(page.getByTestId("selected-issues-list")).toContainText("extra_columns_detected");
 
-  await page.getByRole("button", { name: /Insights/i }).click();
-  await page.getByRole("button", { name: /Abrir configuración global/i }).click();
+    await page.getByRole("button", { name: /Abrir configuración global/i }).click();
   await page.getByRole("tab", { name: "Ajustes avanzados" }).click();
   const [reprocessed] = await Promise.all([
     page.waitForResponse(response => response.url().includes("/api/reprocess") && response.request().method() === "POST"),
@@ -99,11 +98,11 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await expect(page.getByTestId("reprocess-button")).toHaveText("Reprocesar agregados", {timeout: 15000});
   await page.getByRole("button", { name: /Cerrar configuración/i }).click();
 
-  await page.getByRole("button", { name: /Datos/i }).click();
+  await page.getByRole("tab", { name: "Datos" }).click();
   await expect(page.getByTestId("data-table")).toContainText("Browser");
   await expect(page.getByTestId("error-banner")).toHaveCount(0);
 
-  await page.getByRole("button", { name: /Taxonomy Studio/i }).click();
+  await page.getByRole("tab", { name: "Taxonomy Studio" }).click();
   await expect(page.getByLabel("Marco de clasificación")).toHaveValue("SOURCE");
   await expect(page.getByText("Normalización · tabla de equivalencias")).toHaveCount(0);
   const semantic = page.locator("article").filter({has:page.getByRole("heading", {name:"Crear similitud semántica",exact:true})});
@@ -201,17 +200,16 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await page.getByLabel("Marco de clasificación").selectOption("DISCOVERED");
   await expect(page.getByLabel("Marco de clasificación")).toHaveValue("DISCOVERED");
   await expect(page.getByTestId("error-banner")).toHaveCount(0);
-  await page.getByRole("button", { name: /Insights/i }).click();
-  await page.getByRole("tab", { name: "Comentarios", exact: true }).click();
+    await page.getByRole("button", {name:"Comentarios", exact: true }).click();
   await expect(page.getByRole("combobox", { name: "Clasificación de comentarios", exact: true })).toHaveCount(0);
   await expect(page.getByLabel("Método de vinculación")).toHaveCount(0);
   await expect(page.getByTestId("error-banner")).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("tab", { name: "Evolución NPS", exact:true })).toBeVisible();
+  await expect(page.getByRole("button", {name:"Evolución NPS", exact:true })).toBeVisible();
   await expect(page.getByRole("heading", {name:"Datos acumulados hasta Marzo 2026",exact:true})).toBeVisible({timeout:180000});
   await expect(page.getByTestId("operational-state")).toHaveText("OPERATIVO", {timeout:180000});
-  const evidenceTab = page.getByRole("tab",{name:"Evidencia Helix ↔ VoC",exact:true});
+  const evidenceTab = page.getByRole("button", {name:"Evidencia Helix ↔ VoC",exact:true});
   await evidenceTab.click();
-  await expect(evidenceTab).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByTestId("analysis-filters").getByRole("switch", {name:"Vinculación con LLM"})).toBeDisabled({timeout:45000});
+  await expect(evidenceTab).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("switch", {name:"Vinculación con LLM"})).toBeDisabled({timeout:45000});
 });

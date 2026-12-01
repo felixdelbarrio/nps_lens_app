@@ -29,7 +29,6 @@ function SettingsHarness() {
   return <SettingsSheet
     taxonomyContext={{ service_origin: "Bank", service_origin_n1: "Web" }}
     open activeTab={tab} onTabChange={setTab} onClose={vi.fn()}
-    themeMode="light" setThemeMode={vi.fn()}
     downloadsPath="" setDownloadsPath={vi.fn()}
     helixBaseUrl="" setHelixBaseUrl={vi.fn()}
     reportDimensionAnalysis="palanca" setReportDimensionAnalysis={vi.fn()}

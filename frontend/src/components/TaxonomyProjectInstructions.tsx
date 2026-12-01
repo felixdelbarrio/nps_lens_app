@@ -28,7 +28,7 @@ export function TaxonomyProjectInstructions({ role, context }: { role: keyof typ
   }
 
   return <div className="taxonomy-project-instructions">
-    <button type="button" className="secondary-button" disabled={!data} onClick={() => void copy()}>
+    <button type="button" className="button secondary" disabled={!data} onClick={() => void copy()}>
       {`Copiar instrucciones de ${title}`}
     </button>
     {error ? <p role="alert">No se pudieron cargar las instrucciones. <button type="button" onClick={() => void mutate()}>Reintentar</button></p> : null}
