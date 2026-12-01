@@ -36,14 +36,14 @@ const payload = {
 // The value remains a draft until the user applies the filter.
 async function draftTopic(user: ReturnType<typeof userEvent.setup>, current: string, next: string) {
   const filters = within(screen.getByTestId("topic-filters"));
-  await user.click(filters.getByRole("button", { name: "Filtros", exact: true }));
+  await user.click(filters.getByRole("button", { name: "Filtros" }));
   const dialog = within(filters.getByRole("dialog", { name: "Filtros" }));
   const select = dialog.getByLabelText("Tópico NPS", { selector: "select" });
   expect(select).toHaveValue(current);
   fireEvent.change(select, { target: { value: next } });
   expect(select).toHaveValue(next);
-  expect(dialog.getByRole("button", { name: `Tópico NPS: ${next || "Todos"}`, exact: true })).toBeInTheDocument();
-  return dialog.getByRole("button", { name: "Aplicar filtros", exact: true });
+  expect(dialog.getByRole("button", { name: `Tópico NPS: ${next || "Todos"}` })).toBeInTheDocument();
+  return dialog.getByRole("button", { name: "Aplicar filtros" });
 }
 
 describe("Causal topic filters", () => {
