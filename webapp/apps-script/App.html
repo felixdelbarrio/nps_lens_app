@@ -10,6 +10,9 @@
   let linking = publication.screens?.linking || {};
   let datasets = publication.screens?.data || {};
   const $ = id => document.getElementById(id);
+  const mobileViewport=typeof window.matchMedia==='function'?window.matchMedia('(max-width:780px)'):null;
+  const isMobile=()=>Boolean(mobileViewport?.matches);
+  let lastAdminRoute='data';
   const rows = value => Array.isArray(value) ? value : [];
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
   const label = value => String(value ?? '').replace(/_/g, ' ').replace(/(^|\s)\p{L}/gu, char => char.toLocaleUpperCase());
@@ -90,9 +93,19 @@
   let activityCache = {key:'',report:null};
   let telemetryReady = !viewer.shellDeferred;
 
+  let pendingCharts=[],disposeCharts=[];
   function purgeCharts() {
-    if (!window.Plotly) return;
-    document.querySelectorAll('.chart').forEach(node => window.Plotly.purge(node));
+    disposeCharts.forEach(dispose=>dispose());disposeCharts=[];pendingCharts=[];
+  }
+  function mountPendingCharts(){
+    pendingCharts.forEach(({id,spec})=>{
+      const target=$(id);if(!target)return;
+      let dispose=()=>{};
+      const mount=()=>{if(!target.isConnected)return;if(window.Plotly)dispose=window.NpsUI.mountChart(target,window.Plotly,spec);else target.innerHTML='<p class="empty-state">No se ha podido cargar la visualización.</p>';};
+      if(window.Plotly||document.readyState==='complete')mount();else document.addEventListener('DOMContentLoaded',mount,{once:true});
+      disposeCharts.push(()=>{document.removeEventListener('DOMContentLoaded',mount);dispose();});
+    });
+    pendingCharts=[];
   }
 
   const PUBLIC_VIEW_REGISTRY = {
@@ -155,11 +168,11 @@
     if (!data.length) return '<div class="empty-state">No hay información suficiente en esta edición.</div>';
     const available = [...new Set(data.flatMap(row => Object.keys(row || {})))];
     const columns = [...preferredColumns.filter(key => available.includes(key)), ...available.filter(key => !preferredColumns.includes(key))].filter(key => !/__(href|hyperlink|segments)$/.test(key)).slice(0, 14);
-    return `<div class="table-scroll"><table><thead><tr>${columns.map(key => `<th>${esc(columnLabels[key] || label(key))}</th>`).join('')}</tr></thead><tbody>${data.map(row => `<tr>${columns.map(key => {
+    return `<div class="table-scroll record-table-shell"><table class="record-table" role="table"><thead role="rowgroup"><tr role="row">${columns.map(key => `<th scope="col" role="columnheader">${esc(columnLabels[key] || label(key))}</th>`).join('')}</tr></thead><tbody role="rowgroup">${data.map(row => `<tr role="row">${columns.map(key => {
       const raw = row?.[key];
       const text = Array.isArray(raw) ? raw.join(' · ') : typeof raw === 'object' && raw !== null ? JSON.stringify(raw) : format(raw);
       const href = String(row?.[`${key}__href`] || '');
-      return `<td>${href ? `<a href="${esc(href)}" target="_blank" rel="noreferrer">${esc(text)}</a>` : evidenceText(text,row?.[`${key}__segments`])}</td>`;
+      return `<td role="cell"><span class="record-label" aria-hidden="true">${esc(columnLabels[key] || label(key))}</span>${href ? `<a href="${esc(href)}" target="_blank" rel="noreferrer">${esc(text)}</a>` : evidenceText(text,row?.[`${key}__segments`])}</td>`;
     }).join('')}</tr>`).join('')}</tbody></table></div>`;
   }
   function metric(name, value, delta) {
@@ -169,7 +182,7 @@
   function metrics(items, className='') { return `<div class="metric-grid ${className}">${rows(items).map(item=>metric(item.label,item.value,item.delta)).join('')}</div>`; }
   function figure(spec, id) {
     if (!spec?.data?.length) return '<div class="empty-state">No hay señal suficiente para construir esta visualización.</div>';
-    setTimeout(() => { const target = $(id); if (target && window.Plotly) Plotly.newPlot(target,spec.data,window.NpsUI.chartLayout(spec.layout),{displayModeBar:false,responsive:true}); }, 0);
+    pendingCharts.push({id,spec});
     return `<div id="${id}" class="chart"></div>`;
   }
   function renderScreenFilters() {
@@ -242,7 +255,7 @@
     pendingTopicFilters.push({id,key,topics,value});
     return `<div id="${id}" class="radar-filters"></div>`;
   }
-  function scenarioEvidence(records,kind){if(state.evidenceView==='table'){if(kind==='helix')return table(rows(records).map(row=>({ID:row.incident_id,ID__href:row.url||row.incident_id__href,'Evidencia Helix':row.summary,'Evidencia Helix__segments':row.summary_segments})),50,['ID','Evidencia Helix']);return table(rows(records).map(row=>({ID:row.comment_id,Fecha:row.date,Score:row.nps,Grupo:row.group,Palanca:row.palanca,Subpalanca:row.subpalanca,Comentario:row.comment,Comentario__segments:row.comment_segments})),50,['ID','Fecha','Score','Grupo','Palanca','Subpalanca','Comentario']);}return `<div class="evidence-card-grid">${rows(records).map(row=>`<article class="evidence-card"><div class="evidence-pill-row"><span class="evidence-pill">${esc(kind==='helix'?(row.incident_id||'INC'):`ID: ${row.comment_id||'-'}`)}</span>${kind==='voc'?`<span class="evidence-pill">Fecha: ${esc(format(row.date))}</span><span class="evidence-pill">Score: ${esc(format(row.nps))}</span>`:''}</div><p>${evidenceText(row.summary||row.comment||'',kind==='helix'?row.summary_segments:row.comment_segments)}</p></article>`).join('')||'<div class="empty-state">Sin evidencia visible.</div>'}</div>`;}
+  function scenarioEvidence(records,kind){if(state.evidenceView==='table'){if(kind==='helix')return table(rows(records).map(row=>({ID:row.incident_id,ID__href:row.url||row.incident_id__href,'Evidencia Helix':row.summary,'Evidencia Helix__segments':row.summary_segments})),50,['ID','Evidencia Helix']);return table(rows(records).map(row=>({ID:row.comment_id,Fecha:row.date,Score:row.nps,Grupo:row.group,Palanca:row.palanca,Subpalanca:row.subpalanca,Comentario:row.comment,Comentario__segments:row.comment_segments})),50,['ID','Fecha','Score','Grupo','Palanca','Subpalanca','Comentario']);}return `<div class="evidence-card-grid">${rows(records).map(row=>`<article class="evidence-card"><div class="evidence-pill-row"><span class="evidence-pill">${esc(kind==='helix'?(row.incident_id||'INC'):`ID: ${row.comment_id||'-'}`)}</span>${kind==='voc'?`<span class="evidence-pill">Fecha: ${esc(format(row.date))}</span><span class="evidence-pill">Score: ${esc(format(row.nps))}</span><span class="evidence-pill">Grupo: ${esc(row.group||'–')}</span>`:''}</div><p>${evidenceText(row.summary||row.comment||'',kind==='helix'?row.summary_segments:row.comment_segments)}</p></article>`).join('')||'<div class="empty-state">Sin evidencia visible.</div>'}</div>`;}
   function scenarioCard(card,index,total) {
     if (!card) return '<div class="empty-state">No hay evidencia vinculada en esta edición.</div>';
     const title=card.title||`Escenario ${index+1}`;
@@ -250,7 +263,7 @@
     const helix=rows(card.incident_records), voc=rows(card.comment_records);
     const details=[['helix',`Evidencia Helix (${helix.length})`],['voc',`Comentarios (${voc.length})`]];
     const detail=state.scenarioDetail==='voc'?scenarioEvidence(voc,'voc'):scenarioEvidence(helix,'helix');
-    return `<article class="panel scenario" id="active-scenario" tabindex="-1" aria-label="Escenario de evidencia ${index+1} de ${total}"><header class="scenario-head"><div><p class="eyebrow">Evidencia observada</p><h3>${esc(title)}</h3><p class="scenario-story">${esc(story)}</p></div><span class="scenario-rank" aria-label="Posición ${esc(card.rank||index+1)}">#${esc(card.rank||index+1)}</span></header><div class="scenario-flow">${rows(card.flow_steps).map(step=>`<span>${esc(step)}</span>`).join('')}</div><div class="scenario-overview-grid"><article class="scenario-fact-sheet"><h4>Ficha descriptiva</h4><dl>${rows(card.identity_rows).map(item=>`<div><dt>${esc(item.label)}</dt><dd>${esc(item.value)}</dd></div>`).join('')}</dl></article><div class="scenario-evidence-stack"><article class="scenario-fact-sheet"><h4>${esc(card.linked_incidents ?? helix.length)} incidencias enlazadas</h4><div class="evidence-pill-row">${helix.slice(0,6).map(row=>{const href=row.url||row.incident_id__href;return href?`<a class="evidence-pill" href="${esc(href)}" target="_blank" rel="noreferrer">${esc(row.incident_id||'INC')}</a>`:`<span class="evidence-pill">${esc(row.incident_id||'INC')}</span>`;}).join('')}</div></article><article class="scenario-fact-sheet"><h4>${esc(card.linked_comments ?? voc.length)} comentarios enlazados</h4><div class="evidence-pill-row">${rows(card.score_distribution).map(bucket=>`<span class="evidence-pill">${esc(bucket.label)}</span>`).join('')}</div></article></div></div><div class="scenario-grid">${rows(card.spotlight_metrics).map(item=>`<div class="fact"><span>${esc(item.label||'Indicador')}</span><strong>${esc(item.value ?? "—")}</strong></div>`).join('')}</div><div class="evidence-toolbar"><div class="segmented"><button data-evidence-view="table" class="${state.evidenceView==='table'?'active':''}">Tabla</button><button data-evidence-view="cards" class="${state.evidenceView==='cards'?'active':''}">Cards</button></div><span><strong>${helix.length}</strong> evidencias Helix visibles · <strong>${voc.length}</strong> comentarios VoC visibles</span></div>${contentTabs(details,state.scenarioDetail,'scenario-detail')}${detail}</article>`;
+    return `<article class="spotlight-card spotlight-card-wow" id="active-scenario" tabindex="-1" aria-label="Escenario de evidencia ${index+1} de ${total}"><header class="spotlight-head"><div class="spotlight-copy"><p class="eyebrow">Evidencia observada</p><h3>${esc(title)}</h3><p>${esc(story)}</p></div><span class="spotlight-rank" aria-label="Posición ${esc(card.rank||index+1)}">#${esc(card.rank||index+1)}</span></header><div class="spotlight-flow">${rows(card.flow_steps).map(step=>`<span class="spotlight-step">${esc(step)}</span>`).join('')}</div><div class="scenario-overview-grid"><article class="scenario-fact-sheet"><h4>Ficha descriptiva</h4><dl class="scenario-fact-list">${rows(card.identity_rows).map(item=>`<div class="scenario-fact-row"><dt>${esc(item.label)}</dt><dd>${esc(item.value)}</dd></div>`).join('')}</dl></article><div class="scenario-evidence-stack"><article class="scenario-fact-sheet"><h4>${esc(card.linked_incidents ?? helix.length)} incidencias enlazadas</h4><div class="evidence-pill-row">${helix.slice(0,6).map(row=>{const href=row.url||row.incident_id__href||row.incident_id__hyperlink;return href?`<a class="evidence-pill evidence-pill-link" href="${esc(href)}" target="_blank" rel="noreferrer">${esc(row.incident_id||'INC')}</a>`:`<span class="evidence-pill">${esc(row.incident_id||'INC')}</span>`;}).join('')}</div></article><article class="scenario-fact-sheet"><h4>${esc(card.linked_comments ?? voc.length)} comentarios enlazados</h4><div class="evidence-pill-row">${rows(card.score_distribution).map(bucket=>`<span class="evidence-pill">${esc(bucket.label)}</span>`).join('')}</div></article></div></div><div class="spotlight-metrics spotlight-metrics-compact">${rows(card.spotlight_metrics).map(item=>`<div class="spotlight-metric"><span>${esc(item.label||'Indicador')}</span><strong>${esc(item.value ?? "—")}</strong></div>`).join('')}</div><div class="evidence-toolbar"><div class="evidence-view-toggle"><button data-evidence-view="table" aria-pressed="${state.evidenceView==='table'}" class="${state.evidenceView==='table'?'is-active':''}">Tabla</button><button data-evidence-view="cards" aria-pressed="${state.evidenceView==='cards'}" class="${state.evidenceView==='cards'?'is-active':''}">Cards</button></div><span class="evidence-toolbar-note"><strong>${helix.length}</strong> evidencias Helix visibles · <strong>${voc.length}</strong> comentarios VoC visibles</span></div>${contentTabs(details,state.scenarioDetail,'scenario-detail')}${detail}</article>`;
   }
   function scenarioWorkspace(cards) {
     const items=rows(cards), total=items.length;
@@ -279,7 +292,7 @@
     const tabs = contentTabs(linkingViews);
     if (!linking.available) return tabs + hero('Cruce todavía no disponible',linking.empty_state || 'Se necesita una base Helix y NPS suficiente.',{pills:linking.context_pills}) + linkingDiagnostics(linking.diagnostics);
     const method=linking.causal_method||{}; const context=hero('Ámbito del análisis NPS ↔ Helix',method.summary,{pills:linking.context_pills})+tabs;
-    if (view === 'situation') {const situation=linking.situation||{}, narrative=situation.narrative||{}, evidence=situation.evidence||{};const topics=[...new Set(rows(evidence.rows).map(row=>row['NPS Topic']).filter(Boolean))].sort();return context+linkingDiagnostics(linking.diagnostics)+`<section class="panel stack-panel">${heading(narrative.kicker||'Evidencia observada',narrative.title||linking.diagnostics?.evaluation_message||'Vínculos no evaluados',narrative.summary)}${metrics(narrative.metrics,'metric-grid-3')}${rows(situation.metadata).length?`<div class="pills">${rows(situation.metadata).map(item=>`<span class="pill"><strong>${esc(item.label)}:</strong> ${esc(item.value)}</span>`).join('')}</div>`:''}${situation.note?`<article class="note-card"><p>${esc(situation.note)}</p></article>`:''}${heading('',evidence.title||'Evidencias',evidence.subtitle||'')}${topicFilter("evidence-topic",topics,state.evidenceTopic)}${table(rows(evidence.rows).filter(row=>!state.evidenceTopic||row['NPS Topic']===state.evidenceTopic),100,rows(evidence.columns))}</section>`;}
+    if (view === 'situation') {const situation=linking.situation||{}, narrative=situation.narrative||{}, evidence=situation.evidence||{};const topics=[...new Set(rows(evidence.rows).map(row=>row['NPS Topic']).filter(Boolean))].sort();return context+linkingDiagnostics(linking.diagnostics)+`<section class="panel stack-panel"><section class="hero-banner hero-banner-wow"><p class="eyebrow">${esc(narrative.kicker||'Evidencia observada')}</p><h3>${esc(narrative.title||linking.diagnostics?.evaluation_message||'Vínculos no evaluados')}</h3>${narrative.summary?`<p class="muted">${esc(narrative.summary)}</p>`:''}<div class="hero-metrics hero-metrics-wow">${rows(narrative.metrics).map(item=>`<article class="hero-metric-card${item.label==='Método de agrupación'?' hero-metric-card-lead':''}"><span>${esc(item.label)}</span><strong>${esc(format(item.value))}</strong>${item.hint?`<p>${esc(item.hint)}</p>`:''}</article>`).join('')}</div></section>${rows(situation.metadata).length?`<div class="pills">${rows(situation.metadata).map(item=>`<span class="pill"><strong>${esc(item.label)}:</strong> ${esc(item.value)}</span>`).join('')}</div>`:''}${situation.note?`<article class="note-card"><p>${esc(situation.note)}</p></article>`:''}${heading('',evidence.title||'Evidencias',evidence.subtitle||'')}${topicFilter("evidence-topic",topics,state.evidenceTopic)}${table(rows(evidence.rows).filter(row=>!state.evidenceTopic||row['NPS Topic']===state.evidenceTopic),100,rows(evidence.columns))}</section>`;}
     if (view === 'entity-summary') {const entity=linking.entity_summary||{}, selected=entity.topic_figures?.[state.journeyTopic], chart=selected?{...selected,layout:{...entity.figure?.layout,...selected.layout}}:entity.figure;return context+`<section class="panel stack-panel">${heading('',entity.title||'Resumen de evidencia',entity.subtitle)}${metrics(entity.kpis,'metric-grid-3')}${method.value==='broken_journeys'?topicFilter('journey-topic',Object.keys(entity.topic_figures||{}),state.journeyTopic):''}${heading('',entity.figure_title||'Lectura visual','')}${figure(chart,'entity-chart')}${heading('',entity.table_title||'Detalle de evidencia','')}${table(rows(entity.table).filter(row=>!state.journeyTopic||row['Tópico NPS ancla']===state.journeyTopic),250,rows(entity.columns),entity.column_labels||{})}</section>`;}
     if (view === 'scenarios') return context+`<section class="linking-stack">${heading('',linking.scenarios?.title||'Escenarios de evidencia',linking.scenarios?.subtitle)}<div class="scenario-workspace">${scenarioWorkspace(linking.scenarios?.cards)}</div></section>`;
     return context;
@@ -476,6 +489,9 @@
   }
   function openAdmin(route) {
     if(!viewer.isAdmin)return;
+    if(isMobile()&&route==='import')route='data';
+    if(!ADMIN_VIEWS.some(([id])=>id===route))return;
+    lastAdminRoute=route;
     if(route==='data'){state.adminRoute='';state.area='data';state.section='nps';state.view='nps';}
     else{state.adminRoute=route;state.area='insights';}
     render();
@@ -484,14 +500,14 @@
   function renderNavigation() {
     const active=state.adminRoute||state.area==='data'&&viewer.isAdmin?'admin':state.area==='insights'?state.section:'';
     const items=[...insightSections,...(viewer.isAdmin?[['admin','Administración']]:[])];
-    $('primary-nav').innerHTML=items.map(([id,name])=>`<button type="button" class="nav-button${id===active?' active':''}" ${id===active?'aria-current="page"':''} ${id==='admin'?'id="admin-nav"':''} data-view="${esc(id)}">${window.NpsUI.icons[id]||''}<span>${esc(name)}</span></button>`).join('');
-    $('primary-nav').querySelectorAll('[data-view]').forEach(button=>{button.disabled=geographyLoading;button.onclick=()=>button.dataset.view==='admin'?openAdmin('import'):openPublic(button.dataset.view);});
+    $('primary-nav').innerHTML=items.map(([id,name])=>`<button type="button" class="nav-button${id===active?' active':''}" ${id===active?'aria-current="page"':''} ${id==='admin'?'id="admin-nav"':''} aria-label="${esc(name)}" data-view="${esc(id)}"><span class="icon" aria-hidden="true">${window.NpsUI.icons[id]||''}</span><span class="nav-label">${esc(name)}</span>${id==='admin'||id==='linking'?`<span class="nav-label-compact" aria-hidden="true">${id==='admin'?'Admin.':'Helix ↔ VoC'}</span>`:''}</button>`).join('');
+    $('primary-nav').querySelectorAll('[data-view]').forEach(button=>{button.disabled=geographyLoading;button.onclick=()=>button.dataset.view==='admin'?openAdmin(lastAdminRoute):openPublic(button.dataset.view);});
     const publishedData=document.querySelector('[data-published-data]');
     if(publishedData){publishedData.hidden=Boolean(viewer.isAdmin);publishedData.disabled=geographyLoading;publishedData.onclick=()=>{state.adminRoute='';state.area='data';state.section='nps';state.view='nps';render();};}
     const secondary=$('secondary-nav');
     if(viewer.isAdmin&&(state.adminRoute||state.area==='data')){
       const route=state.adminRoute||'data';secondary.hidden=false;
-      secondary.innerHTML=ADMIN_VIEWS.map(([id,name])=>`<button type="button" class="${id===route?'active':''}" aria-pressed="${id===route}" data-admin-route="${id}">${esc(name)}</button>`).join('');
+      secondary.innerHTML=ADMIN_VIEWS.filter(([id])=>!isMobile()||id!=='import').map(([id,name])=>`<button type="button" class="${id===route?'active':''}" aria-pressed="${id===route}" data-admin-route="${id}">${esc(name)}</button>`).join('');
       secondary.querySelectorAll('[data-admin-route]').forEach(button=>button.onclick=()=>openAdmin(button.dataset.adminRoute));
     }else{secondary.hidden=true;secondary.innerHTML='';}
   }
@@ -501,6 +517,7 @@
     disposeTopicFilters.forEach(dispose=>dispose());disposeTopicFilters=[];pendingTopicFilters=[];
     purgeCharts();
     if(state.adminRoute&&!viewer.isAdmin)state.adminRoute='';
+    if(isMobile()&&state.adminRoute==='import'){state.adminRoute='';state.area='data';state.section='nps';state.view='nps';lastAdminRoute='data';}
     if(state.adminRoute){
       setScreenTitle('admin','Administración');$('screen-description').textContent=VIEW_COPY.admin;
       renderNavigation();renderScreenFilters();renderGeographies();
@@ -521,6 +538,7 @@
     else if(state.area==='insights')html=linkingView(state.view);
     else html=contentTabs(area.sections,state.section,'data-kind','Dataset publicado')+data(state.section);
     $('content').innerHTML=(geographyError?`<section class="panel" role="alert"><p class="error">${esc(geographyError)}</p></section>`:'')+html;
+    mountPendingCharts();
     wireContentActions();
     document.querySelectorAll('[data-data-kind]').forEach(button=>button.onclick=()=>{state.section=button.dataset.dataKind;state.view=state.section;render();});
     pendingTopicFilters.forEach(({id,key,topics,value})=>{const root=$(id);if(root)disposeTopicFilters.push(window.NpsUI.mountFilters(root,{fields:[{key:'topic',label:'Tópico NPS',options:[{value:'',label:'Todos'},...filterOptions(topics)],clear:''}],values:{topic:value},initial:{topic:''},commit:next=>{state[key]=next.topic;render();}}));});
@@ -530,7 +548,7 @@
   }
   if(viewer.isAdmin)document.body.classList.add('is-admin');else document.body.classList.remove('is-admin');
   const hash = location.hash.slice(1).split('/');
-  if(hash[0]==='admin' && viewer.isAdmin && ['newsletter','import','settings'].includes(hash[1])){state.adminRoute=hash[1];state.settingsView=['evolution','telemetry','adoption','publication'].includes(hash[2])?hash[2]:'evolution';}
+  if(hash[0]==='admin' && viewer.isAdmin && ['newsletter','import','settings'].includes(hash[1])){state.adminRoute=hash[1];lastAdminRoute=hash[1];state.settingsView=['evolution','telemetry','adoption','publication'].includes(hash[2])?hash[2]:'evolution';}
   const hashArea = areas.find(area => area.id === hash[0]);
   if (hashArea && hashArea.sections.some(section => section[0] === hash[1])) { state.area = hash[0]; state.section = hash[1]; state.view = hash[2] || detailViews(state.section)[0]?.[0] || state.section; state.scenarioIndex=Math.max(0,Number(hash[3]||1)-1); }
   const monthLabels = {'01':'Enero','02':'Febrero','03':'Marzo','04':'Abril','05':'Mayo','06':'Junio','07':'Julio','08':'Agosto','09':'Septiembre','10':'Octubre','11':'Noviembre','12':'Diciembre'};
@@ -538,6 +556,10 @@
   updateReportLink(viewer.reportUrl);
   window.addEventListener('error',() => queueActivity('client_error','client_error','error'));
   window.addEventListener('pagehide',flushActivity);
+  mobileViewport?.addEventListener('change',()=>{
+    if(isMobile()&&state.adminRoute==='import'){openAdmin('data');return;}
+    renderNavigation();
+  });
   async function start(){
     if(viewer.shellDeferred){
       const shellStarted=performance.now();

@@ -232,7 +232,19 @@ export function App() {
   const [minSimilarity, setMinSimilarity] = useState(0.15);
   const [maxDaysApart, setMaxDaysApart] = useState(90);
   const [mainArea, setMainArea] = useState("insights");
-  const lastAdminArea = useRef("ingest");
+  const [mobile, setMobile] = useState(() => typeof window.matchMedia === "function" && window.matchMedia("(max-width:780px)").matches);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const viewport = window.matchMedia("(max-width:780px)");
+    const update = () => setMobile(viewport.matches);
+    viewport.addEventListener?.("change", update);
+    update();
+    return () => viewport.removeEventListener?.("change", update);
+  }, []);
+  useEffect(() => {
+    if (mobile && mainArea === "ingest") setMainArea("data");
+  }, [mobile, mainArea]);
+  const lastAdminArea = useRef("data");
   const initialFilters = useRef<FilterValues | null>(null);
   const [insightTab, setInsightTab] = useState("summary");
   const [summaryTab, setSummaryTab] = useState("period-aggregates");
@@ -288,7 +300,7 @@ export function App() {
       return;
     }
     didHydrate.current = true;
-    setMainArea(config.nps_dataset.rows || config.helix_dataset.rows || config.access?.local === false && !config.access.is_admin ? "insights" : "ingest");
+    setMainArea(mobile || config.nps_dataset.rows || config.helix_dataset.rows || config.access?.local === false && !config.access.is_admin ? "insights" : "ingest");
     initialContextKey.current = config.default_service_origin;
     const latestYear = getLatestAvailableYear(config.available_years || []);
     const latestMonth = getLatestAvailableMonth(
@@ -311,7 +323,7 @@ export function App() {
     setMaxDaysApart(config.preferences.max_days_apart ?? 90);
     setMinN(config.preferences.min_n_nps_gaps ?? 200);
     setMinNCross(config.preferences.min_n_cross_comparisons ?? 30);
-  }, [config]);
+  }, [config, mobile]);
 
   const monthOptions = useMemo(() => {
     if (!config) {
@@ -1553,7 +1565,7 @@ export function App() {
           <div className="bia-brand"><img src={biaLogo} alt={BRAND.initiative}/><span>{BRAND.initiative_credit}<br/>{BRAND.initiative_name}</span></div>
         </header>
         <PrimaryNav disabled={actionsDisabled} items={canAdmin ? PRIMARY_VIEWS : PUBLIC_VIEWS} value={mainArea === "insights" ? insightTab : "admin"} onChange={value=>startTransition(()=>{
-          if(value === "admin") setMainArea(lastAdminArea.current);
+          if(value === "admin") setMainArea(mobile && lastAdminArea.current === "ingest" ? "data" : lastAdminArea.current);
           else {if(mainArea!=="insights")lastAdminArea.current=mainArea;setMainArea("insights");setInsightTab(value);}
         })}/>
         <main className="workspace">
@@ -1577,13 +1589,13 @@ export function App() {
             </section>
           ) : null}
 
-          {mainArea !== "insights" && canAdmin ? <NavigationTabs items={ADMIN_TABS} value={mainArea} disabled={actionsDisabled} onChange={value=>{lastAdminArea.current=value;setMainArea(value);}}/> : null}
+          {mainArea !== "insights" && canAdmin ? <NavigationTabs items={mobile ? ADMIN_TABS.filter(item => item.id !== "ingest") : ADMIN_TABS} value={mainArea} disabled={actionsDisabled} onChange={value=>{lastAdminArea.current=value;setMainArea(value);}}/> : null}
 
           {mainArea === "insights" && config && !dashboardLoading && !dashboardValidating ? renderInsightsArea() : null}
-          {mainArea === "taxonomy" && config ? <TaxonomyStudio key={JSON.stringify(taxonomyContext)} context={taxonomyContext} classificationContext={classificationContext} onChange={refreshTaxonomy} disabled={actionsDisabled} /> : null}
-          {mainArea === "ingest" && config ? <TaxonomyIngestNotice context={taxonomyContext} revision={latestNpsUpload?.upload_id || ""} onOpen={() => setMainArea("taxonomy")} /> : null}
-          {mainArea === "ingest" && config ? renderIngestArea() : null}
-          {mainArea === "data" && config ? renderDataArea() : null}
+          {canAdmin && mainArea === "taxonomy" && config ? <TaxonomyStudio key={JSON.stringify(taxonomyContext)} context={taxonomyContext} classificationContext={classificationContext} onChange={refreshTaxonomy} disabled={actionsDisabled} /> : null}
+          {!mobile && canAdmin && mainArea === "ingest" && config ? <TaxonomyIngestNotice context={taxonomyContext} revision={latestNpsUpload?.upload_id || ""} onOpen={() => setMainArea("taxonomy")} /> : null}
+          {!mobile && canAdmin && mainArea === "ingest" && config ? renderIngestArea() : null}
+          {canAdmin && mainArea === "data" && config ? renderDataArea() : null}
 
           {(configLoading || dashboardLoading || datasetLoading || (mainArea === "insights" && dashboardValidating)) && (!dashboard || !config || mainArea === "insights") ? (
             <section className="panel">
