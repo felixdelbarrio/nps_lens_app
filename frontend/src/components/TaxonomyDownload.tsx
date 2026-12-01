@@ -15,7 +15,7 @@ export function TaxonomyDownload({ context, mode, proposal = false }: { context:
     } finally { setBusy(false); }
   }
   return <div className="taxonomy-download">
-    <a className="secondary-button" aria-disabled={busy} href={taxonomyUrl("/export", { ...context, mode, ...(proposal ? { proposal: "true" } : {}) })} download onClick={event => { event.preventDefault(); void download(); }}>
+    <a className="button secondary" aria-disabled={busy} href={taxonomyUrl("/export", { ...context, mode, ...(proposal ? { proposal: "true" } : {}) })} download onClick={event => { event.preventDefault(); void download(); }}>
       {busy ? "Descargando…" : "Descargar taxonomía en Excel"}
     </a>
     {message ? <p role="status">{message}</p> : null}

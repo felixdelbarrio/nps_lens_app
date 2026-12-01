@@ -38,7 +38,7 @@ export function RecordTable({ rows, emptyMessage, testId, columns: providedColum
   }
 
   return (
-    <div className="table-shell">
+    <div className="table-scroll">
       <table className="data-table" data-testid={testId}>
         <thead>
           <tr>

@@ -16,7 +16,7 @@ export function HelixUploadsTable({ uploads, onDeleteUpload }: HelixUploadsTable
           <h2>Histórico de ingestas</h2>
         </div>
       </div>
-      <div className="table-shell">
+      <div className="table-scroll">
         <table className="data-table">
           <thead>
             <tr><th>Fichero</th><th>Filas</th><th>Timestamp</th><th /></tr>
@@ -29,7 +29,7 @@ export function HelixUploadsTable({ uploads, onDeleteUpload }: HelixUploadsTable
                 <td>{new Date(upload.uploaded_at).toLocaleString("es-ES")}</td>
                 <td>
                   <button
-                    className="secondary-button danger-button"
+                    className="button secondary button danger"
                     onClick={() => onDeleteUpload(upload)}
                     type="button"
                   >

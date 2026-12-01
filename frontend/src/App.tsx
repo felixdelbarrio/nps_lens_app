@@ -1,6 +1,6 @@
 import { BRAND } from "./brand";
+import { icons } from "./design/icons.js";
 import biaLogo from "./assets/brand/bia.svg";
-import "./brand.css";
 import { ClassificationEngineControl } from "./components/ClassificationEngineControl";
 import { startTransition, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import useSWR from "swr";
@@ -26,6 +26,7 @@ import {
 } from "./api";
 import type {
   DashboardPayload,
+  DashboardConfig,
   DatasetStatus,
   HelixUploadHistoryItem,
   HelixUploadResult,
@@ -44,19 +45,14 @@ import { LinkingWorkspace } from "./components/LinkingWorkspace";
 import { NavigationTabs } from "./components/NavigationTabs";
 import { PlotFigure } from "./components/PlotFigure";
 import { PrimaryNav } from "./components/PrimaryNav";
+import { GeographyTabs } from "./components/GeographyTabs";
+import { FilterPanel, filterOptions, type FilterField, type FilterValues } from "./components/FilterPanel";
 import { RecordTable } from "./components/RecordTable";
 import { SettingsSheet } from "./components/SettingsSheet";
 import type { SettingsTab } from "./components/SettingsSheet";
 import { UploadsTable } from "./components/UploadsTable";
 import { HelixUploadsTable } from "./components/HelixUploadsTable";
 import { Icon } from "./components/Icon";
-import {
-  applyDocumentTheme,
-  normalizeThemeMode,
-  persistThemeMode,
-  readStoredThemeMode,
-  type ThemeMode
-} from "./theme";
 import {
   formatDelta,
   formatMetric,
@@ -66,33 +62,23 @@ import {
 } from "./utils/numberFormat";
 import { toBusinessCopy } from "./utils/businessCopy";
 
-const MAIN_AREAS = [
-  {
-    id: "insights",
-    label: "Insights",
-    description: "Seguimiento analítico y vinculación",
-    icon: "home" as const
-  },
-  {
-    id: "ingest",
-    label: "Ingesta",
-    description: "Nuevas cargas e histórico",
-    icon: "upload" as const
-  },
-  { id: "taxonomy", label: "Taxonomy Studio", description: "Lentes, cobertura y comparación", icon: "database" as const },
-  {
-    id: "data",
-    label: "Datos",
-    description: "Exploración tabular",
-    icon: "database" as const
-  }
-];
-
-const INSIGHT_TABS = [
+const PUBLIC_VIEWS = [
   { id: "summary", label: "Evolución NPS" },
   { id: "nps-analysis", label: "Comentarios" },
   { id: "linking", label: "Evidencia Helix ↔ VoC" }
 ];
+const ADMIN_TABS = [
+  { id: "ingest", label: "Ingesta" },
+  { id: "taxonomy", label: "Taxonomy Studio" },
+  { id: "data", label: "Datos" }
+];
+const PRIMARY_VIEWS = [...PUBLIC_VIEWS, {id:"admin",label:"Administración"}];
+const VIEW_COPY: Record<string,string> = {
+  summary: "Sigue la evolución del NPS y la composición de las opiniones de tus clientes.",
+  "nps-analysis": "Entiende qué dicen los clientes y dónde se concentran las brechas de experiencia.",
+  linking: "Explora la evidencia que conecta los comentarios de los clientes con las incidencias de Helix.",
+  admin: "Gestiona las fuentes, la clasificación y los datos de NPS Lens."
+};
 
 const INGEST_TABS = [
   { id: "new", label: "Nueva carga" },
@@ -226,13 +212,14 @@ function formatKpiValue(
 
 export function App() {
   const [serviceOrigin, setServiceOrigin] = useState("");
+  const [geographicOwners, setGeographicOwners] = useState<string[]>([]);
   const serviceOriginN1 = "";
   const serviceOriginN2 = "";
   const [popYear, setPopYear] = useState("Todos");
   const [popMonth, setPopMonth] = useState("Todos");
   const [npsGroup, setNpsGroup] = useState("Detractores");
   const [scoreChannel, setScoreChannel] = useState("Todos");
-  const [themeMode, setThemeMode] = useState<ThemeMode>(() => readStoredThemeMode());
+  const themeMode = "light" as const; // Market Pulse presentation; API keeps its explicit report theme contract.
   const [downloadsPath, setDownloadsPath] = useState("");
   const [helixBaseUrl, setHelixBaseUrl] = useState("");
   const [reportDimensionAnalysis, setReportDimensionAnalysis] = useState<"palanca" | "subpalanca">("palanca");
@@ -245,6 +232,8 @@ export function App() {
   const [minSimilarity, setMinSimilarity] = useState(0.15);
   const [maxDaysApart, setMaxDaysApart] = useState(90);
   const [mainArea, setMainArea] = useState("insights");
+  const lastAdminArea = useRef("ingest");
+  const initialFilters = useRef<FilterValues | null>(null);
   const [insightTab, setInsightTab] = useState("summary");
   const [summaryTab, setSummaryTab] = useState("period-aggregates");
   const [npsTab, setNpsTab] = useState("topics");
@@ -287,15 +276,19 @@ export function App() {
         service_origin_n1: serviceOriginN1 || undefined,
         service_origin_n2: serviceOriginN2 || undefined
       }),
-    { keepPreviousData: true, revalidateOnFocus: false }
+    { keepPreviousData: false, revalidateOnFocus: false }
   );
+
+  useEffect(() => {
+    if(config) setGeographicOwners(config.service_origins);
+  }, [config]);
 
   useEffect(() => {
     if (!config || didHydrate.current) {
       return;
     }
     didHydrate.current = true;
-    setMainArea(config.nps_dataset.rows || config.helix_dataset.rows ? "insights" : "ingest");
+    setMainArea(config.nps_dataset.rows || config.helix_dataset.rows || config.access?.local === false && !config.access.is_admin ? "insights" : "ingest");
     initialContextKey.current = config.default_service_origin;
     const latestYear = getLatestAvailableYear(config.available_years || []);
     const latestMonth = getLatestAvailableMonth(
@@ -310,7 +303,6 @@ export function App() {
     setNpsGroup(
       chooseDefaultOption(config.nps_groups || ["Todos"], "Detractores", config.preferences.nps_group_choice)
     );
-    setThemeMode(normalizeThemeMode(config.preferences.theme_mode));
     setDownloadsPath(config.preferences.downloads_path || "");
     setHelixBaseUrl(config.preferences.helix_base_url || "");
     setReportDimensionAnalysis(config.preferences.report_dimension_analysis || "palanca");
@@ -329,10 +321,10 @@ export function App() {
   }, [config, popYear]);
 
   useEffect(() => {
-    if (!monthOptions.includes(popMonth)) {
+    if (config && !monthOptions.includes(popMonth)) {
       setPopMonth(getLatestAvailableMonth(monthOptions));
     }
-  }, [monthOptions, popMonth]);
+  }, [config, monthOptions, popMonth]);
 
   useEffect(() => {
     if (!config) {
@@ -437,7 +429,7 @@ export function App() {
       touchpoint_source: touchpointSource,
       theme_mode: themeMode
     }),
-    { keepPreviousData: true, revalidateOnFocus: false }
+    { keepPreviousData: false, revalidateOnFocus: false }
   );
 
   const uploadsKey =
@@ -454,13 +446,13 @@ export function App() {
       service_origin_n1: serviceOriginN1,
       service_origin_n2: serviceOriginN2
     }),
-    { keepPreviousData: true, revalidateOnFocus: false }
+    { keepPreviousData: false, revalidateOnFocus: false }
   );
 
   const { data: helixUploads = [], mutate: mutateHelixUploads } = useSWR<HelixUploadHistoryItem[]>(
     serviceOrigin ? ["helix-uploads", serviceOrigin] : null,
     () => fetchHelixUploads(serviceOrigin),
-    { keepPreviousData: true, revalidateOnFocus: false }
+    { keepPreviousData: false, revalidateOnFocus: false }
   );
 
   const datasetKey =
@@ -497,7 +489,7 @@ export function App() {
       offset: tableOffset,
       limit: tableLimit
     }),
-    { keepPreviousData: true, revalidateOnFocus: false }
+    { keepPreviousData: false, revalidateOnFocus: false }
   );
 
   const isSynchronizing =
@@ -564,7 +556,10 @@ export function App() {
     stableError
   ]);
 
-  const isAdmin = config?.access?.is_admin ?? true;
+  const access = useRef<DashboardConfig["access"]>(undefined);
+  if(config?.access) access.current=config.access;
+  const isAdmin = access.current?.is_admin ?? true;
+  const canAdmin = access.current?.local !== false || isAdmin;
   const causalMethodOptions = config?.causal_method_options || [];
 
   useEffect(() => {
@@ -590,10 +585,6 @@ export function App() {
     }
   }, [causalMethodOptions, touchpointSource, config?.preferences.touchpoint_source]);
 
-  useEffect(() => {
-    applyDocumentTheme(themeMode);
-    persistThemeMode(themeMode);
-  }, [themeMode]);
 
   const preferencesPayload = useMemo<PreferencesPayload>(
     () => ({
@@ -873,154 +864,34 @@ export function App() {
     };
   const selectedUpload = uploads.find((upload) => upload.upload_id === activeUploadId) || latestNpsUpload;
 
-  function renderServiceContainer() {
-    return (
-      <section className="surface-card context-strip-card sidebar-service-card">
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">Contexto de compañía</p>
-            <h2>Owner Support Company</h2>
-            <p className="secondary-copy">
-              Contexto activo para Insights, Ingesta y Datos
-            </p>
-          </div>
-        </div>
-        <div className="field-grid single-column">
-          <label>
-            <span>Owner Support Company</span>
-            <select
-              disabled={actionsDisabled}
-              onChange={(event) => setServiceOrigin(event.target.value)}
-              value={serviceOrigin}
-            >
-              {(config?.service_origins || []).map((origin) => (
-                <option key={origin} value={origin}>
-                  {origin}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      </section>
-    );
-  }
-
-  function renderPeriodContainer() {
-    return (
-      <section className="surface-card context-strip-card sidebar-service-card">
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">PERIOD CONTAINER</p>
-            <h2>Periodo</h2>
-            <p className="secondary-copy">Ventana transversal para aplicación y reportes</p>
-          </div>
-        </div>
-        <div className="field-grid single-column">
-          <label>
-            <span>Año</span>
-            <select
-              data-testid="period-year-select"
-              disabled={actionsDisabled}
-              onChange={(event) => setPopYear(event.target.value)}
-              value={popYear}
-            >
-              {(config?.available_years || ["Todos"]).map((year) => (
-                <option key={year} value={year}>
-                  {year}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            <span>Mes</span>
-            <select
-              data-testid="period-month-select"
-              disabled={actionsDisabled}
-              onChange={(event) => setPopMonth(event.target.value)}
-              value={popMonth}
-            >
-              {monthOptions.map((month) => (
-                <option key={month} value={month}>
-                  {formatMonthOptionLabel(month)}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      </section>
-    );
-  }
-
-  function renderAnalysisFiltersContainer(
-    showCausalMethodFilter: boolean,
-    showScoreGroup: boolean = true
-  ) {
-    const gridClass = `field-grid filters-inline-grid${showCausalMethodFilter ? " has-causal-method" : ""}`;
-
-    return (
-      <section className="surface-card context-strip-card" data-testid="analysis-filters">
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">Filters</p>
-            <h2>FILTROS</h2>
-            <p className="secondary-copy">
-              Sincronizados para Comentarios, Evidencia Helix ↔ VoC y reportes ejecutivos
-            </p>
-          </div>
-        </div>
-        <div className={gridClass}>
-          <label>
-            <span>Canal</span>
-            <select
-              data-testid="score-channel-select"
-              disabled={actionsDisabled}
-              onChange={(event) => setScoreChannel(event.target.value)}
-              value={scoreChannel}
-            >
-              {(config?.score_channels || ["Todos"]).map((channel) => (
-                <option key={channel} value={channel}>
-                  {channel}
-                </option>
-              ))}
-            </select>
-          </label>
-          {!showCausalMethodFilter && showScoreGroup ? (
-            <label>
-              <span>Grupo Score</span>
-              <select
-                data-testid="score-group-select"
-                disabled={actionsDisabled}
-                onChange={(event) => setNpsGroup(event.target.value)}
-                value={npsGroup}
-              >
-                {(config?.nps_groups || ["Todos"]).map((group) => (
-                  <option key={group} value={group}>
-                    {group}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          {showCausalMethodFilter ? (
-            <label>
-              <span>Método de agrupación</span>
-              <select
-                disabled={actionsDisabled}
-                onChange={(event) => setTouchpointSource(event.target.value)}
-                value={touchpointSource}
-              >
-                {causalMethodOptions.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
-          {showCausalMethodFilter && isAdmin && config?.access?.local !== false ? <ClassificationEngineControl kind="helix" context={{...classificationContext, nps_group: LINKING_NPS_GROUP}} disabled={actionsDisabled} onChange={refreshTaxonomy} /> : null}
-        </div>
-      </section>
-    );
+  function renderFilters() {
+    const linkingView = mainArea === "insights" && insightTab === "linking";
+    const commentsView = mainArea === "insights" && insightTab === "nps-analysis";
+    const cohortsView = mainArea === "insights" && insightTab === "summary" && summaryTab === "cohorts";
+    const gapsView = commentsView && npsTab === "gaps";
+    const analysisView = commentsView || linkingView || mainArea === "data";
+    const years = config?.available_years || ["Todos"];
+    const byYear = Object.fromEntries(Object.entries(config?.available_months_by_year || {}).map(([year, months])=>[year,filterOptions(months,formatMonthOptionLabel)]));
+    const fields: FilterField[] = [
+      {key:"year",label:"Año",options:filterOptions(years),clear:years.includes("Todos")?"Todos":undefined,always:true,testId:"period-year-select"},
+      {key:"month",label:"Mes",options:filterOptions(monthOptions,formatMonthOptionLabel),optionsBy:byYear,dependsOn:"year",clear:"Todos",fallback:"latest",always:true,testId:"period-month-select"}
+    ];
+    const values: FilterValues = {year:popYear,month:popMonth,channel:scoreChannel,group:npsGroup,method:touchpointSource,dimension:gapDimension,row:cohortRow,column:cohortCol};
+    if (analysisView) fields.push({key:"channel",label:"Canal",options:filterOptions(config?.score_channels || ["Todos"]),clear:"Todos",always:true,testId:"score-channel-select"});
+    if ((analysisView && !linkingView && !gapsView)) fields.push({key:"group",label:"Grupo Score",options:filterOptions(config?.nps_groups || ["Todos"]),clear:"Todos",always:true,testId:"score-group-select"});
+    if (linkingView) fields.push({key:"method",label:"Método de agrupación",options:causalMethodOptions,always:true});
+    if (gapsView) fields.push({key:"dimension",label:"Dimensión",options:filterOptions(dashboard?.controls.dimensions || [gapDimension]),always:true});
+    if (cohortsView) fields.push({key:"row",label:"Filas",options:filterOptions(dashboard?.controls.cohort_rows || [cohortRow]),always:true},{key:"column",label:"Columnas",options:filterOptions(dashboard?.controls.cohort_columns || [cohortCol]),always:true});
+    if (config && serviceOrigin && !initialFilters.current) initialFilters.current = {...values};
+    return <FilterPanel testId="analysis-filters" fields={fields} values={values} initial={initialFilters.current || values} disabled={actionsDisabled || !serviceOrigin} commit={next=>{
+      setPopYear(next.year); setPopMonth(next.month);
+      if (analysisView) setScoreChannel(next.channel);
+      if (analysisView && !linkingView && !gapsView) setNpsGroup(next.group);
+      if (linkingView) setTouchpointSource(next.method);
+      if (gapsView) setGapDimension(next.dimension);
+      if (cohortsView) {setCohortRow(next.row);setCohortCol(next.column);}
+      setTableOffset(0);
+    }} />;
   }
 
   function renderTopicsPanel() {
@@ -1035,8 +906,8 @@ export function App() {
     }));
 
     return (
-      <section className="surface-card stack-panel">
-        <div className="section-heading">
+      <section className="panel stack-panel">
+        <div className="panel-head">
           <h2>{dashboard?.overview.topic_scope?.title}</h2>
           <p>{dashboard?.overview.topic_scope?.subtitle}</p>
         </div>
@@ -1052,41 +923,11 @@ export function App() {
 
   function renderCohortsPanel() {
     return (
-      <section className="surface-card stack-panel">
-            <div className="section-heading section-heading-inline">
+      <section className="panel stack-panel">
+            <div className="panel-head panel-head-inline">
               <div>
                 <p className="eyebrow">Cohortes</p>
                 <h2>Bolsas de fricción</h2>
-              </div>
-              <div className="inline-actions">
-                <label className="inline-field">
-                  <span>Filas</span>
-                  <select
-                    disabled={actionsDisabled}
-                    onChange={(event) => setCohortRow(event.target.value)}
-                    value={cohortRow}
-                  >
-                    {(dashboard?.controls.cohort_rows || []).map((option) => (
-                      <option key={option} value={option}>
-                        {option}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="inline-field">
-                  <span>Columnas</span>
-                  <select
-                    disabled={actionsDisabled}
-                    onChange={(event) => setCohortCol(event.target.value)}
-                    value={cohortCol}
-                  >
-                    {(dashboard?.controls.cohort_columns || []).map((option) => (
-                      <option key={option} value={option}>
-                        {option}
-                      </option>
-                    ))}
-                  </select>
-                </label>
               </div>
             </div>
             <PlotFigure
@@ -1117,8 +958,8 @@ export function App() {
       "Las barras comparan cada segmento con el NPS clásico acumulado anterior al periodo activo.";
 
     return (
-      <section className="surface-card stack-panel">
-            <div className="section-heading section-heading-inline">
+      <section className="panel stack-panel">
+            <div className="panel-head panel-head-inline">
               <div>
                 <p className="eyebrow">Brechas</p>
                 <h2>{gapTitle}</h2>
@@ -1130,20 +971,6 @@ export function App() {
                     : ""}
                 </p>
               </div>
-              <label className="inline-field">
-                <span>Dimensión</span>
-                <select
-                  disabled={actionsDisabled}
-                  onChange={(event) => setGapDimension(event.target.value)}
-                  value={gapDimension}
-                >
-                  {(dashboard?.controls.dimensions || []).map((option) => (
-                    <option key={option} value={option}>
-                      {option}
-                    </option>
-                  ))}
-                </select>
-              </label>
             </div>
             <PlotFigure
               emptyMessage="No hay datos suficientes para calcular brechas."
@@ -1229,7 +1056,7 @@ export function App() {
 
     if (summaryTab === "daily") {
       return (
-        <section className="surface-card stack-panel">
+        <section className="panel stack-panel">
           <PlotFigure
             emptyMessage="No hay suficientes datos para construir la vista diaria."
             figure={dashboard?.overview.daily_kpis_figure}
@@ -1253,14 +1080,14 @@ export function App() {
 
     if (summaryTab === "period-aggregates") {
       return (
-        <section className="surface-card stack-panel">
+        <section className="panel stack-panel">
           {dashboard?.scope?.historical ? (
             <>
-              <div className="section-heading section-heading-inline scope-period-heading">
+              <div className="panel-head panel-head-inline scope-period-heading">
                 <div>
                   <h3>{dashboard.scope.historical.label}</h3>
                   {dashboard.scope.historical.note ? (
-                    <p className="secondary-copy">{dashboard.scope.historical.note}</p>
+                    <p className="muted">{dashboard.scope.historical.note}</p>
                   ) : null}
                 </div>
               </div>
@@ -1268,11 +1095,11 @@ export function App() {
             </>
           ) : null}
 
-          <div className="section-heading section-heading-inline scope-period-heading">
+          <div className="panel-head panel-head-inline scope-period-heading">
             <div>
               <h3>{dashboard?.scope?.period?.label || dashboard?.context_label || "Periodo seleccionado"}</h3>
               {dashboard?.scope?.period?.note ? (
-                <p className="secondary-copy">{dashboard.scope.period.note}</p>
+                <p className="muted">{dashboard.scope.period.note}</p>
               ) : null}
             </div>
           </div>
@@ -1289,7 +1116,7 @@ export function App() {
 
     if (summaryTab === "volume-mix") {
       return (
-        <section className="surface-card">
+        <section className="panel">
           <PlotFigure
             emptyMessage="No hay suficientes datos para construir la vista diaria."
             figure={dashboard?.overview.daily_volume_mix_figure}
@@ -1305,12 +1132,12 @@ export function App() {
   function renderSummarySection() {
     return (
       <>
-        <section className="surface-card stack-panel">
-          <div className="section-heading section-heading-inline">
+        <section className="panel stack-panel">
+          <div className="panel-head panel-head-inline">
             <div>
               <p className="eyebrow">ÁMBITO DE ANÁLISIS</p>
               <h2>{dashboard?.scope?.cumulative?.label || `Datos acumulados hasta ${dashboard?.context_label || "periodo seleccionado"}`}</h2>
-              <p className="secondary-copy">
+              <p className="muted">
                 {dashboard?.scope?.cumulative?.note || "KPIs agregados para el periodo disponible."}
               </p>
             </div>
@@ -1320,7 +1147,6 @@ export function App() {
         </section>
 
         <NavigationTabs
-          compact
           disabled={actionsDisabled}
           items={SUMMARY_TABS}
           onChange={setSummaryTab}
@@ -1339,7 +1165,6 @@ export function App() {
     return (
       <>
         <NavigationTabs
-          compact
           disabled={actionsDisabled}
           items={NPS_TABS}
           onChange={setNpsTab}
@@ -1353,8 +1178,8 @@ export function App() {
   function renderLinkingSection() {
     if (!linking?.available) {
       return (
-        <section className="surface-card stack-panel">
-          <div className="section-heading">
+        <section className="panel stack-panel">
+          <div className="panel-head">
             <div>
               <p className="eyebrow">Evidencia Helix ↔ VoC</p>
               <h2>Base cruzada y readiness operativo</h2>
@@ -1379,7 +1204,7 @@ export function App() {
             </article>
           </div>
           <article className="note-card">
-            <p className="secondary-copy">
+            <p className="muted">
               {linking?.empty_state ||
                 "El dataset Helix aún no está cargado para este contexto. La vista de vinculación se activará cuando exista base cruzada suficiente."}
             </p>
@@ -1399,13 +1224,12 @@ export function App() {
         {insightTab === "summary" ? renderSummarySection() : null}
         {insightTab === "nps-analysis" ? (
           <>
-            {renderAnalysisFiltersContainer(false, npsTab !== "gaps")}
             {renderNpsSection()}
           </>
         ) : null}
         {insightTab === "linking" ? (
           <>
-            {renderAnalysisFiltersContainer(true)}
+            {canAdmin && config?.access?.local !== false ? <ClassificationEngineControl kind="helix" context={{...classificationContext, nps_group: LINKING_NPS_GROUP}} disabled={actionsDisabled} onChange={refreshTaxonomy} /> : null}
             {renderLinkingSection()}
           </>
         ) : null}
@@ -1420,11 +1244,11 @@ export function App() {
 
     return (
       <section className="workspace-stack">
-        <div className="section-heading">
+        <div className="panel-head">
           <div>
             <p className="eyebrow">Dominio</p>
             <h2>Ingesta y trazabilidad</h2>
-            <p className="secondary-copy">
+            <p className="muted">
               Nueva carga, histórico y detalle de ejecución conviven en el mismo flujo operativo.
             </p>
           </div>
@@ -1482,10 +1306,10 @@ export function App() {
               title="Dataset Helix"
               uploading={isMutating}
             />
-            <section className="panel sidebar-panel">
+            <section className="panel">
               <div className="panel-heading"><div><p className="eyebrow">Zona de borrado</p><h2>Datos de la compañía</h2></div></div>
               <p className="panel-copy">Elimina todo el histórico NPS e incidencias del Owner Support Company activo.</p>
-              <button className="secondary-button danger-button" disabled={actionsDisabled} onClick={() => void handleDeleteOwnerData()} type="button">
+              <button className="button secondary button danger" disabled={actionsDisabled} onClick={() => void handleDeleteOwnerData()} type="button">
                 Borrar completamente {serviceOrigin}
               </button>
             </section>
@@ -1514,8 +1338,8 @@ export function App() {
 
         {ingestTab === "traceability" ? (
           <div className="traceability-layout">
-            <section className="surface-card">
-              <div className="section-heading">
+            <section className="panel">
+              <div className="panel-head">
                 <div>
                   <p className="eyebrow">Histórico</p>
                   <h2>Selecciona una ejecución</h2>
@@ -1531,8 +1355,8 @@ export function App() {
               />
             </section>
 
-            <aside className="surface-card traceability-aside">
-              <div className="section-heading">
+            <aside className="panel traceability-aside">
+              <div className="panel-head">
                 <div>
                   <p className="eyebrow">Detalle de ejecución</p>
                   <h2>Trazabilidad e issues</h2>
@@ -1580,7 +1404,7 @@ export function App() {
                         procesarlo de nuevo con las reglas actuales.
                       </p>
                       <button
-                        className="secondary-button"
+                        className="button secondary"
                         data-testid="replace-duplicate-upload"
                         disabled={actionsDisabled || isMutating}
                         onClick={() => void handleReplaceNpsUpload(selectedUpload)}
@@ -1597,18 +1421,18 @@ export function App() {
         ) : null}
 
         {ingestTab === "publication" ? (
-          <section className="surface-card stack-panel publication-panel">
-            <div className="section-heading section-heading-inline">
+          <section className="panel stack-panel publication-panel">
+            <div className="panel-head panel-head-inline">
               <div>
                 <p className="eyebrow">Canal Web</p>
                 <h2>Preparar la edición para la WebApp</h2>
-                <p className="secondary-copy">
+                <p className="muted">
                   Genera una edición estática del mes seleccionado (el último disponible si eliges Todos), todas las pantallas de análisis
                   y la presentación ejecutiva que utilizará la newsletter.
                 </p>
               </div>
               <button
-                className="primary-button"
+                className="button primary"
                 data-testid="publication-download-button"
                 disabled={actionsDisabled}
                 onClick={() => void handleDownloadPublication()}
@@ -1632,7 +1456,7 @@ export function App() {
               </article>
             </div>
             <article className="note-card">
-              <p className="secondary-copy">
+              <p className="muted">
                 La edición se comprime y valida contra el límite de publicación. No incluye
                 configuración administrativa ni telemetría.
               </p>
@@ -1646,12 +1470,11 @@ export function App() {
   function renderDataArea() {
     return (
       <section className="workspace-stack">
-        {renderAnalysisFiltersContainer(false)}
-        <div className="section-heading section-heading-inline">
+        <div className="panel-head panel-head-inline">
           <div>
             <p className="eyebrow">Datos</p>
             <h2>Exploración tabular</h2>
-            <p className="secondary-copy">Vista tabular paginada para inspección directa de datasets persistidos.</p>
+            <p className="muted">Vista tabular paginada para inspección directa de datasets persistidos.</p>
           </div>
           <label className="inline-field">
             <span>Muestra</span>
@@ -1673,7 +1496,6 @@ export function App() {
         </div>
 
         <NavigationTabs
-          compact
           items={DATA_TABS}
           onChange={(value) => {
             setDataTab(value as "nps" | "helix");
@@ -1683,7 +1505,7 @@ export function App() {
           value={dataTab}
         />
 
-        <section className="surface-card stack-panel">
+        <section className="panel stack-panel">
           <div className="table-meta">
             <span>Filas: {formatNumber(datasetTable?.total_rows, { fallback: "0" })}</span>
             <span>Columnas: {datasetTable?.columns.length || 0}</span>
@@ -1698,7 +1520,7 @@ export function App() {
 
           <div className="pager">
             <button
-              className="secondary-button"
+              className="button secondary"
               disabled={actionsDisabled || tableOffset === 0}
               onClick={() => setTableOffset((current) => Math.max(0, current - tableLimit))}
               type="button"
@@ -1709,7 +1531,7 @@ export function App() {
               {datasetTable?.offset || 0}-{(datasetTable?.offset || 0) + (datasetTable?.rows.length || 0)} / {datasetTable?.total_rows || 0}
             </span>
             <button
-              className="secondary-button"
+              className="button secondary"
               disabled={actionsDisabled || !datasetTable?.has_more}
               onClick={() => setTableOffset((current) => current + tableLimit)}
               type="button"
@@ -1722,74 +1544,32 @@ export function App() {
     );
   }
 
+  const screenId=mainArea==="insights"?insightTab:"admin";
   return (
     <>
-      <main className="app-shell">
-        <aside className="app-sidebar">
-          <div className="brand-card">
-            <img className="brand-logo" src="/assets/brand/bbva-bei.png" alt={BRAND.name} />
-            <h1>NPS Lens</h1>
-            <p className="secondary-copy">
-              NPS e incidencias relacionadas.
-            </p>
-            <div className="initiative-signature">
-              <img src={biaLogo} alt={BRAND.initiative} />
-              <div><span>{BRAND.initiative_credit}</span><strong>{BRAND.initiative_name}</strong></div>
+      <div className="app-shell">
+        <header className="topbar">
+          <div className="brand"><img className="bbva-logo" src="/assets/brand/bbva-bei.png" alt={BRAND.name}/><h1 className="brand-product">NPS Lens</h1></div>
+          <div className="bia-brand"><img src={biaLogo} alt={BRAND.initiative}/><span>{BRAND.initiative_credit}<br/>{BRAND.initiative_name}</span></div>
+        </header>
+        <PrimaryNav disabled={actionsDisabled} items={canAdmin ? PRIMARY_VIEWS : PUBLIC_VIEWS} value={mainArea === "insights" ? insightTab : "admin"} onChange={value=>startTransition(()=>{
+          if(value === "admin") setMainArea(lastAdminArea.current);
+          else {if(mainArea!=="insights")lastAdminArea.current=mainArea;setMainArea("insights");setInsightTab(value);}
+        })}/>
+        <main className="workspace">
+          <section className="section-head">
+            <div><span className="section-kicker">Banca de Empresas e Instituciones</span><h2><span className="icon" aria-hidden="true" dangerouslySetInnerHTML={{__html:icons[screenId]||""}}/>{PRIMARY_VIEWS.find(item=>item.id===screenId)?.label}</h2><p>{VIEW_COPY[screenId]}</p></div>
+            <div className="report-slot">
+              <button aria-label="Generar reporte en PowerPoint" className="button report-action" data-testid="generate-report-button" disabled={actionsDisabled} onClick={()=>void handleDownloadReport()} type="button"><Icon name="presentation"/><span>Descargar informe</span></button>
+              {canAdmin && mainArea!=="insights" ? <button aria-label="Abrir configuración global" className="button secondary" disabled={actionsDisabled} onClick={()=>setSettingsOpen(true)} type="button"><Icon name="settings"/><span>Configuración</span></button> : null}
             </div>
-          </div>
-
-          {renderServiceContainer()}
-          {renderPeriodContainer()}
-
-          <PrimaryNav
-            disabled={actionsDisabled}
-            items={MAIN_AREAS.filter((item) => isAdmin || item.id !== "ingest")}
-            onChange={(value) => startTransition(() => setMainArea(value))}
-            value={mainArea}
-          />
-        </aside>
-
-        <section className="workspace">
-          <header className="topbar">
-            <div className="topbar-actions topbar-actions-floating">
-              <button
-                aria-label="Generar reporte en PowerPoint"
-                className="icon-button topbar-icon-button"
-                data-testid="generate-report-button"
-                disabled={actionsDisabled}
-                onClick={() => void handleDownloadReport()}
-                type="button"
-              >
-                <Icon name="presentation" />
-              </button>
-              {isAdmin ? (
-                <button
-                  aria-label="Abrir configuración global"
-                  className="icon-button topbar-icon-button"
-                  disabled={actionsDisabled}
-                  onClick={() => setSettingsOpen(true)}
-                  type="button"
-                >
-                  <Icon name="settings" />
-                </button>
-              ) : null}
-            </div>
-            <div className="topbar-copy">
-              <p className="eyebrow">BBVA · Banca de Empresas e Instituciones</p>
-              <h2>Orquestación operativa</h2>
-              <p data-testid="status-copy">{statusCopy}</p>
-            </div>
-            <div className="topbar-actions">
-              <span
-                aria-busy={operationalState !== "operativo"}
-                className={`status-chip${operationalState !== "operativo" ? " is-busy" : ""}`}
-                data-testid="operational-state"
-              >
-                {operationalState.toUpperCase()}
-              </span>
-            </div>
-          </header>
-
+            <div className="data-freshness"><span className={`status-chip${operationalState!=="operativo"?" is-busy":""}`} aria-busy={operationalState!=="operativo"} data-testid="operational-state">{operationalState.toUpperCase()}</span><span className="muted" data-testid="status-copy">{statusCopy}</span></div>
+            {renderFilters()}
+          </section>
+          <GeographyTabs owners={geographicOwners} selected={serviceOrigin} disabled={actionsDisabled} onSelect={owner=>{
+            setError(null);setTableOffset(0);setActiveUploadId(null);setLatestNpsUpload(null);setLatestHelixUpload(null);setServiceOrigin(owner);
+          }}/>
+          <section className="workspace-stack">
           {error ? (
             <section className="error-banner" data-testid="error-banner">
               <strong>Fallo operativo</strong>
@@ -1797,33 +1577,25 @@ export function App() {
             </section>
           ) : null}
 
-          {mainArea === "insights" ? (
-            <div className="insight-nav-strip">
-              <NavigationTabs
-                compact
-                disabled={actionsDisabled}
-                items={INSIGHT_TABS}
-                onChange={setInsightTab}
-                value={insightTab}
-              />
-            </div>
-          ) : null}
+          {mainArea !== "insights" && canAdmin ? <NavigationTabs items={ADMIN_TABS} value={mainArea} disabled={actionsDisabled} onChange={value=>{lastAdminArea.current=value;setMainArea(value);}}/> : null}
 
-          {mainArea === "insights" ? renderInsightsArea() : null}
-          {mainArea === "taxonomy" ? <TaxonomyStudio key={JSON.stringify(taxonomyContext)} context={taxonomyContext} classificationContext={classificationContext} onChange={refreshTaxonomy} disabled={actionsDisabled} /> : null}
-          {mainArea === "ingest" ? <TaxonomyIngestNotice context={taxonomyContext} revision={latestNpsUpload?.upload_id || ""} onOpen={() => setMainArea("taxonomy")} /> : null}
-          {mainArea === "ingest" ? renderIngestArea() : null}
-          {mainArea === "data" ? renderDataArea() : null}
+          {mainArea === "insights" && config && !dashboardLoading && !dashboardValidating ? renderInsightsArea() : null}
+          {mainArea === "taxonomy" && config ? <TaxonomyStudio key={JSON.stringify(taxonomyContext)} context={taxonomyContext} classificationContext={classificationContext} onChange={refreshTaxonomy} disabled={actionsDisabled} /> : null}
+          {mainArea === "ingest" && config ? <TaxonomyIngestNotice context={taxonomyContext} revision={latestNpsUpload?.upload_id || ""} onOpen={() => setMainArea("taxonomy")} /> : null}
+          {mainArea === "ingest" && config ? renderIngestArea() : null}
+          {mainArea === "data" && config ? renderDataArea() : null}
 
-          {(dashboardLoading || datasetLoading) && !dashboard ? (
-            <section className="surface-card">
+          {(configLoading || dashboardLoading || datasetLoading || (mainArea === "insights" && dashboardValidating)) && (!dashboard || !config || mainArea === "insights") ? (
+            <section className="panel">
               <p className="empty-state">Preparando la vista operativa...</p>
             </section>
           ) : null}
         </section>
       </main>
+      <footer className="footer"><strong>NPS Lens · BBVA</strong><span>Digital Client Experience · Banca de Empresas e Instituciones</span><span>{BRAND.initiative_credit} {BRAND.initiative_name}</span></footer>
+      </div>
 
-      {isAdmin ? (
+      {canAdmin ? (
         <SettingsSheet
           taxonomyContext={taxonomyContext}
           classificationContext={classificationContext}
@@ -1853,8 +1625,6 @@ export function App() {
           setMinNCross={setMinNCross}
           setMinSimilarity={setMinSimilarity}
           setMaxDaysApart={setMaxDaysApart}
-          setThemeMode={setThemeMode}
-          themeMode={themeMode}
         />
       ) : null}
     </>

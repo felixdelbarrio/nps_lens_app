@@ -1,6 +1,7 @@
 """Branding stays readable, single-sourced and outside the analytical content."""
 
 import json
+import re
 import subprocess
 from base64 import b64decode
 from datetime import date
@@ -19,7 +20,6 @@ from nps_lens.design.brand import (
     BRAND_ASSETS,
     EMAIL_CORPORATE_HEADING,
     EMAIL_SIGNATURE,
-    SIGNATURE_CSS,
     email_signature,
 )
 from nps_lens.platform.publication import _newsletter
@@ -133,10 +133,21 @@ def test_newsletter_and_browser_assets_share_the_signature_and_font(tmp_path):
 def test_initiative_logo_has_no_white_plate_in_any_browser_surface():
     svg = Path("frontend/src/assets/brand/bia.svg").read_text()
     assert '<rect width="213" height="130" fill="white"' not in svg
-    assert "background-color:#fff" not in SIGNATURE_CSS
-    assert "background:#fff" not in SIGNATURE_CSS
-    assert Path("frontend/src/brand.css").read_text().strip().endswith(SIGNATURE_CSS.strip())
-    assert SIGNATURE_CSS.strip() in Path("webapp/apps-script/BrandIdentity.html").read_text()
+    css = Path("frontend/src/design/design-system.css").read_text()
+    web = Path("webapp/apps-script/DesignSystem.html").read_text()
+    identity = Path("webapp/apps-script/BrandIdentity.html").read_text()
+    # Both active surfaces must use the transparent source, not a legacy stylesheet.
+    for selector in (".bia-brand img", ".bia-logo"):
+        pattern = re.escape(selector) + r"\{([^}]*)\}"
+        local_rules = re.findall(pattern, css)
+        web_rules = re.findall(pattern, web)
+        assert local_rules and web_rules
+        for rule in (*local_rules, *web_rules, *re.findall(pattern, identity)):
+            assert not re.search(r"background(?:-color)?:\s*(?:#fff(?:fff)?|white)\b", rule, re.I)
+    embedded = re.search(r'--asset-bia-logo:url\("data:image/svg\+xml;base64,([^"]+)"\)', identity)
+    assert embedded is not None
+    assert b64decode(embedded.group(1)).decode() == svg
+    assert not Path("frontend/src/brand.css").exists()
 
 
 def test_newsletter_dark_mode_protection_is_shared_and_uses_corporate_token():

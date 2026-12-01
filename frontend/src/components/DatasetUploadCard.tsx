@@ -125,7 +125,7 @@ export function DatasetUploadCard({
             <>
               <div className="inline-actions">
                 <button
-                  className="secondary-button"
+                  className="button secondary"
                   disabled={disabled || uploading}
                   onClick={() => void handlePickDesktopFile()}
                   type="button"
@@ -161,7 +161,7 @@ export function DatasetUploadCard({
         </label>
       </div>
 
-      <button className="primary-button" disabled={disabled || uploading || !hasSelectedFile} type="submit">
+      <button className="button primary" disabled={disabled || uploading || !hasSelectedFile} type="submit">
         {uploading ? "Importando..." : ctaLabel}
       </button>
 

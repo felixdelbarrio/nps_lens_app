@@ -58,7 +58,7 @@ export function ColumnAliasMaintenance({
 
   return (
     <div className="settings-section-stack">
-      <p className="secondary-copy">
+      <p className="muted">
         Se busca primero el nombre estándar. Los alias solo identifican cabeceras y no cambian valores ni reglas NPS.
       </p>
       <p className="field-hint">
@@ -99,7 +99,7 @@ export function ColumnAliasMaintenance({
           />
         </article>
       ))}
-      <button className="primary-button" disabled={disabled || saving || !draft} onClick={() => void save()} type="button">
+      <button className="button primary" disabled={disabled || saving || !draft} onClick={() => void save()} type="button">
         {saving ? "Guardando…" : "Guardar alias de columnas"}
       </button>
       {message ? <p role="status">{message}</p> : null}

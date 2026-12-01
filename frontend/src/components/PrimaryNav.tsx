@@ -1,38 +1,13 @@
-import { Icon } from "./Icon";
+import { icons } from "../design/icons.js";
 
 type PrimaryNavProps = {
-  items: Array<{
-    id: string;
-    label: string;
-    description: string;
-    icon: "home" | "upload" | "database";
-  }>;
+  items: Array<{id:string;label:string}>;
   value: string;
-  onChange: (value: string) => void;
+  onChange: (value:string)=>void;
   disabled?: boolean;
 };
-
-export function PrimaryNav({ items, value, onChange, disabled = false }: PrimaryNavProps) {
-  return (
-    <nav aria-label="Áreas principales" className="primary-nav">
-      {items.map((item) => (
-        <button
-          aria-current={item.id === value ? "page" : undefined}
-          className={`primary-nav-item${item.id === value ? " is-active" : ""}`}
-          disabled={disabled}
-          key={item.id}
-          onClick={() => onChange(item.id)}
-          type="button"
-        >
-          <span className="primary-nav-icon">
-            <Icon className="bbva-icon-solid" label={item.label} name={item.icon} />
-          </span>
-          <span className="primary-nav-copy">
-            <strong>{item.label}</strong>
-            <span>{item.description}</span>
-          </span>
-        </button>
-      ))}
-    </nav>
-  );
+export function PrimaryNav({items,value,onChange,disabled=false}:PrimaryNavProps) {
+  return <nav className="main-nav" aria-label="Secciones">
+    {items.map(item=><button key={item.id} id={item.id==='admin'?'admin-nav':undefined} className={`nav-button${item.id===value?' active':''}`} aria-current={item.id===value?'page':undefined} disabled={disabled} onClick={()=>onChange(item.id)} type="button"><span className="icon" aria-hidden="true" dangerouslySetInnerHTML={{__html:icons[item.id]||''}}/><span>{item.label}</span></button>)}
+  </nav>;
 }

@@ -267,11 +267,11 @@ export function ServiceOriginMaintenance({
       </div>
 
       <div className="maintenance-layout">
-        <section className="surface-card maintenance-column">
-          <div className="section-heading">
+        <section className="panel maintenance-column">
+          <div className="panel-head">
             <div>
               <h3>Owner Support Company</h3>
-              <p className="secondary-copy">
+              <p className="muted">
                 Define las compañías disponibles como contexto transversal.
               </p>
             </div>
@@ -306,17 +306,17 @@ export function ServiceOriginMaintenance({
               placeholder="Añadir compañía"
               value={newOrigin}
             />
-            <button className="secondary-button" onClick={handleAddOrigin} type="button">
+            <button className="button secondary" onClick={handleAddOrigin} type="button">
               Añadir
             </button>
           </div>
         </section>
 
-        <section className="surface-card maintenance-column">
-          <div className="section-heading">
+        <section className="panel maintenance-column">
+          <div className="panel-head">
             <div>
               <h3>Canal</h3>
-              <p className="secondary-copy">
+              <p className="muted">
                 {selectedOrigin
                   ? `Canales con vinculación opcional para ${selectedOrigin}.`
                   : "Selecciona una compañía para editar sus canales."}
@@ -351,24 +351,24 @@ export function ServiceOriginMaintenance({
               placeholder="Añadir canal"
               value={newN1}
             />
-            <button className="secondary-button" onClick={handleAddN1} type="button">
+            <button className="button secondary" onClick={handleAddN1} type="button">
               Añadir
             </button>
           </div>
         </section>
       </div>
 
-      <section className="surface-card maintenance-column">
-        <div className="section-heading section-heading-inline">
+      <section className="panel maintenance-column">
+        <div className="panel-head panel-head-inline">
           <div>
             <h3>N1 y N2 de Helix asignados al canal</h3>
-            <p className="secondary-copy">
+            <p className="muted">
               {selectedOrigin && selectedN1
                 ? `Asigna valores exactos de N1 o N2 a ${selectedOrigin} · ${selectedN1}. Si no añades ninguno, la vinculación aplicará a todos los comentarios y canales.`
                 : "Selecciona compañía y canal para configurar la atribución opcional."}
             </p>
           </div>
-          <button className="primary-button" onClick={() => void handleSave()} type="button">
+          <button className="button primary" onClick={() => void handleSave()} type="button">
             {saving ? "Guardando..." : "Guardar canales"}
           </button>
         </div>
@@ -395,7 +395,7 @@ export function ServiceOriginMaintenance({
             placeholder="Añadir valor N1 o N2"
             value={newN2}
           />
-          <button className="secondary-button" onClick={handleAddN2} type="button">
+          <button className="button secondary" onClick={handleAddN2} type="button">
             Añadir
           </button>
         </div>

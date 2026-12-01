@@ -32,7 +32,7 @@ def test_apps_script_webapp_preserves_local_navigation_and_causal_detail() -> No
     assert "Oportunidades priorizadas" not in web
     assert "comments.gaps?.[state.scoreChannel]?.[state.gapDimension]" in web
     assert "comments.gaps?.[state.scoreChannel]?.[state.npsGroup]" not in web
-    assert "view==='gaps'?'':`<label class=\"field\">Grupo score" in web
+    assert "state.view!=='gaps'&&rows(controls.groups).length" in web
     assert "['volume-mix','Cómo y cuándo lo dicen'],['cohorts','Comparativas cruzadas']" in web
     assert "readonlyField('Canal','Web')" in web
     for causal_detail in ("Evidencia Helix", "Comentarios"):
@@ -94,9 +94,10 @@ def test_admin_navigation_and_activity_are_centralized() -> None:
     index = (ROOT / "webapp" / "apps-script" / "Index.html").read_text(encoding="utf-8")
     design = (ROOT / "webapp" / "apps-script" / "DesignSystem.html").read_text(encoding="utf-8")
 
-    assert 'data-admin-route="settings"' in index
-    assert 'data-admin-route="newsletter"' in index
-    assert 'data-admin-route="import"' in index
+    assert "['settings','Configuración']" in app
+    assert "['newsletter','Newsletter']" in app
+    assert "['import','Ingesta']" in app
+    assert 'id="primary-nav"' in index
     assert "Adopción" in app
     assert "['evolution','Evolución NPS']" in app
     assert "contentTabs(settingsViews,view,'settings','Secciones de configuración')" in app
@@ -107,10 +108,10 @@ def test_admin_navigation_and_activity_are_centralized() -> None:
     assert "Probar newsletter" in app
     assert "recordActivityEvents" in app
     assert "recordTelemetry" not in app
-    assert ".workspace-action" in design
+    assert ".report-action" in design
     assert (
-        ".settings-page{display:flex;flex-direction:column;gap:24px;min-width:0;width:100%}"
-        in design
+        ".settings-page{display:flex;flex-direction:column;"
+        "gap:var(--space-3);min-width:0;width:100%}" in design
     )
     assert ".settings-tabs{" not in design
     assert ".activity-metrics{grid-column:1/-1}" in design

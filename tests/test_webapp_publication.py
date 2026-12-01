@@ -194,7 +194,8 @@ def test_newsletter_locks_the_published_causal_method() -> None:
 
     assert "?source=newsletter&scope=" in newsletter
     assert "viewer.causalMethodLocked" in webapp
-    assert "if(viewer.causalMethodLocked||scopeCatalog.length<2)" in app
+    assert "return viewer.causalMethodLocked?[current]" in app
+    assert "if(geographyLoading||viewer.causalMethodLocked||" in app
 
 
 def test_newsletter_and_webapp_are_responsive_on_mobile() -> None:
@@ -210,9 +211,9 @@ def test_newsletter_and_webapp_are_responsive_on_mobile() -> None:
     assert (
         'name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"' in index
     )
-    assert "html,body{width:100%;max-width:100%;overflow-x:hidden}" in design
-    assert "@media(max-width:600px)" in design
-    assert ".table-wrap table{width:max-content;min-width:100%}" in design
+    assert "html{min-width:0}" in design
+    assert "@media (max-width:600px)" in design
+    assert ".table-scroll{min-width:0;max-width:100%;width:100%;overflow:auto" in design
     assert 'class="email-card"' in newsletter
     assert 'class="quote-table"' in newsletter
     assert "@media only screen and (max-width:600px)" in newsletter
