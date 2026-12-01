@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pandas as pd
+import pytest
 from fastapi.testclient import TestClient
 
 from nps_lens.api.app import create_app
@@ -265,3 +266,73 @@ def test_gcp_iap_domain_and_admin_boundaries(tmp_path: Path) -> None:
     assert saved_path.name.startswith("nps-lens-telemetria-")
     assert saved_path.suffix == ".json"
     assert saved_path.read_bytes() == telemetry.content
+
+
+@pytest.mark.parametrize("kind", ["comments", "helix"])
+def test_classification_engine_does_not_expose_internal_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    app = create_app(_settings(tmp_path))
+    dashboard = app.state.dashboard_service
+    monkeypatch.setattr(dashboard.taxonomy, "state", lambda context: {"active": "SOURCE"})
+
+    def fail_source(*args: object, **kwargs: object) -> pd.DataFrame:
+        raise ValueError("Traceback: /private/internal/corpus.parquet")
+
+    monkeypatch.setattr(dashboard.taxonomy, "source", fail_source)
+    monkeypatch.setattr(dashboard, "_load_nps_df", fail_source)
+    client = TestClient(app)
+    route = f"/api/taxonomy/{kind}/engine"
+
+    status = client.get(route)
+    assert status.status_code == 200
+    assert status.json()["ready"] is False
+    assert status.json()["linking_ready"] is False
+    reason = status.json()["reason"]
+    assert reason == (
+        "No se pudo comprobar el estado de clasificación. Revisa los datos y la taxonomía activa."
+    )
+    assert "Traceback" not in status.text
+    assert "/private/internal" not in status.text
+
+    rejected = client.put(route, params={"engine": "llm"})
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"] == reason
+
+
+@pytest.mark.parametrize(
+    ("mode", "proposal", "expected_name"),
+    [
+        ("SOURCE", False, "taxonomia-source.xlsx"),
+        ("COMPLETED", False, "taxonomia-completed.xlsx"),
+        ("DISCOVERED", False, "taxonomia-discovered.xlsx"),
+        ("DISCOVERED", True, "taxonomia-discovered-propuesta.xlsx"),
+    ],
+)
+def test_taxonomy_export_preserves_allowed_file_names(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    proposal: bool,
+    expected_name: str,
+) -> None:
+    monkeypatch.delenv("NPS_LENS_UI_DOWNLOADS_PATH", raising=False)
+    app = create_app(_settings(tmp_path))
+    taxonomy = app.state.dashboard_service.taxonomy
+    catalog = {"taxonomy": [{"lever": "Acceso", "sublevers": ["Portal"]}]}
+    monkeypatch.setattr(taxonomy, "catalog", lambda context, selected: catalog)
+    monkeypatch.setattr(
+        taxonomy, "state", lambda context: {"proposed_discovered_taxonomy": catalog}
+    )
+    monkeypatch.setattr("nps_lens.api.app.taxonomy_excel", lambda catalog: b"xlsx")
+    client = TestClient(app)
+
+    response = client.get("/api/taxonomy/export", params={"mode": mode, "proposal": proposal})
+    assert response.status_code == 200
+    assert response.headers["content-disposition"] == f'attachment; filename="{expected_name}"'
+    saved_path = Path(response.headers["x-nps-lens-saved-path"])
+    assert saved_path == (tmp_path / "downloads" / expected_name).resolve()
+    assert saved_path.read_bytes() == response.content == b"xlsx"
+    rejected = client.get("/api/taxonomy/export", params={"mode": "../unsafe"})
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"] == "Taxonomía desconocida."
