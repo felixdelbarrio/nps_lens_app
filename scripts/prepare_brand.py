@@ -94,7 +94,9 @@ def main():
         css.append(f':root{{--asset-{key}:url("data:{mime};base64,{encoded}")}}')
     tiempos = fonts / "tiempos-headline-bold.woff2"
     encoded = b64encode(tiempos.read_bytes()).decode()
-    css.append(f'@font-face{{font-family:"Tiempos Headline";src:url("data:font/woff2;base64,{encoded}") format("woff2");font-weight:700;font-style:normal;font-display:swap}}')
+    css.append(
+        f'@font-face{{font-family:"Tiempos Headline";src:url("data:font/woff2;base64,{encoded}") format("woff2");font-weight:700;font-style:normal;font-display:swap}}'
+    )
     css.append("</style>")
     (ROOT / "webapp/apps-script/BrandIdentity.html").write_text("\n".join(css) + "\n")
 
