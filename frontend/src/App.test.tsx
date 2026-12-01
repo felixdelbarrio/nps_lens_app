@@ -498,10 +498,44 @@ describe("App", () => {
     return screen.getByTestId("analysis-filters").querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`);
   }
 
+  // A status message may survive the start of another SWR request. Synchronize
+  // with the actual enabled dashboard and the hydrated scope, not the message alone.
+  async function waitForInitialDashboard(month = "03") {
+    await waitFor(() => {
+      expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
+      expect(screen.getByRole("tab", { name: "Agregados por periodo", selected: true })).toBeEnabled();
+      expect(screen.getByTestId("generate-report-button")).toBeEnabled();
+      expect(filterControl("Año")).toHaveValue("2026");
+      expect(filterControl("Mes")).toHaveValue(month);
+      expect(screen.getByText("KPIs agregados para el periodo del 2026-01-01 al 2026-03-31.")).toBeInTheDocument();
+    });
+  }
+
+  async function clickReady(
+    user: ReturnType<typeof userEvent.setup>,
+    role: "button" | "tab",
+    name: string | RegExp
+  ) {
+    // Re-query on every retry: the imperative filter/geography hosts replace nodes.
+    const control = await waitFor(() => {
+      const current = screen.getByRole(role, { name });
+      expect(current).toBeEnabled();
+      return current;
+    });
+    await user.click(control);
+  }
+
   async function applyFilter(user: ReturnType<typeof userEvent.setup>, label: string, value: string) {
-    await user.click(screen.getByTestId("analysis-filters").querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!);
-    fireEvent.change(filterControl(label)!, {target: {value}});
-    await user.click(screen.getByRole("button", {name: "Aplicar filtros"}));
+    const opener = await waitFor(() => {
+      const current = screen.getByTestId("analysis-filters")
+        .querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]');
+      expect(current).toBeEnabled();
+      return current!;
+    });
+    await user.click(opener);
+    fireEvent.change(filterControl(label)!, { target: { value } });
+    await clickReady(user, "button", "Aplicar filtros");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Filtros" })).not.toBeInTheDocument());
   }
 
   function renderApp() {
@@ -529,23 +563,29 @@ describe("App", () => {
       return fallback(input, init);
     });
     renderApp();
-    await waitFor(() => expect(filterControl("Mes")!).toHaveValue("09"));
-    const company = screen.getByRole("button", { name: /^Argentina$/ });
-    await waitFor(() => expect(company).toBeEnabled());
-    await user.click(company);
-    await waitFor(() => expect(filterControl("Mes")!).toHaveValue("08"));
-    const report = screen.getByTestId("generate-report-button");
-    await waitFor(() => expect(report).toBeEnabled());
-    await user.click(report);
+    await waitForInitialDashboard("09");
+    await clickReady(user, "button", /^Argentina$/);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /^Argentina$/, pressed: true })).toBeEnabled();
+      expect(filterControl("Mes")).toHaveValue("08");
+      expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
+    });
+    await clickReady(user, "button", "Generar reporte en PowerPoint");
     await waitFor(() => expect(fetchMock.mock.calls.some(([input]) => {
       const url = new URL(String(input), "http://localhost");
       return url.pathname === "/api/dashboard/report/pptx" &&
         url.searchParams.get("service_origin") === "BBVA Argentina" && url.searchParams.get("pop_month") === "08";
     })).toBe(true));
-    const month = filterControl("Mes")!;
-    await waitFor(() => expect(month).toBeEnabled());
+    await waitFor(() => {
+      expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
+      expect(screen.getByTestId("status-copy")).toHaveTextContent("Informe descargado correctamente.");
+    });
     await applyFilter(user, "Mes", "Todos");
-    await waitFor(() => expect(filterControl("Mes")).toHaveValue("Todos"));
+    await waitFor(() => {
+      expect(filterControl("Mes")).toHaveValue("Todos");
+      expect(screen.getByTestId("analysis-filters")).toHaveTextContent("Mes: Todos");
+      expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
+    });
   });
 
   it("renders restored navigation, filters, traceability and uploads", async () => {
@@ -553,10 +593,9 @@ describe("App", () => {
     const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
     renderApp();
 
+    await waitForInitialDashboard();
     await waitFor(() =>
-      expect(
-        screen.getByText(/Producto sincronizado con histórico persistente/i)
-      ).toBeInTheDocument()
+      expect(screen.getByTestId("status-copy")).toHaveTextContent(/Producto sincronizado con histórico persistente/i)
     );
 
     expect(screen.getByRole("heading", { name: /NPS Lens/i })).toBeInTheDocument();
@@ -594,7 +633,11 @@ describe("App", () => {
     expect(
       screen.getByText("KPIs agregados para el periodo del 2026-01-01 al 2026-03-31.")
     ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Comentarios" }));
+    await clickReady(user, "button", "Comentarios");
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "Qué dicen los clientes", selected: true })).toBeEnabled();
+      expect(filterControl("Grupo Score")).toHaveValue("Detractores");
+    });
     expect(screen.getByTestId("analysis-filters")).toHaveTextContent("Canal: Todos");
     expect(filterControl("Canal")!).toHaveValue("Todos");
     expect(filterControl("Grupo Score")!).toHaveValue("Detractores");
@@ -603,7 +646,11 @@ describe("App", () => {
     expect(screen.getByRole("tab", { name: "Qué dicen los clientes" })).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Oportunidades priorizadas" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("tab", { name: "Brechas NPS" }));
+    await clickReady(user, "tab", "Brechas NPS");
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "Brechas NPS", selected: true })).toBeEnabled();
+      expect(filterControl("Dimensión")).toHaveValue("Palanca");
+    });
     expect(filterControl("Grupo Score")).toBeNull();
     expect(filterControl("Canal")!).toHaveValue("Todos");
     expect(filterControl("Dimensión")!).toHaveValue("Palanca");
@@ -621,38 +668,49 @@ describe("App", () => {
     expect(screen.getByRole("cell", { name: "48" })).toBeInTheDocument();
 
     await applyFilter(user, "Canal", "App");
-    await waitFor(() =>
-      expect(screen.getByTestId("operational-state")).toHaveTextContent("OPERATIVO")
-    );
-    await user.click(screen.getByRole("button", { name: "Evidencia Helix ↔ VoC" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
+      expect(screen.getByTestId("analysis-filters")).toHaveTextContent("Canal: App");
+      expect(screen.getByRole("tab", { name: "Brechas NPS", selected: true })).toBeEnabled();
+    });
+    await clickReady(user, "button", "Evidencia Helix ↔ VoC");
+    await waitFor(() => {
+      expect(screen.getByText("Sin base cruzada")).toBeInTheDocument();
+      expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
+      expect(filterControl("Método de agrupación")).toHaveValue("executive_journeys");
+    });
     expect(filterControl("Canal")!).toHaveValue("App");
     expect(filterControl("Grupo Score")).toBeNull();
     expect(screen.queryByLabelText("Método de vinculación")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Clasificación de comentarios")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Importar ZIP de vínculos evaluados")).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Administración" }));
-    await user.click(screen.getByRole("tab", { name: "Ingesta" }));
+    await clickReady(user, "button", "Administración");
+    await clickReady(user, "tab", "Ingesta");
     expect(screen.queryByRole("dialog", { name: "Filtros" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("tab", { name: "Histórico" }));
+    await clickReady(user, "tab", "Histórico");
     expect(screen.getByText("Histórico de cargas")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Ver issues" }));
+    await clickReady(user, "button", "Ver issues");
 
-    expect(screen.getByTestId("selected-upload-name")).toHaveTextContent(
+    await waitFor(() => expect(screen.getByTestId("selected-upload-name")).toHaveTextContent(
       "NPS Senda - 03Marzo.xlsx"
-    );
+    ));
     expect(screen.getByTestId("selected-issues-list")).toHaveTextContent(
       "extra_columns_detected"
     );
-    await user.click(screen.getByRole("tab", { name: "Publicación Web" }));
+    await clickReady(user, "tab", "Publicación Web");
     expect(screen.getByRole("heading", { name: "Preparar la edición para la WebApp" })).toBeInTheDocument();
     expect(screen.getByText("30 MB")).toBeInTheDocument();
     expect(screen.getByText("Incluida")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Generar y descargar edición" }));
+    await clickReady(user, "button", "Generar y descargar edición");
     await waitFor(() => expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/dashboard/publication.zip"))).toBe(true));
+    await waitFor(() => {
+      expect(screen.getByTestId("status-copy")).toHaveTextContent("Publicación Web descargada correctamente.");
+      expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
+    });
 
-    await user.click(screen.getByRole("tab", { name: "Datos" }));
-    expect(screen.getByTestId("data-table")).toHaveTextContent("Acceso");
+    await clickReady(user, "tab", "Datos");
+    await waitFor(() => expect(screen.getByTestId("data-table")).toHaveTextContent("Acceso"));
   });
 
   it("downloads the restored executive report from the top bar", async () => {
@@ -661,13 +719,12 @@ describe("App", () => {
 
     renderApp();
 
+    await waitForInitialDashboard();
     await waitFor(() =>
-      expect(
-        screen.getByText(/Producto sincronizado con histórico persistente/i)
-      ).toBeInTheDocument()
+      expect(screen.getByTestId("status-copy")).toHaveTextContent(/Producto sincronizado con histórico persistente/i)
     );
 
-    await user.click(screen.getByRole("button", { name: /Generar reporte en PowerPoint/i }));
+    await clickReady(user, "button", /Generar reporte en PowerPoint/i);
 
     await waitFor(() =>
       expect(
@@ -676,22 +733,40 @@ describe("App", () => {
         )
       ).toBe(true)
     );
-    expect(createObjectUrl).toHaveBeenCalled();
-    expect(anchorClick).toHaveBeenCalled();
-    await waitFor(() => expect(screen.getByTestId("operational-state")).toHaveTextContent("OPERATIVO"));
-    expect(screen.getByTestId("status-copy")).toHaveTextContent("Informe descargado correctamente.");
+    await waitFor(() => {
+      expect(createObjectUrl).toHaveBeenCalled();
+      expect(anchorClick).toHaveBeenCalled();
+      expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
+      expect(screen.getByTestId("status-copy")).toHaveTextContent("Informe descargado correctamente.");
+    });
   });
 
   it("shows the operational state while loading and unlocks actions when stable", async () => {
+    const fetchMock = vi.mocked(globalThis.fetch);
+    const fallback = fetchMock.getMockImplementation()!;
+    let releaseDashboard!: () => void;
+    const dashboardGate = new Promise<void>(resolve => { releaseDashboard = resolve; });
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input).includes("/api/dashboard/nps")) await dashboardGate;
+      return fallback(input, init);
+    });
+
     renderApp();
-
-    expect(screen.getByTestId("operational-state")).toHaveTextContent("SINCRONIZANDO");
-    expect(screen.getByTestId("generate-report-button")).toBeDisabled();
-
-    await waitFor(() =>
-      expect(screen.getByTestId("operational-state")).toHaveTextContent("OPERATIVO")
-    );
-    await waitFor(() => expect(screen.getByTestId("generate-report-button")).toBeEnabled());
+    try {
+      expect(screen.getByTestId("operational-state")).toHaveTextContent("SINCRONIZANDO");
+      expect(screen.getByTestId("generate-report-button")).toBeDisabled();
+      // Hold the real dashboard request until the loading state has been observed.
+      await waitFor(() => expect(fetchMock.mock.calls.some(([input]) =>
+        String(input).includes("/api/dashboard/nps")
+      )).toBe(true));
+      expect(screen.getByTestId("operational-state")).toHaveTextContent("SINCRONIZANDO");
+      expect(screen.getByRole("button", { name: "Administración" })).toBeDisabled();
+      expect(screen.getByTestId("generate-report-button")).toBeDisabled();
+      expect(screen.queryByRole("tab", { name: "Agregados por periodo" })).not.toBeInTheDocument();
+    } finally {
+      releaseDashboard();
+    }
+    await waitForInitialDashboard();
   });
 
   it("allows an administrator to replace a duplicate upload after confirmation", async () => {
@@ -708,14 +783,12 @@ describe("App", () => {
     const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
 
     renderApp();
-    await waitFor(() =>
-      expect(screen.getByTestId("operational-state")).toHaveTextContent("OPERATIVO")
-    );
-    await user.click(screen.getByRole("button", { name: "Administración" }));
-    await user.click(screen.getByRole("tab", { name: "Ingesta" }));
-    await user.click(screen.getByRole("tab", { name: "Histórico" }));
-    await user.click(screen.getByRole("button", { name: "Ver issues" }));
-    await user.click(screen.getByRole("button", { name: "Reemplazar carga anterior" }));
+    await waitForInitialDashboard();
+    await clickReady(user, "button", "Administración");
+    await clickReady(user, "tab", "Ingesta");
+    await clickReady(user, "tab", "Histórico");
+    await clickReady(user, "button", "Ver issues");
+    await clickReady(user, "button", "Reemplazar carga anterior");
 
     await waitFor(() =>
       expect(
@@ -736,13 +809,12 @@ describe("App", () => {
 
     renderApp();
 
+    await waitForInitialDashboard();
     await waitFor(() =>
-      expect(
-        screen.getByText(/Producto sincronizado con histórico persistente/i)
-      ).toBeInTheDocument()
+      expect(screen.getByTestId("status-copy")).toHaveTextContent(/Producto sincronizado con histórico persistente/i)
     );
 
-    await user.click(screen.getByRole("button", { name: "Evidencia Helix ↔ VoC" }));
+    await clickReady(user, "button", "Evidencia Helix ↔ VoC");
     await waitFor(() =>
       expect(screen.getByText("2 journeys de detracción con vínculos para detractores")).toBeInTheDocument()
     );
@@ -766,13 +838,13 @@ describe("App", () => {
     expect(screen.queryByText("Asociaciones temporales observadas")).not.toBeInTheDocument();
     expect(screen.getByText("Evidencias")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("tab", { name: "Journeys de detracción" }));
+    await clickReady(user, "tab", "Journeys de detracción");
     expect(screen.getByText("Detalle de journeys de detracción")).toBeInTheDocument();
     expect(screen.getByText("Uso / Edo de Cuenta")).toBeInTheDocument();
 
     expect(screen.queryByRole("tab", { name: "Análisis de Tópicos de NPS afectados" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("tab", { name: "Evidencia por escenario" }));
+    await clickReady(user, "tab", "Evidencia por escenario");
     expect(
       screen.queryByText("2 journeys de detracción con vínculos para detractores")
     ).not.toBeInTheDocument();
@@ -799,11 +871,12 @@ describe("App", () => {
         ? Response.json({detail: "No se pudo guardar la presentación"}, {status: 500})
         : fetcher(input, init));
     renderApp();
-    const button = screen.getByRole("button", {name: /Generar reporte en PowerPoint/i});
-    await waitFor(() => expect(button).toBeEnabled());
-    await userEvent.click(button);
-    await waitFor(() => expect(screen.getByTestId("operational-state")).toHaveTextContent("OPERATIVO"));
-    expect(screen.getByTestId("error-banner")).toHaveTextContent("No se pudo guardar la presentación");
+    await waitForInitialDashboard();
+    await clickReady(userEvent.setup(), "button", /Generar reporte en PowerPoint/i);
+    await waitFor(() => {
+      expect(screen.getByTestId("error-banner")).toHaveTextContent("No se pudo guardar la presentación");
+      expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
+    });
   });
 
   it("keeps the linking toggle inside country-specific Evidence and persists the selected method", async () => {
@@ -820,9 +893,9 @@ describe("App", () => {
     });
     renderApp();
     const user = userEvent.setup();
-    await waitFor(() => expect(screen.getByTestId("operational-state")).toHaveTextContent("OPERATIVO"));
+    await waitForInitialDashboard();
     expect(screen.queryByRole("switch", {name:"Vinculación con LLM"})).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Evidencia Helix ↔ VoC"}));
+    await clickReady(user, "button", "Evidencia Helix ↔ VoC");
     const toggle = await screen.findByRole("switch", {name:"Vinculación con LLM"});
     await waitFor(() => expect(toggle).toBeEnabled());
     expect(toggle.closest(".classification-engine")).toBeInTheDocument();
