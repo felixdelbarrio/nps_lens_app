@@ -27,7 +27,7 @@ def test_linking_diagnostics_render_empty_results_and_escape_scope() -> None:
             "const rows ="
             + helpers
             + "\n".join(functions)
-            + """
+            + r"""
 const assert = require('node:assert/strict');
 assert.equal(linkingDiagnostics(undefined), '');
 assert.equal(linkingDiagnostics({}), '');
@@ -41,8 +41,14 @@ const html = linkingDiagnostics(diagnostics);
 assert.ok(html.includes(diagnostics.evaluation_message));
 assert.ok(linkingDiagnostics({...diagnostics, evaluation_state:'EVALUATED_NO_MATCH', evaluation_message:'Candidatos evaluados sin vínculos aceptados'}).includes('Candidatos evaluados sin vínculos aceptados'));
 assert.ok(html.includes('Respuestas no analizables'));
-assert.ok(html.includes('<td>5</td>'));
-assert.ok(html.includes('<td>0</td>'));
+// The same table provides visible labels in mobile cards and real headers on desktop.
+const dataRows = [...html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map(row =>
+  [...row[1].matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/g)].map(cell =>
+    cell[1].replace(/^<span\b[^>]*class="record-label"[^>]*>.*?<\/span>/, '')));
+assert.ok(dataRows.some(row => row[0] === 'Respuestas no analizables' && row[1] === '5'));
+assert.ok(dataRows.some(row => row[0] === 'Incidencias enlazadas' && row[1] === '0'));
+assert.ok(dataRows.some(row => row[0] === 'Cobertura sobre NPS (%)' && row[1] === '0'));
+assert.ok(dataRows.some(row => row[0] === 'Sin comentario ni taxonomía útil' && row[1] === '5'));
 assert.ok(html.includes('&lt;img'));
 assert.ok(!html.includes('<img'));
 assert.ok(html.includes('Sin comentario ni taxonomía útil'));

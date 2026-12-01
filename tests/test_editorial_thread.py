@@ -122,6 +122,12 @@ def test_webapp_table_respects_published_column_order_even_with_sorted_json_keys
         + function
     )
     script += f"const html=table([{json.dumps(row, sort_keys=True)}],100,{json.dumps(columns)});"
-    script += "const headers=[...html.matchAll(/<th>(.*?)<\\/th>/g)].map(match=>match[1]);"
+    script += r"const headers=[...html.matchAll(/<th\b[^>]*>(.*?)<\/th>/g)].map(match=>match[1]);"
+    script += (
+        r'const cells=[...html.matchAll(/<td\b[^>]*><span\b[^>]*class="record-label"[^>]*>(.*?)<\/span>(.*?)<\/td>/g)]'
+        ".map(match=>[match[1],match[2]]);"
+    )
+    expected_cells = [[column, row[column]] for column in columns]
+    script += f"assert.deepEqual(cells,{json.dumps(expected_cells)});"
     script += f"assert.deepEqual(headers,{json.dumps(columns)});assert.ok(html.includes('90%'));assert.ok(!html.includes('Tasa Foco'));assert.ok(!html.includes('Similitud textual'));"
     subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)

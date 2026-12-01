@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -211,9 +212,18 @@ def test_newsletter_and_webapp_are_responsive_on_mobile() -> None:
     assert (
         'name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"' in index
     )
-    assert "html{min-width:0}" in design
-    assert "@media (max-width:600px)" in design
+    mobile = re.search(
+        r"@media\s*\(\s*max-width:\s*780px\s*\)\s*\{(.*?)^\}",
+        design,
+        flags=re.DOTALL | re.MULTILINE,
+    )
+    assert mobile is not None, "Missing shared WebApp mobile breakpoint"
+    mobile_css = mobile.group(1)
+    assert re.search(r"html\s*\{[^}]*\bmin-width:\s*0\s*[;}]", mobile_css)
     assert ".table-scroll{min-width:0;max-width:100%;width:100%;overflow:auto" in design
+    assert re.search(r"\.record-table-shell\s*\{[^}]*\boverflow:\s*visible\s*[;}]", mobile_css)
+    label_rule = r"\.record-table\s+\.record-label\s*\{[^}]*\bdisplay:\s*block\s*[;}]"
+    assert re.search(label_rule, mobile_css)
     assert 'class="email-card"' in newsletter
     assert 'class="quote-table"' in newsletter
     assert "@media only screen and (max-width:600px)" in newsletter

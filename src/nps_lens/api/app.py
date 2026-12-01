@@ -248,8 +248,10 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                     )
                 ),
             )
-        except OSError as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        except (OSError, ValueError) as exc:
+            raise HTTPException(
+                status_code=500, detail="No se pudo guardar el fichero en la carpeta de descargas."
+            ) from exc
         return Response(
             content=payload,
             media_type="application/json",
@@ -703,6 +705,13 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         proposal: bool = False,
         dashboard_layer: DashboardService = Depends(get_dashboard_service),
     ) -> Response:
+        file_stem = {
+            "SOURCE": "taxonomia-source",
+            "COMPLETED": "taxonomia-completed",
+            "DISCOVERED": "taxonomia-discovered",
+        }.get(mode)
+        if file_stem is None:
+            raise HTTPException(409, "Taxonomía desconocida.")
         context = taxonomy_context(request)
         try:
             if proposal:
@@ -719,7 +728,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
         suffix = "-propuesta" if proposal else ""
-        file_name = f"taxonomia-{mode.lower()}{suffix}.xlsx"
+        file_name = f"{file_stem}{suffix}.xlsx"
         headers = {
             "Content-Disposition": f'attachment; filename="{file_name}"',
             "Cache-Control": "no-store",
@@ -737,8 +746,10 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                     ),
                 )
                 headers["X-NPS-LENS-SAVED-PATH"] = str(saved)
-            except OSError as exc:
-                raise HTTPException(500, str(exc)) from exc
+            except (OSError, ValueError) as exc:
+                raise HTTPException(
+                    500, "No se pudo guardar el fichero en la carpeta de descargas."
+                ) from exc
         return Response(
             content,
             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
