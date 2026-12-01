@@ -247,7 +247,15 @@ def check_charts(page, index):
         page.wait_for_function("n=>document.querySelectorAll('.plotly-graph').length===n && [...document.querySelectorAll('.plotly-graph')].every(e=>e._fullLayout && e._fullLayout._size.w>=40)", arg=expected, timeout=10000)
         for width in (390, 320, 1024, 390):
             page.set_viewport_size({"width": width, "height": 900})
-            page.wait_for_function("""()=>[...document.querySelectorAll('.chart')].every(e=>{const graph=e.querySelector('.plotly-graph');return graph?._fullLayout && Math.abs(graph._fullLayout.width-e.clientWidth)<=1 && graph._fullLayout._size.w>=40})""", timeout=10000)
+            page.wait_for_function(
+                """() => [...document.querySelectorAll('.chart')].every(e => {
+                    const graph = e.querySelector('.plotly-graph');
+                    return graph?._fullLayout &&
+                        Math.abs(graph._fullLayout.width - e.clientWidth) <= 1 &&
+                        graph._fullLayout._size.w >= 40;
+                })""",
+                timeout=10000,
+            )
             assert_no_overflow(page, width, view)
         print(f"PASS Plotly {view}: real chart resize 390/320/1024/390px", flush=True)
 
