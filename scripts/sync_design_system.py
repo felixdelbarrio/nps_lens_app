@@ -35,7 +35,7 @@ def synchronize(check: bool = False) -> None:
         / "FilterControls.html": (
             f"<script>\n{generated}window.NpsUI = (() => {{\n"
             f"{icons}\n{filters}\n{geography}\n"
-            "return {icons,mountFilters,chartLayout,mountGeographies,geographyOptions};\n"
+            "return {icons,mountFilters,chartLayout,mountChart,mountGeographies,geographyOptions};\n"
             "})();\n</script>\n"
         ),
     }

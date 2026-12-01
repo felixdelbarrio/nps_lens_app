@@ -527,53 +527,71 @@ class DashboardService:
         linking_ready = False
         base_available = kind == "helix"
         reason = ""
-        try:
-            if self.settings.auth_mode != "local" or state.get("restored"):
-                raise ValueError("Los motores LLM solo se activan en el dataset local.")
-            frame = (
-                self.taxonomy.source(context) if kind == "comments" else self._load_nps_df(context)
-            )
-            if kind == "comments":
-                base_available = mode != "DISCOVERED" and bool(
-                    self.taxonomy.catalog(context, mode)["taxonomy"]
+        ready = False
+        if self.settings.auth_mode != "local" or state.get("restored"):
+            reason = "Los motores LLM solo se activan en el dataset local."
+        elif kind not in ("comments", "helix"):
+            reason = "Motor desconocido."
+        else:
+            try:
+                frame = (
+                    self.taxonomy.source(context)
+                    if kind == "comments"
+                    else self._load_nps_df(context)
                 )
-                visible, _ = required_comments(
-                    frame, pop_year=pop_year, pop_month=pop_month, max_days_apart=max_days_apart
+                if kind == "comments":
+                    base_available = mode != "DISCOVERED" and bool(
+                        self.taxonomy.catalog(context, mode)["taxonomy"]
+                    )
+                    visible, _ = required_comments(
+                        frame, pop_year=pop_year, pop_month=pop_month, max_days_apart=max_days_apart
+                    )
+                    total = len(visible)
+                    received = len(
+                        TaxonomyExchange(self.taxonomy, Path(".")).assignments(
+                            context, visible, mode
+                        )
+                    )
+                else:
+                    handler = HelixExchange(self.taxonomy, Path("."))
+                    inputs = handler.inputs(
+                        context,
+                        self._load_helix_df(context),
+                        mode,
+                        pop_year=pop_year,
+                        pop_month=pop_month,
+                        score_channel=self._resolve_score_channel(
+                            self._load_nps_df(context), score_channel
+                        ),
+                        max_days_apart=max_days_apart,
+                        channel_assignments=self.settings.service_origin_n2_map.get(
+                            context.service_origin, {}
+                        ).get(self._resolve_score_channel(frame, score_channel), []),
+                    )
+                    total = len(inputs["incidents"])
+                    received = len(handler.classifications(context, inputs)[mode])
+                    if total and received == total:
+                        if (
+                            not inputs["comments"]
+                            or inputs["frame"].attrs["classification_pending"]
+                        ):
+                            reason = (
+                                "Completa la clasificación de los comentarios de la lente activa."
+                            )
+                        elif len(handler.current(context, inputs)[mode]) != total:
+                            reason = "Evalúa los vínculos pendientes desde Clasifica incidencias."
+                        else:
+                            linking_ready = True
+                ready = total > 0 and received == total
+            except ValueError as exc:
+                self.logger.warning(
+                    "No se pudo comprobar el estado de clasificación (%s).", type(exc).__name__
                 )
-                total = len(visible)
-                received = len(
-                    TaxonomyExchange(self.taxonomy, Path(".")).assignments(context, visible, mode)
+                reason = (
+                    "No se pudo comprobar el estado de clasificación. "
+                    "Revisa los datos y la taxonomía activa."
                 )
-            elif kind == "helix":
-                handler = HelixExchange(self.taxonomy, Path("."))
-                inputs = handler.inputs(
-                    context,
-                    self._load_helix_df(context),
-                    mode,
-                    pop_year=pop_year,
-                    pop_month=pop_month,
-                    score_channel=self._resolve_score_channel(
-                        self._load_nps_df(context), score_channel
-                    ),
-                    max_days_apart=max_days_apart,
-                    channel_assignments=self.settings.service_origin_n2_map.get(
-                        context.service_origin, {}
-                    ).get(self._resolve_score_channel(frame, score_channel), []),
-                )
-                total = len(inputs["incidents"])
-                received = len(handler.classifications(context, inputs)[mode])
-                if total and received == total:
-                    if not inputs["comments"] or inputs["frame"].attrs["classification_pending"]:
-                        reason = "Completa la clasificación de los comentarios de la lente activa."
-                    elif len(handler.current(context, inputs)[mode]) != total:
-                        reason = "Evalúa los vínculos pendientes desde Clasifica incidencias."
-                    else:
-                        linking_ready = True
-            else:
-                raise ValueError("Motor desconocido.")
-            ready = total > 0 and received == total
-        except ValueError as exc:
-            reason, ready = str(exc), False
+                ready = linking_ready = False
         return {
             "active": mode,
             "selected_engine": selected_engine,

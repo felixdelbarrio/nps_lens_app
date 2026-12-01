@@ -1,30 +1,14 @@
 import { useEffect, useRef } from "react";
 
 import type { PlotlyFigureSpec } from "../api";
-import { chartLayout } from "../design/filters.js";
+import { mountChart, type PlotlyRenderer } from "../design/filters.js";
 
-type PlotlyModule = {
-  newPlot: (
-    root: HTMLDivElement,
-    data: unknown[],
-    layout?: Record<string, unknown>,
-    config?: Record<string, unknown>
-  ) => Promise<void>;
-  react: (
-    root: HTMLDivElement,
-    data: unknown[],
-    layout?: Record<string, unknown>,
-    config?: Record<string, unknown>
-  ) => Promise<void>;
-  purge: (root: HTMLDivElement) => void;
-};
+let plotlyModulePromise: Promise<PlotlyRenderer> | null = null;
 
-let plotlyModulePromise: Promise<PlotlyModule> | null = null;
-
-function loadPlotlyModule() {
+function loadPlotlyRenderer() {
   if (!plotlyModulePromise) {
     plotlyModulePromise = import("plotly.js-cartesian-dist-min").then(
-      (module) => (module.default ?? module) as PlotlyModule
+      (module) => (module.default ?? module) as PlotlyRenderer
     );
   }
   return plotlyModulePromise;
@@ -47,38 +31,13 @@ export function PlotFigure({ figure, emptyMessage, testId }: PlotFigureProps) {
     const currentFigure = figure!;
 
     let cancelled = false;
-
-    async function renderFigure() {
-      const plotly = await loadPlotlyModule();
-      if (cancelled) {
-        return;
-      }
-      const layout = chartLayout(currentFigure.layout || {});
-      const config = {
-        displayModeBar: false,
-        responsive: true,
-        ...currentFigure.config
-      };
-      if (root.dataset.rendered === "true") {
-        await plotly.react(root, currentFigure.data || [], layout, config);
-      } else {
-        await plotly.newPlot(root, currentFigure.data || [], layout, config);
-        root.dataset.rendered = "true";
-      }
-    }
-
-    void renderFigure();
-    return () => {
-      cancelled = true;
-      if (root.dataset.rendered === "true") {
-        loadPlotlyModule()
-          .then((plotly) => {
-            plotly.purge(root);
-            delete root.dataset.rendered;
-          })
-          .catch(() => undefined);
-      }
-    };
+    let dispose: (() => void) | undefined;
+    void loadPlotlyRenderer().then(plotly => {
+      if (!cancelled) dispose = mountChart(root, plotly, currentFigure);
+    }).catch(() => {
+      if (!cancelled) root.textContent = "No se ha podido cargar la visualización.";
+    });
+    return () => { cancelled = true; dispose?.(); };
   }, [figure]);
 
   if (!figure?.data || figure.data.length === 0) {

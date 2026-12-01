@@ -38,20 +38,20 @@ export function RecordTable({ rows, emptyMessage, testId, columns: providedColum
   }
 
   return (
-    <div className="table-scroll">
-      <table className="data-table" data-testid={testId}>
-        <thead>
-          <tr>
+    <div className="table-scroll record-table-shell">
+      <table className="data-table record-table" role="table" data-testid={testId}>
+        <thead role="rowgroup">
+          <tr role="row">
             {columns.map((column) => (
-              <th key={column}>{column}</th>
+              <th scope="col" role="columnheader" key={column}>{column}</th>
             ))}
           </tr>
         </thead>
-        <tbody>
+        <tbody role="rowgroup">
           {rows.map((row, rowIndex) => (
-            <tr key={`record-row-${rowIndex}`}>
+            <tr role="row" key={`record-row-${rowIndex}`}>
               {columns.map((column) => (
-                <td key={`${rowIndex}-${column}`}>{renderCell(row, column, rowIndex)}</td>
+                <td role="cell" key={`${rowIndex}-${column}`}><span className="record-label" aria-hidden="true">{column}</span>{renderCell(row, column, rowIndex)}</td>
               ))}
             </tr>
           ))}
