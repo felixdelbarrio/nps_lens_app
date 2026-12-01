@@ -13,6 +13,11 @@ async function open(viewer: Record<string, unknown> = {}, publication = '{}') {
   for (const script of scripts) await window.eval(script.textContent || '');
 }
 
+function openSettings() {
+  if (!document.querySelector('[data-admin-route="settings"]')) document.querySelector<HTMLButtonElement>('#admin-nav')!.click();
+  document.querySelector<HTMLButtonElement>('[data-admin-route="settings"]')!.click();
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   history.replaceState(null, '', '/');
@@ -26,24 +31,24 @@ afterEach(() => {
 it('starts with NPS visible or hidden and keeps navigation usable', async () => {
   for (const visible of [true, false]) {
     await open({evolutionNpsVisible: visible});
-    expect(document.getElementById('screen-title')?.textContent)
-      .toBe(visible ? 'Evolución NPS' : 'Comentarios');
+    expect(document.getElementById('screen-title'))
+      .toHaveAccessibleName(visible ? 'Evolución NPS' : 'Comentarios');
     expect(document.getElementById('content')?.innerHTML).not.toBe('');
   }
 });
 
 it('saves both toggle states without reloading and updates public navigation', async () => {
   await open();
-  document.querySelector<HTMLButtonElement>('[data-admin-route="settings"]')!.click();
+  openSettings();
   await vi.runOnlyPendingTimersAsync();
   for (const visible of [false, true]) {
     document.querySelector<HTMLInputElement>('#evolution-visible')!.checked = visible;
     document.querySelector<HTMLButtonElement>('#evolution-save')!.click();
     await vi.runOnlyPendingTimersAsync();
     expect(document.querySelector<HTMLButtonElement>('#evolution-save')!.disabled).toBe(false);
-    document.querySelector<HTMLButtonElement>('[data-area="insights"]')!.click();
-    expect(Boolean(document.querySelector('[data-section="summary"]'))).toBe(visible);
-    document.querySelector<HTMLButtonElement>('[data-admin-route="settings"]')!.click();
+    document.querySelector<HTMLButtonElement>('#primary-nav [data-view="nps-analysis"]')!.click();
+    expect(Boolean(document.querySelector('#primary-nav [data-view="summary"]'))).toBe(visible);
+    openSettings();
     await vi.runOnlyPendingTimersAsync();
     expect(document.querySelector<HTMLInputElement>('#evolution-visible')!.checked).toBe(visible);
   }
@@ -60,7 +65,7 @@ it('waits for persisted visibility before allowing a change', async () => {
   };
   vi.stubGlobal('google', {script: {run}});
   await open({local: false});
-  document.querySelector<HTMLButtonElement>('[data-admin-route="settings"]')!.click();
+  openSettings();
   await vi.advanceTimersByTimeAsync(0);
   const input = document.querySelector<HTMLInputElement>('#evolution-visible')!;
   const button = document.querySelector<HTMLButtonElement>('#evolution-save')!;
@@ -109,7 +114,7 @@ it('starts and records activity without crypto.randomUUID', async () => {
   vi.stubGlobal('google', {script: {run}});
   await open({local: false});
   await vi.runOnlyPendingTimersAsync();
-  expect(document.getElementById('screen-title')?.textContent).toBe('Evolución NPS');
+  expect(document.getElementById('screen-title')).toHaveAccessibleName('Evolución NPS');
   expect(run.recordActivityEvents).toHaveBeenCalledOnce();
   const events = run.recordActivityEvents.mock.calls[0][0];
   expect(events).toHaveLength(2);

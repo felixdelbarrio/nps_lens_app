@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { LinkingPayload } from "../api";
@@ -32,26 +32,53 @@ const payload = {
   }] }
 } as unknown as LinkingPayload;
 
+// Use the shared filter controller's native form control in jsdom (no layout engine).
+// The value remains a draft until the user applies the filter.
+async function draftTopic(user: ReturnType<typeof userEvent.setup>, current: string, next: string) {
+  const filters = within(screen.getByTestId("topic-filters"));
+  await user.click(filters.getByRole("button", { name: "Filtros" }));
+  const dialog = within(filters.getByRole("dialog", { name: "Filtros" }));
+  const select = dialog.getByLabelText("Tópico NPS", { selector: "select" });
+  expect(select).toHaveValue(current);
+  fireEvent.change(select, { target: { value: next } });
+  expect(select).toHaveValue(next);
+  expect(dialog.getByRole("button", { name: `Tópico NPS: ${next || "Todos"}` })).toBeInTheDocument();
+  return dialog.getByRole("button", { name: "Aplicar filtros" });
+}
+
 describe("Causal topic filters", () => {
   it("filters only evidence and keeps the summary unlinked", async () => {
     const user = userEvent.setup();
     render(<LinkingWorkspace linking={payload} tab="situation" onTabChange={() => {}} />);
-    expect(screen.getByLabelText("NPS topic")).toHaveValue("");
-    await user.selectOptions(screen.getByLabelText("NPS topic"), "Pagos");
+    const apply = await draftTopic(user, "", "Pagos");
+    expect(screen.getByText("INC2")).toBeInTheDocument();
+    await user.click(apply);
     expect(screen.queryByText("INC2")).not.toBeInTheDocument();
     expect(screen.getByText("20")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "INC1" })).toHaveAttribute("href", "https://example.com/INC1");
     expect(screen.getByText("Error pagos").closest("a")).toBeNull();
-    await user.selectOptions(screen.getByLabelText("NPS topic"), "");
+    const clear = await draftTopic(user, "Pagos", "");
+    expect(screen.queryByText("INC2")).not.toBeInTheDocument();
+    await user.click(clear);
     expect(screen.getByText("INC2")).toBeInTheDocument();
+    expect(screen.getByText("20")).toBeInTheDocument();
   });
 
   it("selects the precomputed chart and matching rows without changing KPIs", async () => {
     const user = userEvent.setup();
     render(<LinkingWorkspace linking={payload} tab="entity-summary" onTabChange={() => {}} />);
-    await user.selectOptions(screen.getByLabelText("NPS topic"), "Pagos");
+    const table = within(screen.getByRole("table"));
+    const apply = await draftTopic(user, "", "Pagos");
+    expect(screen.getByTestId("figure")).toHaveTextContent('{"data":[{"x":[1,2]}]}');
+    expect(table.getByText("Acceso")).toBeInTheDocument();
+    await user.click(apply);
     expect(screen.getByTestId("figure")).toHaveTextContent('{"data":[{"x":[1]}],"layout":{}}');
     expect(within(screen.getByRole("table")).queryByText("Acceso")).not.toBeInTheDocument();
+    expect(within(screen.getByRole("table")).getByText("Pagos")).toBeInTheDocument();
+    expect(screen.getByText("Tópicos observados").parentElement).toHaveTextContent("2");
+    await user.click(await draftTopic(user, "Pagos", ""));
+    expect(screen.getByTestId("figure")).toHaveTextContent('{"data":[{"x":[1,2]}]}');
+    expect(within(screen.getByRole("table")).getByText("Acceso")).toBeInTheDocument();
     expect(screen.getByText("Tópicos observados").parentElement).toHaveTextContent("2");
   });
 

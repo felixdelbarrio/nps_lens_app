@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 
 import type { PlotlyFigureSpec } from "../api";
+import { chartLayout } from "../design/filters.js";
 
 type PlotlyModule = {
   newPlot: (
@@ -52,10 +53,7 @@ export function PlotFigure({ figure, emptyMessage, testId }: PlotFigureProps) {
       if (cancelled) {
         return;
       }
-      const layout = {
-        autosize: true,
-        ...(currentFigure.layout || {})
-      };
+      const layout = chartLayout(currentFigure.layout || {});
       const config = {
         displayModeBar: false,
         responsive: true,
@@ -87,5 +85,5 @@ export function PlotFigure({ figure, emptyMessage, testId }: PlotFigureProps) {
     return <p className="empty-state">{emptyMessage}</p>;
   }
 
-  return <div className="plot-figure" data-testid={testId} ref={rootRef} />;
+  return <div className="chart" data-testid={testId} ref={rootRef} />;
 }

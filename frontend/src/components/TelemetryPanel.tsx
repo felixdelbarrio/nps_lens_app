@@ -18,7 +18,7 @@ export function TelemetryPanel({ disabled = false }: { disabled?: boolean }) {
       <article className="settings-subsection">
         <div className="settings-subsection-copy">
           <h4>Diagnóstico de rendimiento</h4>
-          <p className="secondary-copy">
+          <p className="muted">
             Métricas acotadas de latencia, CPU, memoria y errores. No captura consultas, cuerpos ni opiniones.
           </p>
         </div>
@@ -35,7 +35,7 @@ export function TelemetryPanel({ disabled = false }: { disabled?: boolean }) {
       </article>
       <div className="settings-subsection-actions">
         <button
-          className="primary-button"
+          className="button primary"
           disabled={disabled}
           onClick={() => {
             setError("");

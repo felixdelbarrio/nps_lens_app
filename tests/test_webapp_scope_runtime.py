@@ -21,7 +21,7 @@ const HtmlService = {
   XFrameOptionsMode:{ALLOWALL:1},
   createTemplateFromFile(){return {evaluate(){
     const result = {viewer:JSON.parse(this.viewerJson),publication:JSON.parse(this.publicationJson)};
-    result.setTitle=result.setXFrameOptionsMode=result.addMetaTag=()=>result;
+    result.setTitle=result.setXFrameOptionsMode=result.addMetaTag=result.setFaviconUrl=()=>result;
     return result;
   }};}
 };

@@ -25,6 +25,7 @@ function doGet(event) {
   template.appVersion = NPS_LENS.version;
   return template.evaluate()
     .setTitle('NPS Lens · BBVA Banca de Empresas e Instituciones')
+    .setFaviconUrl('https://raw.githubusercontent.com/felixdelbarrio/Market-Pulse/3a4ebca6387785f387441aabd591b3e1ba429e49/assets/favicon.png')
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }
@@ -35,7 +36,9 @@ function getPublishedShell(scopeKey, compressed) {
   if (!publication) throw new Error('El ámbito solicitado no está publicado.');
   const fileId = _property_(_publicationShellProperty_(publication.scopeKey));
   if (!fileId) throw new Error('Esta edición debe volver a publicarse para aplicar la carga optimizada.');
-  return {encoding:compressed ? 'gzip-base64' : 'json',payload:compressed ? _encodedSnapshot_(fileId) : _loadSnapshot_(fileId)};
+  const visible = _evolutionNpsVisible_();
+  return {encoding:compressed ? 'gzip-base64' : 'json',payload:compressed ? _encodedSnapshot_(fileId) : _loadSnapshot_(fileId),
+    evolutionNpsVisible:visible,reportUrl:_reportUrl_(publication.scopeKey,visible)};
 }
 
 function getPublishedDataset(datasetKind, scopeKey) {
