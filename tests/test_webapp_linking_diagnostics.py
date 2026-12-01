@@ -10,7 +10,13 @@ def test_linking_diagnostics_render_empty_results_and_escape_scope() -> None:
     source = (ROOT / "webapp/apps-script/App.html").read_text()
     helpers = source.split("  const rows =", 1)[1].split("  const summaryViews", 1)[0]
     functions = []
-    for name in ["table", "evidenceText", "linkingDiagnostics", "linkingView"]:
+    for name in [
+        "table",
+        "evidenceText",
+        "linkingDiagnostics",
+        "linkingView",
+        "renderScreenFilters",
+    ]:
         function = "  function " + source.split("  function " + name + "(", 1)[1]
         function = function.replace("  function ", "  function " + name + "(", 1)
         functions.append(function.split("\n  function ", 1)[0])
@@ -42,18 +48,42 @@ assert.ok(!html.includes('<img'));
 assert.ok(html.includes('Sin comentario ni taxonomía útil'));
 const linkingViews = [];
 const contentTabs = () => '';
-const hero = (title, copy, options) => title + copy + options.body;
-const causalMethodFilter = () => 'Recorridos rotos';
+const hero = (title, copy, options) => title + copy + (options.body || '');
+// The method now lives in the shared screen filter context, not in the hero.
+const publication = {scope:{causal_method_label:'Recorridos rotos'},filters:{year:'2026',month:'03'}};
+const monthLabels = {'03':'Marzo'};
+const state = {area:'insights',section:'linking',view:'situation',evidenceTopic:''};
+const filterRoot = {};
+const $ = () => filterRoot;
+const fixedField = (key,label,value) => ({key,label,fixed:true,always:true,options:[{value,label:value}]});
+let disposeScreenFilters = () => {};
+const initialCommentFilters = null;
+const geographyLoading = false;
+let filterConfig;
+const window = {NpsUI:{mountFilters(root,config){
+  assert.equal(root,filterRoot);
+  filterConfig=config;
+  return () => {};
+}}};
+function assertLinkingScope(){
+  renderScreenFilters();
+  assert.equal(filterRoot.hidden,false);
+  assert.equal(filterConfig.values.channel,'Web');
+  assert.equal(filterConfig.values.method,'Recorridos rotos');
+  assert.deepEqual(filterConfig.fields.map(field=>[field.key,field.fixed]),
+    [['year',true],['month',true],['channel',true],['method',true]]);
+}
 let linking = {available:false, diagnostics};
 const empty = linkingView('situation');
 assert.ok(empty.includes('Diagnóstico del cruce'));
-assert.ok(empty.includes('Recorridos rotos'));
+assert.ok(empty.includes('Cruce todavía no disponible'));
+assertLinkingScope();
 const heading = () => '';
 const metrics = () => '';
 const topicFilter = () => '';
-const state = {evidenceTopic:''};
 linking = {available:true, diagnostics};
 assert.ok(linkingView('situation').includes('Diagnóstico del cruce'));
+assertLinkingScope();
 linking = {available:true};
 assert.ok(!linkingView('situation').includes('Diagnóstico del cruce'));
 linking = {available:false};

@@ -530,7 +530,7 @@ describe("App", () => {
     });
     renderApp();
     await waitFor(() => expect(filterControl("Mes")!).toHaveValue("09"));
-    const company = screen.getByRole("button", { name: "Argentina", exact: true });
+    const company = screen.getByRole("button", { name: /^Argentina$/ });
     await waitFor(() => expect(company).toBeEnabled());
     await user.click(company);
     await waitFor(() => expect(filterControl("Mes")!).toHaveValue("08"));
@@ -570,7 +570,7 @@ describe("App", () => {
     expect(screen.getByRole("button", { name: "Evolución NPS" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Comentarios" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Insights operativos" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "México", exact: true })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /^México$/ })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByTestId("analysis-filters")).toHaveTextContent("Mes: Marzo");
     expect(screen.queryByRole("dialog", { name: "Filtros" })).not.toBeInTheDocument();
     expect(screen.queryByRole("listbox", { name: "N2" })).not.toBeInTheDocument();
