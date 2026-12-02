@@ -254,7 +254,10 @@ class HelixExchange:
 
     @staticmethod
     def _link_scope(
-        category_scope: str, classification_signature: str, days: int, comments: list[dict[str, Any]]
+        category_scope: str,
+        classification_signature: str,
+        days: int,
+        comments: list[dict[str, Any]],
     ) -> str:
         return digest(
             [

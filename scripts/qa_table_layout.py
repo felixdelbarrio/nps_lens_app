@@ -157,11 +157,12 @@ def open_app(page, *, admin=False, report_url=""):
           return {withFailureHandler(failure){return new Proxy({}, {get:(_,name)=>(...args)=>{
             queueMicrotask(()=>success(RESPONSES[name]||{}));
           }});}};
-        }}}};</script>""".replace("RESPONSES", "(" + responses + ")")
+        }}}};</script>""".replace(
+            "RESPONSES", "(" + responses + ")"
+        )
         html = html.replace("<script>\n(async () => {", script + "\n<script>\n(async () => {", 1)
     page.set_content(html, wait_until="domcontentloaded")
     page.wait_for_selector("#primary-nav button", state="visible")
-
 
 
 REPORT_URL = "https://docs.google.com/presentation/d/qa_report/edit"
@@ -201,6 +202,7 @@ def check_report_navigation(page, width):
     assert admin.count() == 0
     assert_no_overflow(page, width, "reader reports navigation")
     print(f"PASS report navigation {width}px", flush=True)
+
 
 def check_table(table, width):
     table.wait_for(state="visible")

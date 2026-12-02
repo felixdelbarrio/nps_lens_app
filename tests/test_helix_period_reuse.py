@@ -175,9 +175,10 @@ def test_august_evaluations_survive_september_classification_and_restart(period_
     )
     restarted.taxonomy.source = handler.taxonomy.source
     latest = restarted.inputs(context, incidents, MODE, **AUGUST)
-    assert latest["frame"].attrs["classification_signature"] != initial["frame"].attrs[
-        "classification_signature"
-    ]
+    assert (
+        latest["frame"].attrs["classification_signature"]
+        != initial["frame"].attrs["classification_signature"]
+    )
     assert latest["scopes"] == initial["scopes"]
     assert restarted.current(context, latest)[MODE] == initial_links
     status = restarted.status(context, latest)
@@ -223,9 +224,7 @@ def test_only_new_incident_is_pending_in_a_previously_evaluated_period(period_ex
     updated = handler.inputs(context, incidents, MODE, **AUGUST)
     status = handler.status(context, updated)
     assert (status["received"], status["link_received"], status["pending"]) == (2, 2, 1)
-    assert status["pending_by_month"] == [
-        {"month": "2026-08", "classification": 1, "linking": 0}
-    ]
+    assert status["pending_by_month"] == [{"month": "2026-08", "classification": 1, "linking": 0}]
     assert evaluate(handler, context, updated)["pending"] == 1
     assert handler.status(context, updated)["ready"]
     assert handler.status(context, updated)["link_received"] == 3
