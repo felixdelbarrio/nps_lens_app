@@ -49,8 +49,8 @@
 .equivalence-row > input{ background: var(--color-primary-bg-surface); color: var(--color-primary-bg-action); font-weight: 700; }
 .alias-editor{ display: grid; gap: var(--space-1); }
 .alias-chips{ display: flex; flex-wrap: wrap; gap: var(--space-1); }
-.alias-chip{ display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; border-radius: 999px; background: var(--color-primary-accent-01); color: var(--color-primary-bg-action); font-size: var(--text-s); font-weight: 700; }
-.alias-chip button{ border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 17px; line-height: 1; }
+.alias-chip{ min-width:0; max-width:100%; overflow-wrap:anywhere; display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; border-radius: 999px; background: var(--color-primary-accent-01); color: var(--color-primary-bg-action); font-size: var(--text-s); font-weight: 700; }
+.alias-chip button{ flex:none; border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 17px; line-height: 1; }
 .telemetry-grid{
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -301,15 +301,6 @@
   line-height: var(--line-s);
   font-weight: 700;
 }
-.table-link{
-  color: var(--color-primary-bg-action);
-  font-weight: 600;
-  text-decoration: none;
-  border-bottom: 1px solid color-mix(in srgb, var(--color-primary-bg-action) 35%, transparent);
-}
-.table-link:hover{
-  border-bottom-color: var(--color-primary-bg-action);
-}
 .pager{
   display: flex;
   justify-content: space-between;
@@ -478,12 +469,8 @@
 .taxonomy-cards .inline-actions{ flex-wrap: wrap; margin-top: auto; }
 .taxonomy-exploration{ min-width: 0; display: grid; gap: 1rem; }
 .taxonomy-table-shell{ max-height: 55vh; }
-.taxonomy-table{ min-width: 760px; }
-.taxonomy-table th{ position: sticky; top: 0; z-index: 1; white-space: nowrap; }
-.taxonomy-table td{ max-width: 24rem; overflow-wrap: anywhere; }
-.taxonomy-table .numeric{ text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.taxonomy-table tbody tr:nth-child(even){ background: var(--color-primary-bg-surface); }
-.taxonomy-table td p{ margin: .5rem 0; }
+.taxonomy-table td p{ margin: var(--space-1) 0; }
+@media(max-width:780px){.taxonomy-table-shell.record-table-shell{max-height:none}}
 .taxonomy-comparison > summary{ cursor: pointer; font-weight: 700; }
 .taxonomy-comparison > .field-grid{ margin-top: 1rem; }
 .taxonomy-download{ min-width: 0; }
@@ -556,7 +543,7 @@
 .classification-engine{ align-self: end; }
 .classification-engine .switch-field{ margin-top: var(--space-1); }
 
-.workspace-stack,.stack-panel{gap:var(--space-3)}.taxonomy-studio,.linking-workspace{min-width:0}.table-scroll .data-table{width:100%}.data-table tbody tr.is-active td{background:var(--color-secondary-aqua-light)}.data-table td strong{color:var(--color-primary-text-main)}.settings-sheet .content-tabs{flex-wrap:wrap}.modal-backdrop,.sheet-backdrop{background:color-mix(in srgb,var(--color-primary-bg-action-pressed) 65%,transparent)}.modal-card,.settings-sheet{overflow:auto}.workspace .panel .metric-card{box-shadow:none}.hero-banner,.spotlight-card{border:var(--stroke) solid var(--color-primary-border);background:var(--color-primary-bg-alternative);border-radius:var(--radius-container)}.hero-banner h3,.spotlight-card h3{font-family:var(--font-heading);font-size:var(--text-xl);line-height:var(--line-l)}.hero-metric-card-lead{background:var(--color-primary-bg-main);color:var(--color-primary-text-on-main)}.hero-metric-card-lead strong,.hero-metric-card-lead span,.hero-metric-card-lead p{color:var(--color-primary-text-on-main)}.classification-engine{margin-bottom:var(--space-2)}
+.workspace-stack,.stack-panel{gap:var(--space-3)}.taxonomy-studio,.linking-workspace{min-width:0}.data-table td strong{color:var(--color-primary-text-main)}.settings-sheet .content-tabs{flex-wrap:wrap}.modal-backdrop,.sheet-backdrop{background:color-mix(in srgb,var(--color-primary-bg-action-pressed) 65%,transparent)}.modal-card,.settings-sheet{overflow:auto}.workspace .panel .metric-card{box-shadow:none}.hero-banner,.spotlight-card{border:var(--stroke) solid var(--color-primary-border);background:var(--color-primary-bg-alternative);border-radius:var(--radius-container)}.hero-banner h3,.spotlight-card h3{font-family:var(--font-heading);font-size:var(--text-xl);line-height:var(--line-l)}.hero-metric-card-lead{background:var(--color-primary-bg-main);color:var(--color-primary-text-on-main)}.hero-metric-card-lead strong,.hero-metric-card-lead span,.hero-metric-card-lead p{color:var(--color-primary-text-on-main)}.classification-engine{margin-bottom:var(--space-2)}
 
 
 /* Local-only administrative and evidence layouts. The shell, charts and record

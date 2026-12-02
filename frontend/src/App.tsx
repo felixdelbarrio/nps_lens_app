@@ -1524,6 +1524,8 @@ export function App() {
             emptyMessage="No hay filas disponibles para este dataset."
             rows={datasetTable?.rows || []}
             testId="data-table"
+            cards={false}
+            label="Dataset de datos"
           />
 
           <div className="pager">

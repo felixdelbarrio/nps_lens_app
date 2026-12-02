@@ -1,3 +1,4 @@
+import { TableCell, TableFrame, type TableColumn } from "./TableFrame";
 import type { HelixUploadHistoryItem } from "../api";
 import { toBusinessCopy } from "../utils/businessCopy";
 import { formatNumber } from "../utils/numberFormat";
@@ -6,6 +7,8 @@ type HelixUploadsTableProps = {
   uploads: HelixUploadHistoryItem[];
   onDeleteUpload: (upload: HelixUploadHistoryItem) => void;
 };
+
+const HELIX_UPLOAD_COLUMNS: readonly TableColumn[] = [["Fichero", "category"], ["Filas", "metric"], ["Timestamp", "date"], ["Acciones", "action"]];
 
 export function HelixUploadsTable({ uploads, onDeleteUpload }: HelixUploadsTableProps) {
   return (
@@ -16,18 +19,14 @@ export function HelixUploadsTable({ uploads, onDeleteUpload }: HelixUploadsTable
           <h2>Histórico de ingestas</h2>
         </div>
       </div>
-      <div className="table-scroll">
-        <table className="data-table">
-          <thead>
-            <tr><th>Fichero</th><th>Filas</th><th>Timestamp</th><th /></tr>
-          </thead>
-          <tbody>
+      <TableFrame columns={HELIX_UPLOAD_COLUMNS} label="Histórico de ingestas Helix">
+          <tbody role="rowgroup">
             {uploads.map((upload) => (
-              <tr key={upload.upload_id}>
-                <td><strong>{toBusinessCopy(upload.filename)}</strong></td>
-                <td>{formatNumber(upload.row_count, { fallback: "0" })}</td>
-                <td>{new Date(upload.uploaded_at).toLocaleString("es-ES")}</td>
-                <td>
+              <tr role="row" key={upload.upload_id}>
+                <TableCell column={HELIX_UPLOAD_COLUMNS[0]}><strong>{toBusinessCopy(upload.filename)}</strong></TableCell>
+                <TableCell column={HELIX_UPLOAD_COLUMNS[1]}>{formatNumber(upload.row_count, { fallback: "0" })}</TableCell>
+                <TableCell column={HELIX_UPLOAD_COLUMNS[2]}>{new Date(upload.uploaded_at).toLocaleString("es-ES")}</TableCell>
+                <TableCell column={HELIX_UPLOAD_COLUMNS[3]}>
                   <button
                     className="button secondary button danger"
                     onClick={() => onDeleteUpload(upload)}
@@ -35,12 +34,12 @@ export function HelixUploadsTable({ uploads, onDeleteUpload }: HelixUploadsTable
                   >
                     Borrar ingesta
                   </button>
-                </td>
+                </TableCell>
               </tr>
             ))}
           </tbody>
-        </table>
-      </div>
+      </TableFrame>
+        
     </section>
   );
 }
