@@ -90,11 +90,9 @@ from nps_lens.ingest.helix_dates import incident_occurrence_dates
 from nps_lens.ingest.helix_incidents import read_helix_incidents_excel
 from nps_lens.platform.downloads import persist_download
 from nps_lens.platform.publication import (
-    DATA_PAGE_SIZE,
     PUBLICATION_SCHEMA_VERSION,
     PublicationArtifact,
     build_publication_archive,
-    build_static_data_snapshot,
 )
 from nps_lens.reports.coherence import ReportCoherenceError, validate_classification_context
 from nps_lens.reports.content_selectors import causal_scenario_title, select_causal_scenarios
@@ -2241,37 +2239,6 @@ class DashboardService:
                 touchpoint_source=active_touchpoint_source,
                 report_dimension_analysis=report_dimension_analysis,
             )
-            row_limit = DATA_PAGE_SIZE
-            nps_data = self.dataset_rows(
-                dataset_kind="nps",
-                context=context,
-                pop_year=pop_year,
-                pop_month=pop_month,
-                nps_group=publish_group,
-                score_channel=publish_channel,
-                limit=row_limit,
-            )
-            helix_data = self.dataset_rows(
-                dataset_kind="helix",
-                context=context,
-                pop_year=pop_year,
-                pop_month=pop_month,
-                score_channel=POP_ALL,
-                limit=row_limit,
-            )
-            data_snapshot = build_static_data_snapshot(nps_data, helix_data)
-            static_datasets = data_snapshot["datasets"]
-            if not isinstance(static_datasets, dict):
-                raise ValueError("No se pudo materializar el snapshot estático de publicación.")
-            static_data = {
-                kind: {
-                    "columns": dataset["columns"],
-                    "total_rows": dataset["total_rows"],
-                    "deferred": True,
-                }
-                for kind, dataset in static_datasets.items()
-                if isinstance(dataset, dict)
-            }
             generated_at = datetime.now(timezone.utc).isoformat()
             newsletter_current = self._apply_population_filters(history_df, pop_year, pop_month)
             newsletter_start, newsletter_end = self._period_bounds(newsletter_current)
@@ -2314,10 +2281,6 @@ class DashboardService:
                     "dashboard": dashboard,
                     "comments": comments,
                     "linking": linking,
-                    "data": static_data,
-                },
-                "snapshots": {
-                    "data": data_snapshot,
                 },
                 "manifest": {
                     "generated_at": generated_at,

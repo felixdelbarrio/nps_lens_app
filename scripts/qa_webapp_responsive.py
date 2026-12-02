@@ -16,6 +16,7 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "webapp/apps-script"
 BRAND = {
+    "product": "EDC NPS Lens",
     "initiative": "bIA",
     "initiative_name": "Banca Inteligente y Autónoma",
     "initiative_credit": "Impulsado por",
@@ -325,12 +326,8 @@ def check_admin(page, index, width):
     page.set_viewport_size({"width": width, "height": 900})
     load(page, index, "/admin")
     page.locator("#admin-nav").click()
-    routes = (
-        ("import", "data", "newsletter", "settings")
-        if width > 780
-        else ("data", "newsletter", "settings")
-    )
-    assert page.locator('[data-admin-route="import"]').count() == int(width > 780)
+    routes = ("health", "usage", "usage-analysis", "subscribers", "business", "logs")
+    assert page.locator('#publication-form').count() == int(width > 780)
     for route in routes:
         page.locator(f'#secondary-nav [data-admin-route="{route}"]').click()
         page.locator(f'#secondary-nav [data-admin-route="{route}"][aria-pressed="true"]').wait_for()
@@ -340,8 +337,8 @@ def check_admin(page, index, width):
         )
     if width <= 780:
         load(page, index, "/admin#admin/import/evolution")
-        assert page.locator('[data-admin-route="import"]').count() == 0
-        assert page.locator('[data-admin-route="data"][aria-pressed="true"]').count() == 1
+        assert page.locator('#publication-form').count() == 0
+        assert page.locator('[data-admin-route="health"][aria-pressed="true"]').count() == 1
     print(f"PASS admin {width}px: {len(routes)} admin routes and viewport overflow", flush=True)
 
 
@@ -399,10 +396,11 @@ def main():
             # A resize from desktop ingestion to mobile must leave ingestion immediately.
             page.set_viewport_size({"width": 1440, "height": 900})
             load(page, index, "/admin#admin/import/evolution")
-            assert page.locator('[data-admin-route="import"][aria-pressed="true"]').count() == 1
+            assert page.locator('[data-admin-route="health"][aria-pressed="true"]').count() == 1
+            assert page.locator('#publication-form').count() == 1
             page.set_viewport_size({"width": 390, "height": 900})
-            page.wait_for_selector('[data-admin-route="data"][aria-pressed="true"]')
-            assert page.locator('[data-admin-route="import"]').count() == 0
+            page.wait_for_selector('#publication-form', state='detached')
+            assert page.locator('[data-admin-route="health"][aria-pressed="true"]').count() == 1
             load(page, index, "/hidden#insights/summary/period-aggregates")
             assert page.locator('[data-view="summary"]').count() == 0
             assert page.locator("#screen-title").inner_text() == "Comentarios"

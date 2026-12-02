@@ -44,22 +44,23 @@ function _newsletterSenderIdentity_(forceRefresh) {
   return identity;
 }
 
-function revalidateNewsletterSender() {
+function revalidateNewsletterSender(adminContext) {
   const viewer = _viewer_();
-  _assertAdmin_(viewer);
+  _assertAdminContext_(viewer, adminContext);
   return _newsletterSenderIdentity_(true);
 }
 
-function getNewsletterWorkspace() {
-  const viewer = _viewer_();
-  _assertAdmin_(viewer);
-  const publication = _selectedPublication_();
+function getNewsletterWorkspace(scopeKey, adminContext) {
+  const viewer=_viewer_();_assertAdminContext_(viewer,adminContext);
+  return _newsletterWorkspace_(scopeKey?_publicationByKey_(scopeKey):_selectedPublication_());
+}
+function _newsletterWorkspace_(publication) {
   if (!publication) return {subject:'Importa un ámbito para construir el asunto',scope:null,
     recipients:[],activeCount:0,presentationUrl:'',sender:_newsletterSenderIdentity_(false)};
   const recipients = _newsletterRecipients_(publication.audienceKey);
   return {
     subject: _newsletterSubject_(publication),
-    scope: publication,
+    scope: {scopeKey:publication.scopeKey,audienceKey:publication.audienceKey,ownerSupportCompany:publication.ownerSupportCompany,year:publication.year,month:publication.month},
     recipients: recipients.map(item => ({email: item.email, active: item.active})),
     activeCount: recipients.filter(item => item.active).length,
     presentationUrl: _reportUrl_(publication.scopeKey,_evolutionNpsVisible_()),
@@ -73,16 +74,19 @@ function _newsletterSubject_(publication) {
     ' - ' + publication.year + ' ' + (monthNames[publication.month] || publication.month) + ' - ' + publication.causalMethodLabel;
 }
 
-function saveNewsletterRecipient(payload) {
+function saveNewsletterRecipient(payload, adminContext) {
   const viewer = _viewer_();
-  _assertAdmin_(viewer);
+  _assertAdminContext_(viewer, adminContext);
   const email = _cleanText_(payload && payload.email, 180).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !email.endsWith('@' + NPS_LENS.domain)) {
     throw new Error('Indica un correo válido del dominio BBVA.');
   }
   const active = !payload || payload.active !== false;
-  const publication = _selectedPublication_();
+  const publication = _publicationByKey_(payload && payload.scopeKey);
   if (!publication) throw new Error('Selecciona primero el ámbito de la newsletter.');
+  if (!payload || !payload.scopeKey) throw new Error('Selecciona una edición.');
+  const lock=LockService.getScriptLock();lock.waitLock(5000);
+  try {
   const sheet = _sheet_(NPS_LENS.recipientsSheet);
   const existing = _newsletterRecipients_(publication.audienceKey).find(item => item.email === email);
   const now = new Date();
@@ -93,12 +97,13 @@ function saveNewsletterRecipient(payload) {
     sheet.appendRow([publication.audienceKey,publication.ownerSupportCompany,email,active,now,viewer.email,now,viewer.email]);
   }
   return {email, active};
+  } finally {lock.releaseLock();}
 }
 
 function _newsletterInsight_(edition) {
   const insight = edition && edition.newsletter;
   if (!insight || !Array.isArray(insight.scorecard) || !Array.isArray(insight.quotes) || !Array.isArray(insight.signals)) {
-    throw new Error('La edición no contiene el modelo editorial de newsletter. Genérala de nuevo desde NPS Lens.');
+    throw new Error('La edición no contiene el modelo editorial de newsletter. Genérala de nuevo desde EDC NPS Lens.');
   }
   return insight;
 }
@@ -124,7 +129,7 @@ function _newsletterHtml_(insight, reportUrl, scopeKey, showEvolutionNps, ownerS
   const webUrl = ScriptApp.getService().getUrl() + '?source=newsletter&scope=' + encodeURIComponent(scopeKey);
   const e = _newsletterEscape_;
   if ((insight.signals || []).some(item => !item.reason_color)) {
-    throw new Error('Regenera la publicación desde NPS Lens e importa el ZIP actualizado: faltan los colores NPS de la newsletter.');
+    throw new Error('Regenera la publicación desde EDC NPS Lens e importa el ZIP actualizado: faltan los colores NPS de la newsletter.');
   }
   const content = _newsletterContent_(insight, showEvolutionNps);
   const scorecard = (content.scorecard || []).map(item => '<td class="metric-cell" width="20%" valign="top" style="padding:12px 9px;border-top:3px solid #85C8FF;background:#F7F8F8;overflow-wrap:anywhere"><small style="color:#52627A;text-transform:uppercase">' + e(item.label) + '</small><br><b style="font:700 23px Georgia,serif;color:#001391">' + e(item.value) + '</b><br><small style="color:#52627A">' + e(item.delta) + '</small></td>').join('');
@@ -138,7 +143,7 @@ function _newsletterHtml_(insight, reportUrl, scopeKey, showEvolutionNps, ownerS
     '<small style="color:#004481;text-transform:uppercase">' + e(ownerSupportCompany) + ' · ' + e(insight.period) + '</small>' + headline + metrics +
     '<h2 style="font:700 26px Georgia,serif;color:#070E46;margin-top:30px">La voz del cliente</h2><table class="quote-table" role="presentation" width="100%" cellspacing="8"><tr>' + quotes + '</tr></table>' +
     '<h2 style="font:700 26px Georgia,serif;color:#070E46;margin-top:30px">' + e(insight.signals_title) + '</h2><p style="font-size:12px;line-height:1.5;color:#52627A">' + e(insight.signals_basis) + '</p><table role="presentation" width="100%">' + signals + '</table>' +
-    '<p class="email-actions" style="margin-top:30px;padding-top:22px;border-top:1px solid #D3D8E0">' + reportButton + '<a href="' + webUrl + '" style="display:inline-block;background:#004481;color:#fff;padding:13px 18px;text-decoration:none;font-weight:bold">Explorar NPS Lens</a></p>' + BRAND.email_signature + '</td></tr></table></td></tr></table></body></html>';
+    '<p class="email-actions" style="margin-top:30px;padding-top:22px;border-top:1px solid #D3D8E0">' + reportButton + '<a href="' + webUrl + '" style="display:inline-block;background:#004481;color:#fff;padding:13px 18px;text-decoration:none;font-weight:bold">Explorar EDC NPS Lens</a></p>' + BRAND.email_signature + '</td></tr></table></td></tr></table></body></html>';
 }
 
 function _newsletterPlain_(insight, reportUrl, scopeKey, showEvolutionNps, ownerSupportCompany) {
@@ -150,7 +155,7 @@ function _newsletterPlain_(insight, reportUrl, scopeKey, showEvolutionNps, owner
   lines.push('', 'LA VOZ DEL CLIENTE'); (insight.quotes || []).slice(0,2).forEach(text => lines.push('• “' + text + '”'));
   lines.push('', insight.signals_title, insight.signals_basis); (insight.signals || []).forEach(item => lines.push('• ' + item.label + (item.reason ? ': ' + item.reason : '')));
   if (reportUrl) lines.push('Ver análisis completo: ' + reportUrl);
-  lines.push('Explorar NPS Lens: ' + ScriptApp.getService().getUrl() + '?source=newsletter&scope=' + encodeURIComponent(scopeKey));
+  lines.push('Explorar EDC NPS Lens: ' + ScriptApp.getService().getUrl() + '?source=newsletter&scope=' + encodeURIComponent(scopeKey));
   return lines.filter(value => value !== null && value !== undefined).join('\n');
 }
 
@@ -192,7 +197,7 @@ function _newsletterMimeMessage_(recipient, subject, html, plain, sender) {
   return Utilities.base64EncodeWebSafe(mime, Utilities.Charset.UTF_8).replace(/=+$/g, '');
 }
 
-function _sendNewsletterTo_(recipients, subject, publication) {
+function _sendNewsletterTo_(recipients, subject, publication, mode, viewer) {
   const showEvolutionNps = _evolutionNpsVisible_();
   const reportUrl = _reportUrl_(publication.scopeKey, showEvolutionNps);
   if (!reportUrl) throw new Error('Publica primero una edición con su presentación nativa.');
@@ -203,29 +208,71 @@ function _sendNewsletterTo_(recipients, subject, publication) {
   const insight = _publishedNewsletterInsight_(publication.scopeKey);
   const html = _newsletterHtml_(insight, reportUrl, publication.scopeKey, showEvolutionNps, publication.ownerSupportCompany);
   const plain = _newsletterPlain_(insight, reportUrl, publication.scopeKey, showEvolutionNps, publication.ownerSupportCompany);
-  const messageIds = recipients.map(recipient => {
-    const raw = _newsletterMimeMessage_(recipient, subject, html, plain, sender);
-    const accepted = Gmail.Users.Messages.send({raw}, 'me');
-    if (!accepted || !accepted.id) throw new Error('Gmail no ha confirmado el envío a ' + recipient + '.');
-    return String(accepted.id);
-  });
+  // Persist the attempt before sending. Log only operational metadata, not report/customer content.
+  const auditId=Utilities.getUuid(),startedAt=new Date();
+  const auditSheet=_sheet_(NPS_LENS.newsletterAuditSheet);
+  const lock=LockService.getScriptLock();lock.waitLock(5000);
+  try{auditSheet.appendRow([auditId,startedAt,viewer.email,mode,publication.scopeKey,publication.ownerSupportCompany,recipients.length,0,'SENDING','',showEvolutionNps?'full':'compact']);}finally{lock.releaseLock();}
+  const messageIds=[];
+  try {
+    recipients.forEach(recipient=>{
+      const raw=_newsletterMimeMessage_(recipient,subject,html,plain,sender);
+      const accepted=Gmail.Users.Messages.send({raw},'me');
+      if(!accepted||!accepted.id)throw new Error('Gmail no ha confirmado el envío.');
+      messageIds.push(String(accepted.id));
+    });
+  }catch(error){
+    _finishNewsletterAudit_(auditId,messageIds.length,messageIds.length?'PARTIAL':'ERROR','send_failed');
+    throw new Error('Gmail ha aceptado '+messageIds.length+' de '+recipients.length+' mensajes. Revisa el histórico antes de repetir el envío.');
+  }
+  try { _finishNewsletterAudit_(auditId,messageIds.length,'SENT',''); } catch(error) {
+    throw new Error('Gmail ha aceptado todos los mensajes, pero no se ha podido cerrar el registro de auditoría. No repitas el envío sin verificarlo.');
+  }
   return {sent: recipients.length, at: new Date().toISOString(), presentationUrl: reportUrl,
     sender: sender.effective, senderName: NPS_LENS.newsletterSenderName, messageIds};
 }
 
-function testNewsletter() {
-  const viewer = _viewer_();
-  _assertAdmin_(viewer);
-  const publication = _selectedPublication_();
-  if (!publication) throw new Error('Selecciona primero un ámbito.');
-  return _sendNewsletterTo_([viewer.email], _newsletterSubject_(publication) + ' [PRUEBA]', publication);
+function testNewsletter(scopeKey, adminContext) {
+  const viewer=_viewer_();_assertAdminContext_(viewer,adminContext);
+  const publication=scopeKey?_publicationByKey_(scopeKey):null;
+  if(!publication)throw new Error('Selecciona primero un ámbito.');
+  return _sendNewsletterTo_([viewer.email],_newsletterSubject_(publication)+' [PRUEBA]',publication,'test',viewer);
+}
+function sendNewsletter(scopeKey, adminContext) {
+  const viewer=_viewer_();_assertAdminContext_(viewer,adminContext);
+  const publication=scopeKey?_publicationByKey_(scopeKey):null;
+  if(!publication)throw new Error('Selecciona primero un ámbito.');
+  const active=_newsletterRecipients_(publication.audienceKey).filter(item=>item.active).map(item=>item.email);
+  if(!active.length)throw new Error('Activa al menos un destinatario.');
+  if(!_newsletterTestWasSentBy_(publication.scopeKey,viewer.email))throw new Error('Envía y revisa primero una prueba de esta edición con tu cuenta administradora.');
+  return _sendNewsletterTo_(active,_newsletterSubject_(publication),publication,'send',viewer);
 }
 
-function sendNewsletter() {
-  const viewer = _viewer_();
-  _assertAdmin_(viewer);
-  const settings = getNewsletterWorkspace();
-  const active = settings.recipients.filter(item => item.active).map(item => item.email);
-  if (!active.length) throw new Error('Activa al menos un destinatario.');
-  return _sendNewsletterTo_(active, settings.subject, _selectedPublication_());
+const NEWSLETTER_AUDIT_HEADERS=Object.freeze(['newsletter_id','created_at','created_by','mode','scope_key','owner_support_company','requested','accepted','status','details','report_variant']);
+function _finishNewsletterAudit_(id, accepted, status, details) {
+  const lock=LockService.getScriptLock();lock.waitLock(5000);
+  try{
+    const sheet=_sheet_(NPS_LENS.newsletterAuditSheet),last=sheet.getLastRow();
+    const found=sheet.getRange(2,1,last-1,1).createTextFinder(id).matchEntireCell(true).findNext();
+    if(!found)throw new Error('No se encuentra el registro de auditoría del envío.');
+    sheet.getRange(found.getRow(),8,1,3).setValues([[accepted,status,details]]);
+  }finally{lock.releaseLock();}
+}
+function _readNewsletterAudit_() {
+  const sheet=_spreadsheet_().getSheetByName(NPS_LENS.newsletterAuditSheet);
+  if(!sheet)return {ready:false,rows:[],totalAccepted:0};
+  const last=sheet.getLastRow();
+  if(last<2)return {ready:true,rows:[],totalAccepted:0};
+  const values=sheet.getRange(2,1,last-1,NEWSLETTER_AUDIT_HEADERS.length).getValues();
+  return {ready:true,totalAccepted:values.filter(row=>row[3]==='send').reduce((n,row)=>n+(Number(row[7])||0),0),rows:values.slice(-100).reverse().map(row=>({id:String(row[0]),at:Number.isFinite(new Date(row[1]).getTime())?new Date(row[1]).toISOString():'',user:String(row[2]),mode:String(row[3]),scopeKey:String(row[4]),owner:String(row[5]),requested:Number(row[6])||0,accepted:Number(row[7])||0,status:String(row[8])}))};
+}
+function getNewsletterAudit(adminContext) {
+  const viewer=_viewer_();_assertAdminContext_(viewer,adminContext);return _readNewsletterAudit_();
+}
+
+function _newsletterTestWasSentBy_(scopeKey, email) {
+  const sheet=_sheet_(NPS_LENS.newsletterAuditSheet),last=sheet.getLastRow();
+  if(last<2)return false;
+  const variant=_evolutionNpsVisible_()?'full':'compact';
+  return sheet.getRange(2,1,last-1,NEWSLETTER_AUDIT_HEADERS.length).getValues().some(row=>String(row[2])===email&&row[3]==='test'&&row[4]===scopeKey&&row[8]==='SENT'&&row[10]===variant);
 }

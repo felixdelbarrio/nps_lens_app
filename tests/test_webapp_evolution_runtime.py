@@ -18,10 +18,13 @@ const properties = new Map([['selected','edition']]);
 function _property_(key){return properties.get(key)||'';}
 function _viewer_(){return {email:'admin@bbva.com',isAdmin:true};}
 function _assertAdmin_(viewer){assert.equal(viewer.isAdmin,true);}
+function _assertAdminContext_(viewer,token){_assertAdmin_(viewer);assert.equal(token,'grant');}
+const audit=[];const LockService={getScriptLock:()=>({waitLock(){},releaseLock(){}})};
+function _sheet_(){return {appendRow:row=>audit.push(row),getLastRow:()=>audit.length+1,getRange:(row,col,n,width)=>({getValues:()=>audit,createTextFinder:id=>({matchEntireCell:()=>({findNext:()=>({getRow:()=>audit.findIndex(item=>item[0]===id)+2})})}),setValues:values=>{audit[row-2].splice(col-1,width,...values[0]);}})};}
 const PropertiesService = {getScriptProperties:()=>({setProperty:(key,value)=>properties.set(key,value)})};
 const ScriptApp = {getService:()=>({getUrl:()=> 'https://script.google.com/test/exec'})};
 const Utilities = {
-  Charset:{UTF_8:'utf8'}, getUuid:()=> 'test-message',
+  Charset:{UTF_8:'utf8'}, getUuid:()=> 'test-message-'+Math.random(),
   base64Encode:value=>Buffer.from(value).toString('base64'),
   base64EncodeWebSafe:value=>Buffer.from(value).toString('base64url')
 };
@@ -76,18 +79,18 @@ publicationRowsCache=[{scopeKey:'edition',slidesFileId:'full',ownerSupportCompan
 properties.set(_compactSlidesProperty_('edition'),'compact');
 const original=JSON.stringify(insight);
 for(const visible of [false,true,false]){
-  const saved=saveEvolutionNpsSettings(visible,'edition');
-  assert.equal(getEvolutionNpsSettings().visible,visible);
+  const saved=saveEvolutionNpsSettings(visible,'edition','grant');
+  assert.equal(getEvolutionNpsSettings('grant').visible,visible);
   const report=visible?'full':'compact';
   assert.equal(saved.reportUrl,'https://docs.google.com/presentation/d/'+report+'/edit');
-  const sent=testNewsletter();
+  const sent=testNewsletter('edition','grant');
   assert.ok(sentMessages.at(-1).subject.endsWith(' [PRUEBA]'));
   assert.equal(sentMessages.at(-1).to,'admin@bbva.com');
   assert.equal(sent.presentationUrl,saved.reportUrl);
-  const workspace=getNewsletterWorkspace();
+  const workspace=getNewsletterWorkspace('edition','grant');
   assert.ok(workspace.subject.startsWith('[bIA]'));
   assert.ok(!workspace.subject.includes('[PRUEBA]'));
-  const broadcast=sendNewsletter();
+  const broadcast=sendNewsletter('edition','grant');
   assert.equal(broadcast.sent,2);
   assert.equal(broadcast.presentationUrl,saved.reportUrl);
   assert.deepEqual(sentMessages.slice(-2).map(message=>message.to),['first@bbva.com','second@bbva.com']);
