@@ -30,7 +30,7 @@
     if(!reportLink)return;
     if(reportUrl)reportLink.href=reportUrl;
     else reportLink.removeAttribute('href');
-    reportLink.hidden=!reportUrl;
+    reportLink.hidden=!reportUrl||geographyLoading;
   }
   const summaryViews = [['period-aggregates','Evolución'],['daily','NPS vs detractores'],['volume-mix','Cómo y cuándo lo dicen'],['cohorts','Comparativas cruzadas']];
   const npsViews = [['topics','Qué dicen los clientes'],['gaps','Brechas NPS']];
@@ -161,17 +161,25 @@
   function richText(value) {
     return esc(value).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>').replace(/\*([^*]+)\*/g,'<em>$1</em>');
   }
+  function tableFrame(columns, kinds, records, renderCell, regionLabel = 'Tabla de resultados') {
+    const layout = window.NpsUI.tableLayout(kinds);
+    const colgroup = layout.columns.map(({kind,flexible}) => `<col data-column-kind="${kind}"${flexible?' data-flexible="true"':''}>`).join('');
+    const headings = columns.map((column,index) => `<th scope="col" role="columnheader" data-column-kind="${kinds[index]}">${esc(column)}</th>`).join('');
+    return `<div class="table-scroll record-table-shell" role="region" aria-label="${esc(regionLabel)}" tabindex="0"><table class="semantic-table record-table" role="table" style="--table-min-width:${layout.minWidth}"><colgroup>${colgroup}</colgroup><thead role="rowgroup"><tr role="row">${headings}</tr></thead><tbody role="rowgroup">${records.map(row => `<tr role="row">${columns.map((column,index) => `<td role="cell" data-column-kind="${kinds[index]}"><span class="record-label" aria-hidden="true">${esc(column)}</span>${renderCell(row,index)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  }
   function table(items, limit = 250, preferredColumns = [], columnLabels = {}) {
     const data = rows(items).slice(0, limit);
     if (!data.length) return '<div class="empty-state">No hay información suficiente en esta edición.</div>';
     const available = [...new Set(data.flatMap(row => Object.keys(row || {})))];
     const columns = [...preferredColumns.filter(key => available.includes(key)), ...available.filter(key => !preferredColumns.includes(key))].filter(key => !/__(href|hyperlink|segments)$/.test(key)).slice(0, 14);
-    return `<div class="table-scroll record-table-shell"><table class="record-table" role="table"><thead role="rowgroup"><tr role="row">${columns.map(key => `<th scope="col" role="columnheader">${esc(columnLabels[key] || label(key))}</th>`).join('')}</tr></thead><tbody role="rowgroup">${data.map(row => `<tr role="row">${columns.map(key => {
-      const raw = row?.[key];
+    const display = columns.map(key => columnLabels[key] || label(key));
+    const kinds = window.NpsUI.recordTableKinds(columns,data,columnLabels);
+    return tableFrame(display,kinds,data,(row,index) => {
+      const key=columns[index], raw = row?.[key];
       const text = Array.isArray(raw) ? raw.join(' · ') : typeof raw === 'object' && raw !== null ? JSON.stringify(raw) : format(raw);
       const href = String(row?.[`${key}__href`] || '');
-      return `<td role="cell"><span class="record-label" aria-hidden="true">${esc(columnLabels[key] || label(key))}</span>${href ? `<a href="${esc(href)}" target="_blank" rel="noreferrer">${esc(text)}</a>` : evidenceText(text,row?.[`${key}__segments`])}</td>`;
-    }).join('')}</tr>`).join('')}</tbody></table></div>`;
+      return href ? `<a class="table-link" href="${esc(href)}" target="_blank" rel="noreferrer">${esc(text)}</a>` : evidenceText(text,row?.[`${key}__segments`]);
+    });
   }
   function metric(name, value, delta) {
     const deltaClass=delta?.favorable===true?'positive':delta?.favorable===false?'negative':'';
@@ -447,10 +455,10 @@
     const usageMetric=card=>`<article class="metric-card ${card.accent?"accent":""}"><div class="metric-label">${UI.escape(card.label)}</div><div class="metric-value ${UI.escape(card.valueClass||"")}">${UI.escape(card.value)} <small>${UI.escape(card.suffix||"")}</small></div><div class="metric-foot ${UI.escape(card.footClass||"")}">${UI.escape(card.foot||"")}</div></article>`;
     const usageMetrics=cards=>(cards||[]).map(usageMetric).join("");
 
-    function adminDataTable(columns,rows){
-      return '<div class="table-wrap"><table><thead><tr>'+columns.map(x=>'<th scope="col">'+UI.escape(x)+'</th>').join("")+
-        '</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map((x,i)=>'<td data-label="'+UI.escape(columns[i])+'">'+UI.escape(String(x??""))+'</td>').join("")+
-          '</tr>').join("")+'</tbody></table></div>';
+    function adminDataTable(columns,records){
+      const sample=records.slice(0,32);
+      const kinds=columns.map((column,index)=>window.NpsUI.tableColumnKind(column,sample.map(row=>row[index])));
+      return tableFrame(columns,kinds,records,(row,index)=>UI.escape(String(row[index]??"")),"Registros de administración");
     }
 
     function renderAdminPagination(id,count,page,onPage,pageSize=adminPageSize){
@@ -552,7 +560,15 @@
     function renderAdminUsage(usage){const k=usage.kpis||{},wow=usage.weekOverWeek||{},topView=(usage.topViews||[])[0],usersDelta=usageDelta(wow.usersChangePct),sessionsDelta=usageDelta(wow.sessionsChangePct);$("admin-usage-kpis").innerHTML=usageMetrics([{label:"Usuarios hoy",value:UI.formatNumber(k.usersToday||0),foot:`${UI.formatNumber(k.sessionsToday||0)} sesiones`,accent:true},{label:"Usuarios este mes",value:UI.formatNumber(k.usersMonth||0),foot:`${UI.formatNumber(k.sessionsMonth||0)} sesiones`},{label:"Usuarios este año",value:UI.formatNumber(k.usersYear||0),foot:`${UI.formatNumber(k.sessionsYear||0)} sesiones`},{label:"Interacciones hoy",value:UI.formatNumber(k.eventsToday||0),foot:"Aperturas, vistas, acciones y errores"},{label:"Incidencias este mes",value:UI.formatNumber(k.errorsMonth||0),foot:"Errores de experiencia",valueClass:k.errorsMonth?"delta-down":"delta-up"}]);$("usage-wow-users").textContent=usersDelta.value;$("usage-wow-users").className=usersDelta.tone;$("usage-wow-users-copy").textContent=`${UI.formatNumber(wow.users)} esta semana vs. ${UI.formatNumber(wow.previousUsers)} en el mismo tramo anterior`;$("usage-wow-sessions").textContent=sessionsDelta.value;$("usage-wow-sessions").className=sessionsDelta.tone;$("usage-wow-sessions-copy").textContent=`${UI.formatNumber(wow.sessions)} sesiones vs. ${UI.formatNumber(wow.previousSessions)}`;$("usage-favorite-view").textContent=topView?usageViewLabel(topView.key):"Sin datos";$("usage-favorite-view-copy").textContent=topView?`${UI.formatNumber(topView.count)} visitas registradas este año`:"Sin actividad medida";renderUsageTrend(usage.dailyTrend||[]);renderUsageRanking("admin-usage-views",usage.topViews||[],usageViewLabel);renderUsageRanking("admin-usage-actions",usage.topActions||[],usageActionLabel);renderUsageRanking("admin-usage-devices",usage.devices||[],value=>({DESKTOP:"Ordenador",MOBILE:"Móvil",TABLET:"Tablet",UNKNOWN:"Sin identificar"})[value]||value);renderUsagePeople("admin-most-active",usage.mostActive||[]);renderUsagePeople("admin-least-active",usage.leastActive||[]);const tracking=usage.tracking||{},start=tracking.coverageStart?UI.formatDate(tracking.coverageStart):"sin actividad";$("usage-coverage").textContent=`Desde ${start} · ${UI.formatNumber(tracking.rowsAnalyzed||0)} eventos${tracking.truncated?" · lectura limitada":""}${tracking.excludedAnonymous?` · ${UI.formatNumber(tracking.excludedAnonymous)} sin identidad excluidos`:""}${tracking.excludedInvalid?` · ${UI.formatNumber(tracking.excludedInvalid)} inválidos excluidos`:""}`}
     function renderUsageTrend(rows,target="admin-usage-trend"){if(!rows.length){$(target).innerHTML=UI.empty("Sin telemetría","La actividad aparecerá tras los primeros accesos.");return}const max=Math.max(1,...rows.map(row=>Math.max(row.users||0,row.sessions||0)));$(target).innerHTML=`<div class="usage-trend-legend"><span><i class="users"></i>Usuarios</span><span><i class="sessions"></i>Sesiones</span></div><div class="usage-trend-bars">${rows.map(row=>`<article class="usage-trend-day" title="${UI.escape(`${row.date}: ${row.users} usuarios, ${row.sessions} sesiones, ${row.events} interacciones`)}"><div><i class="users" style="height:${Math.max(row.users?8:0,(row.users||0)/max*100)}%"></i><i class="sessions" style="height:${Math.max(row.sessions?8:0,(row.sessions||0)/max*100)}%"></i></div><strong>${UI.formatNumber(row.users)}</strong><span>${UI.escape(new Intl.DateTimeFormat("es-ES",{day:"2-digit",month:"short"}).format(new Date(`${row.date}T12:00:00`)))}</span></article>`).join("")}</div>`}
     function renderUsageRanking(id,rows,labeler){if(!rows.length){$(id).innerHTML=UI.empty("Sin actividad","Aún no hay eventos suficientes para ordenar.");return}const max=Math.max(...rows.map(row=>row.count),1),total=rows.reduce((sum,row)=>sum+row.count,0);$(id).innerHTML=rows.slice(0,8).map((row,index)=>`<article class="usage-rank-row"><span>${index+1}</span><div><strong>${UI.escape(labeler(row.key))}</strong><i><b style="width:${row.count/max*100}%"></b></i></div><em>${UI.formatNumber(row.count)}<small>${total?` · ${usageFmt(row.count/total*100,0)}%`:""}</small></em></article>`).join("")}
-    function renderUsagePeople(id,rows){if(!rows.length){$(id).innerHTML=UI.empty("Sin usuarios medidos","La clasificación aparecerá con los primeros accesos.");return}$(id).innerHTML=`<table class="admin-table"><thead><tr><th>Usuario</th><th>Días</th><th>Sesiones</th><th>Vistas</th><th>Último uso</th></tr></thead><tbody>${rows.map(row=>`<tr><td>${UI.escape(row.email)}</td><td>${UI.formatNumber(row.activeDays)}</td><td>${UI.formatNumber(row.sessions)}</td><td>${UI.formatNumber(row.views)}</td><td>${UI.escape(UI.formatDate(row.lastSeenAt))}${row.errors?`<small class="delta-down">${UI.formatNumber(row.errors)} incidencias</small>`:""}</td></tr>`).join("")}</tbody></table>`}
+    function renderUsagePeople(id,records){
+      if(!records.length){$(id).innerHTML=UI.empty("Sin usuarios medidos","La clasificación aparecerá con los primeros accesos.");return;}
+      const columns=["Usuario","Días","Sesiones","Vistas","Último uso"];
+      const kinds=["category","metric","metric","metric","date"];
+      $(id).innerHTML=tableFrame(columns,kinds,records,(row,index)=>{
+        const values=[UI.escape(row.email),UI.formatNumber(row.activeDays),UI.formatNumber(row.sessions),UI.formatNumber(row.views),UI.escape(UI.formatDate(row.lastSeenAt))];
+        return values[index]+(index===4&&row.errors?`<small class="delta-down">${UI.formatNumber(row.errors)} incidencias</small>`:"");
+      },id==="admin-most-active"?"Usuarios más activos":"Usuarios con menor adopción");
+    }
 
 
   let usageCache=null,usageCachedAt=0;
@@ -701,8 +717,8 @@
   function setScreenTitle(id,title){const node=$('screen-title');node.replaceChildren();if(window.NpsUI.icons[id]){const icon=document.createElement('span');icon.className='icon';icon.setAttribute('aria-hidden','true');icon.innerHTML=window.NpsUI.icons[id];node.append(icon);}node.append(document.createTextNode(title));}
   function renderNavigation() {
     const active=state.adminRoute?'admin':state.section;
-    const items=[...insightSections,['report','Informe'],...(viewer.isAdmin&&!viewer.causalMethodLocked?[['admin','Administración']]:[])];
-    $('primary-nav').innerHTML=items.map(([id,name])=>id==='report'?`<a id="report-link" class="nav-button" aria-label="Informe" target="_blank" rel="noopener noreferrer" hidden><span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 3h16v13H4zM12 16v5m-4 0h8M8 12l3-3 3 2 3-4"/></svg></span><span class="nav-label">Informe</span></a>`:`<button type="button" class="nav-button${id===active?' active':''}" ${id===active?'aria-current="page"':''} ${id==='admin'?'id="admin-nav"':''} aria-label="${esc(name)}" data-view="${esc(id)}"><span class="icon" aria-hidden="true">${window.NpsUI.icons[id]||''}</span><span class="nav-label">${esc(name)}</span>${id==='admin'||id==='linking'?`<span class="nav-label-compact" aria-hidden="true">${id==='admin'?'Admin.':'Helix ↔ VoC'}</span>`:''}</button>`).join('');
+    const items=[...insightSections,['report','Informes'],...(viewer.isAdmin&&!viewer.causalMethodLocked?[['admin','Administración']]:[])];
+    $('primary-nav').innerHTML=items.map(([id,name])=>id==='report'?`<a id="report-link" class="nav-button nav-utility-start" aria-label="Informes" title="Abrir presentación publicada" target="_blank" rel="noopener noreferrer" hidden><span class="icon" aria-hidden="true">${window.NpsUI.icons.report}</span><span class="nav-label">Informes</span></a>`:`<button type="button" class="nav-button${id===active?' active':''}" ${id===active?'aria-current="page"':''} ${id==='admin'?'id="admin-nav"':''} aria-label="${esc(name)}" data-view="${esc(id)}"><span class="icon" aria-hidden="true">${window.NpsUI.icons[id]||''}</span><span class="nav-label">${esc(name)}</span>${id==='admin'||id==='linking'?`<span class="nav-label-compact" aria-hidden="true">${id==='admin'?'Admin.':'Helix ↔ VoC'}</span>`:''}</button>`).join('');
     updateReportLink(viewer.reportUrl);$('report-link').onclick=()=>queueActivity('presentation_open');
     $('primary-nav').querySelectorAll('[data-view]').forEach(button=>{button.disabled=geographyLoading;button.onclick=()=>button.dataset.view==='admin'?openAdmin(lastAdminRoute):openPublic(button.dataset.view);});
     const secondary=$('secondary-nav');

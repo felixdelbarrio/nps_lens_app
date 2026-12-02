@@ -1,3 +1,4 @@
+import { TableCell, TableFrame, type TableColumn } from "./TableFrame";
 import { useDeferredValue } from "react";
 
 import type { UploadResult } from "../api";
@@ -12,6 +13,8 @@ type UploadsTableProps = {
   onSelectUpload: (uploadId: string) => void;
   onDeleteUpload?: (upload: UploadResult) => void;
 };
+
+const UPLOAD_COLUMNS: readonly TableColumn[] = [["Fichero", "category"], ["Estado", "text"], ["Insertados", "metric"], ["Actualizados", "metric"], ["Duplicados", "metric"], ["Timestamp", "date"], ["Acciones", "action"]];
 
 export function UploadsTable({
   uploads,
@@ -49,38 +52,26 @@ export function UploadsTable({
         />
       </div>
 
-      <div className="table-scroll">
-        <table className="data-table" data-testid="uploads-table">
-          <thead>
-            <tr>
-              <th>Fichero</th>
-              <th>Estado</th>
-              <th>Insertados</th>
-              <th>Actualizados</th>
-              <th>Duplicados</th>
-              <th>Timestamp</th>
-              <th />
-            </tr>
-          </thead>
-          <tbody>
+      <TableFrame columns={UPLOAD_COLUMNS} label="Histórico de cargas" testId="uploads-table">
+          <tbody role="rowgroup">
             {visibleUploads.map((upload) => {
               const duplicateCount =
                 upload.duplicate_in_file_rows + upload.duplicate_historical_rows;
               return (
-                <tr
+                <tr role="row"
                   className={upload.upload_id === activeUploadId ? "is-active" : ""}
                   key={upload.upload_id}
                 >
-                  <td>
+                  <TableCell column={UPLOAD_COLUMNS[0]}>
                     <strong>{toBusinessCopy(upload.filename)}</strong>
                     <span>{upload.service_origin_n1}</span>
-                  </td>
-                  <td>{upload.status}</td>
-                  <td>{formatNumber(upload.inserted_rows, { fallback: "0" })}</td>
-                  <td>{formatNumber(upload.updated_rows, { fallback: "0" })}</td>
-                  <td>{formatNumber(duplicateCount, { fallback: "0" })}</td>
-                  <td>{new Date(upload.uploaded_at).toLocaleString("es-ES")}</td>
-                  <td>
+                  </TableCell>
+                  <TableCell column={UPLOAD_COLUMNS[1]}>{upload.status}</TableCell>
+                  <TableCell column={UPLOAD_COLUMNS[2]}>{formatNumber(upload.inserted_rows, { fallback: "0" })}</TableCell>
+                  <TableCell column={UPLOAD_COLUMNS[3]}>{formatNumber(upload.updated_rows, { fallback: "0" })}</TableCell>
+                  <TableCell column={UPLOAD_COLUMNS[4]}>{formatNumber(duplicateCount, { fallback: "0" })}</TableCell>
+                  <TableCell column={UPLOAD_COLUMNS[5]}>{new Date(upload.uploaded_at).toLocaleString("es-ES")}</TableCell>
+                  <TableCell column={UPLOAD_COLUMNS[6]}>
                     <button
                       className="button secondary"
                       data-testid={`show-issues-${upload.upload_id}`}
@@ -98,13 +89,12 @@ export function UploadsTable({
                         Borrar ingesta
                       </button>
                     ) : null}
-                  </td>
+                  </TableCell>
                 </tr>
               );
             })}
           </tbody>
-        </table>
-      </div>
+      </TableFrame>
     </section>
   );
 }

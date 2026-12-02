@@ -213,5 +213,22 @@ it('never renders administration or a dataset link for newsletter entries, even 
   expect(document.querySelector('#admin-nav')).toBeNull();
   expect(document.querySelector('#secondary-nav')).not.toBeVisible();
   expect(document.querySelector('[data-published-data]')).toBeNull();
-  expect(document.querySelector('#report-link')).toHaveAccessibleName('Informe');
+  expect(document.querySelector('#report-link')).toHaveAccessibleName('Informes');
+});
+
+
+it('groups the published report immediately before Administration and keeps its URL across routes', async () => {
+  await open({reportUrl:'https://docs.google.com/presentation/d/report_1/edit'});
+  let report = document.querySelector<HTMLAnchorElement>('#report-link')!;
+  expect(report).toHaveClass('nav-button', 'nav-utility-start');
+  expect(report.nextElementSibling).toBe(document.getElementById('admin-nav'));
+  expect(report.hidden).toBe(false);
+  expect(report.target).toBe('_blank');
+  expect(report.rel).toBe('noopener noreferrer');
+  document.querySelector<HTMLButtonElement>('#admin-nav')!.click();
+  report = document.querySelector<HTMLAnchorElement>('#report-link')!;
+  expect(report.href).toBe('https://docs.google.com/presentation/d/report_1/edit');
+  expect(report.nextElementSibling).toBe(document.getElementById('admin-nav'));
+  expect(document.querySelector('#screen-markets')).not.toBeVisible();
+  expect(document.querySelector('#screen-filters')).not.toBeVisible();
 });

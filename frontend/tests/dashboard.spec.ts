@@ -91,6 +91,7 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
     })
   ).toBeVisible();
   await page.getByRole("button", { name: "Administración", exact: true }).click();
+  await expect(page.locator(".geography-tabs")).toHaveCount(0);
   await page.getByRole("tab", { name: "Configuración de negocio", exact: true }).click();
   await selectBusinessCatalog("ingest");
   await expect(page.getByTestId("upload-input")).toBeVisible();
@@ -238,16 +239,25 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await selectBusinessCatalog("ingest");
   await expect(page.getByTestId("upload-input")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".geography-tabs")).toHaveCount(0);
+  await expect(page.getByRole("combobox", { name: "Compañía", exact: true })).toHaveCount(0);
   await expect(page.getByRole("option", { name: "Ingesta", exact: true })).toHaveCount(0);
   await expect(page.getByTestId("upload-input")).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Configuración de negocio", selected: true })).toBeVisible();
   await expect(businessCatalog).toHaveValue("appearance");
   await expect(page.locator(".main-nav")).toHaveCSS("position", "fixed");
+  const reportAction = page.getByTestId("generate-report-button");
+  await expect(reportAction).toBeVisible();
+  await expect(page.locator(".main-nav .nav-utility-start + #admin-nav")).toBeVisible();
+  await expect(page.locator(".section-head .report-action")).toHaveCount(0);
   await page.getByRole("button", { name: "Comentarios", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Qué dicen los clientes", exact: true })).toBeVisible();
+  await expect(page.locator(".geography-tabs")).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(page.locator(".main-nav")).toHaveCSS("position", "sticky");
+  await expect(reportAction).toBeVisible();
+  await expect(page.locator(".main-nav .nav-utility-start + #admin-nav")).toBeVisible();
   await page.getByRole("button", { name: "Administración", exact: true }).click();
   await page.getByRole("tab", { name: "Configuración de negocio", exact: true }).click();
   await expect(page.getByRole("option", { name: "Ingesta", exact: true })).toHaveCount(1);
