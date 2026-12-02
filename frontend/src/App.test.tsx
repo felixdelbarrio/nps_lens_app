@@ -616,18 +616,18 @@ describe("App", () => {
     await clickReady(user, "button", "Administración");
     expect(screen.queryByRole("button", { name: /^México$/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Argentina$/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Compañía", exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /^Compañía$/ })).not.toBeInTheDocument();
     expect(screen.queryByTestId("analysis-filters")).not.toBeInTheDocument();
     expect(screen.getByTestId("generate-report-button")).toBeInTheDocument();
     expect(screen.getByTestId("generate-report-button").nextElementSibling).toBe(screen.getByRole("button", { name: "Administración" }));
     expect(screen.getByTestId("generate-report-button").closest("nav")).toHaveClass("main-nav");
     await clickReady(user, "tab", "Logs");
-    expect(screen.queryByRole("combobox", { name: "Compañía", exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /^Compañía$/ })).not.toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("Registro"), "history");
-    expect(screen.getByRole("combobox", { name: "Compañía", exact: true })).toHaveValue("BBVA México");
+    expect(screen.getByRole("combobox", { name: /^Compañía$/ })).toHaveValue("BBVA México");
     expect(screen.queryByTestId("analysis-filters")).not.toBeInTheDocument();
     await clickReady(user, "tab", "Datos");
-    const company = screen.getByRole("combobox", { name: "Compañía", exact: true });
+    const company = screen.getByRole("combobox", { name: /^Compañía$/ });
     await waitFor(() => expect(company).toBeEnabled());
     await user.selectOptions(company, "BBVA Argentina");
     await waitFor(() => {
@@ -654,10 +654,10 @@ describe("App", () => {
     await clickReady(user, "button", "Evolución NPS");
     await waitForInitialDashboard();
     expect(screen.getByRole("button", { name: /^México$/, pressed: true })).toBeEnabled();
-    expect(screen.queryByRole("combobox", { name: "Compañía", exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /^Compañía$/ })).not.toBeInTheDocument();
     await clickReady(user, "button", "Administración");
     await waitFor(() => {
-      expect(screen.getByRole("combobox", { name: "Compañía", exact: true })).toHaveValue("BBVA Argentina");
+      expect(screen.getByRole("combobox", { name: /^Compañía$/ })).toHaveValue("BBVA Argentina");
       expect(filterControl("Mes")).toHaveValue("08");
     });
   });
