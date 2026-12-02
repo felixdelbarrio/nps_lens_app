@@ -2,10 +2,9 @@ name: codeql
 
 on:
   push:
-    branches: ["**"]
+    branches: ["master", "develop"]
   pull_request:
-    branches: ["**"]
-    types: [opened, synchronize, reopened, ready_for_review]
+    branches: ["master", "develop"]
   schedule:
     - cron: "17 3 * * 1"
   workflow_dispatch:
@@ -31,7 +30,9 @@ jobs:
         uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
-          build-mode: none
+
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@v4
 
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@v4
