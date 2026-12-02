@@ -6,7 +6,7 @@ from nps_lens.ui.business import default_windows, slice_by_window
 from nps_lens.ui.narratives import compare_periods
 
 
-def test_default_windows_uses_latest_month_and_all_previous_history() -> None:
+def test_default_windows_uses_latest_month_and_previous_calendar_month() -> None:
     df = pd.DataFrame(
         {
             "Fecha": pd.to_datetime(
@@ -28,11 +28,11 @@ def test_default_windows_uses_latest_month_and_all_previous_history() -> None:
     assert base is not None
     assert current.start.isoformat() == "2026-03-01"
     assert current.end.isoformat() == "2026-03-08"
-    assert base.start.isoformat() == "2026-01-05"
+    assert base.start.isoformat() == "2026-02-01"
     assert base.end.isoformat() == "2026-02-28"
 
 
-def test_default_windows_falls_back_to_historical_prior_to_current_month() -> None:
+def test_default_windows_preserves_empty_previous_calendar_month() -> None:
     df = pd.DataFrame(
         {
             "Fecha": pd.to_datetime(
@@ -54,12 +54,12 @@ def test_default_windows_falls_back_to_historical_prior_to_current_month() -> No
     assert base is not None
     assert current.start.isoformat() == "2026-03-01"
     assert current.end.isoformat() == "2026-03-08"
-    assert base.start.isoformat() == "2025-11-14"
+    assert base.start.isoformat() == "2026-02-01"
     assert base.end.isoformat() == "2026-02-28"
 
     comp = compare_periods(slice_by_window(df, current), slice_by_window(df, base))
     assert "Mes actual" in comp.label_current
-    assert "Base histórica anterior" in comp.label_baseline
+    assert "Mes anterior" in comp.label_baseline
 
 
 def test_default_windows_respects_selected_context_month() -> None:
@@ -85,9 +85,9 @@ def test_default_windows_respects_selected_context_month() -> None:
     assert base is not None
     assert current.start.isoformat() == "2026-02-01"
     assert current.end.isoformat() == "2026-02-22"
-    assert base.start.isoformat() == "2025-11-14"
+    assert base.start.isoformat() == "2026-01-01"
     assert base.end.isoformat() == "2026-01-31"
 
     comp = compare_periods(slice_by_window(df, current), slice_by_window(df, base))
     assert "Febrero 2026" in comp.label_current
-    assert "Base histórica anterior a Febrero 2026" in comp.label_baseline
+    assert "Mes anterior a Febrero 2026" in comp.label_baseline

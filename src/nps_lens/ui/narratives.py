@@ -86,7 +86,7 @@ def _period_label(
     current_month_start = current_anchor.normalize().replace(day=1)
     if d1.normalize() < current_month_start:
         month_txt = _month_label_es(current_anchor)
-        return f"Base histórica anterior a {month_txt} ({base})" if month_txt else base
+        return f"Mes anterior a {month_txt} ({base})" if month_txt else base
     return base
 
 

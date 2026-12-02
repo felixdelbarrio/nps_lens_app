@@ -150,6 +150,34 @@ def daily_metrics(
     return agg[_DAILY_METRICS_COLUMNS].copy()
 
 
+def month_to_date_metrics(daily: pd.DataFrame, *, days: int | None = None) -> pd.DataFrame:
+    """Convert canonical daily snapshots to calendar-month cumulative metrics.
+
+    ``daily`` must include the complete available month before any display truncation.
+    Counts are reconstructed from the daily sample sizes and rates, not averaged.
+    A day with no valid responses never creates a synthetic NPS point.
+    """
+    if daily.empty:
+        return pd.DataFrame(columns=_DAILY_METRICS_COLUMNS)
+    agg = daily.sort_values("day").copy()
+    months = agg["day"].dt.to_period("M")
+    daily_n = agg["n"]
+    cumulative_n = daily_n.groupby(months, sort=False).cumsum()
+    for key in ("detractor_rate", "passive_rate", "promoter_rate"):
+        counts = (agg[key] * daily_n).round().astype("int64")
+        agg[key] = counts.groupby(months, sort=False).cumsum() / cumulative_n
+    agg["nps_avg"] = (agg["nps_avg"] * daily_n).groupby(months, sort=False).cumsum() / cumulative_n
+    agg["n"] = cumulative_n
+    agg["det_pct"] = agg["detractor_rate"] * 100.0
+    agg["pas_pct"] = agg["passive_rate"] * 100.0
+    agg["pro_pct"] = agg["promoter_rate"] * 100.0
+    agg["classic_nps"] = (agg["promoter_rate"] - agg["detractor_rate"]) * 100.0
+    if days is not None:
+        cutoff = agg["day"].max() - pd.Timedelta(days=max(int(days), 1) - 1)
+        agg = agg.loc[agg["day"].ge(cutoff)]
+    return agg[_DAILY_METRICS_COLUMNS].copy()
+
+
 def grouped_focus_rates(
     df: pd.DataFrame,
     *,

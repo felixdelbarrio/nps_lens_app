@@ -52,16 +52,17 @@ class AnalysisHorizon:
 
 
 def analysis_horizon(frame: pd.DataFrame, **scope: Any) -> AnalysisHorizon:
-    """Include selected population and default_windows' actual historical baseline.
+    """Keep the cumulative comment corpus independent of the monthly KPI baseline.
 
-    Comparisons consume the whole population, independently of channel/NPS group.
-    These execution filters therefore cannot narrow their classification corpus.
+    The historical evolution and cumulative classification consume all observations
+    through the selected period, independently of channel/NPS group. Helix continues
+    to use only the selected linking period and its lookback window.
     """
     year, month = scope.get("pop_year") or POP_ALL, scope.get("pop_month") or POP_ALL
     days = int(scope.get("max_days_apart", LINK_MAX_DAYS_APART))
     if not 0 <= days <= 365:
         raise ValueError("La ventana debe estar entre 0 y 365 días.")
-    current, baseline = default_windows(frame, pop_year=year, pop_month=month)
+    current, _ = default_windows(frame, pop_year=year, pop_month=month)
     if current is None:
         return AnalysisHorizon(None, None, days, None, None)
     dates = pd.to_datetime(frame["Fecha"], errors="coerce").dropna().dt.date
@@ -76,7 +77,7 @@ def analysis_horizon(frame: pd.DataFrame, **scope: Any) -> AnalysisHorizon:
     return AnalysisHorizon(
         min(
             current.start,
-            baseline.start if baseline else current.start,
+            dates.min() if len(dates) else current.start,
             selected.min() if len(selected) else current.start,
         ),
         max(current.end, selected.max() if len(selected) else current.end),

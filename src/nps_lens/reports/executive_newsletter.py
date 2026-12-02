@@ -125,7 +125,7 @@ def build_executive_newsletter(
     deltas = _dict(period.get("deltas"))
     score_specs = (
         ("Comentarios", "comments"),
-        ("NPS clásico mensual", "classic_nps"),
+        ("NPS mensual", "classic_nps"),
         ("Score medio", "nps_average"),
         ("Promotores", "promoter_rate"),
         ("Detractores", "detractor_rate"),

@@ -285,9 +285,12 @@ def test_metric_corruption_fails_and_monthly_headline_matches_printed_table():
     )
     overview = executive_ppt._period_overview(current, period_kpis=kpis)
     assert overview["classic_delta"] == kpis["period"]["deltas"]["classic_nps"]["value"]
-    assert (
-        overview["classic_delta"] < 0 < kpis["period"]["temporal"]["deltas"]["classic_nps"]["value"]
-    )
+    assert overview["classic_delta"] == pytest.approx(-200 / 3)
+    temporal = kpis["period"]["temporal"]
+    assert temporal["base_kpis"]["classic_nps"] == -100
+    assert temporal["kpis"]["classic_nps"] == pytest.approx(100 / 3)
+    assert temporal["deltas"] is None
+    assert temporal["show_deltas"] is False
     for metric in ("classic_nps", "nps_average", "promoter_rate", "detractor_rate", "comments"):
         corrupt = copy.deepcopy(kpis)
         corrupt["period"]["deltas"][metric]["value"] = 12345
@@ -325,15 +328,17 @@ def test_ppt_newsletter_and_dashboard_share_confidence_copy_and_safe_evidence(mo
     attribution.at[0, "comment_examples"] = [PII]
     attribution.at[0, "comment_records"] = [{"comment_id": "n1", "comment": PII}]
     attribution.at[0, "incident_records"] = [{"incident_id": "I1", "summary": PII}]
+    # The report's NPS scope is one calendar month; keep the privacy fixture within it.
+    selected = payload["selected_nps"].loc[payload["selected_nps"]["Fecha"].dt.month.eq(1)]
     report = executive_ppt.generate_business_review_ppt(
         service_origin="Bank",
         service_origin_n1="",
         service_origin_n2="",
         period_start=date(2026, 1, 1),
-        period_end=date(2026, 2, 9),
+        period_end=date(2026, 1, 31),
         focus_name="Todos",
         attribution_df=attribution,
-        selected_nps_df=payload["selected_nps"],
+        selected_nps_df=selected,
         comparison_nps_df=payload["comparison_nps"],
     )
     deck = Presentation(BytesIO(report.content))
@@ -351,12 +356,12 @@ def test_ppt_newsletter_and_dashboard_share_confidence_copy_and_safe_evidence(mo
     assert set(attribution.columns) <= set(cards[0])
     assert link_confidence_label("rules") == "SIMILITUD TEXTUAL"
     newsletter = build_executive_newsletter(
-        current_df=payload["selected_nps"],
+        current_df=selected,
         period_kpis={},
         linking={"scenarios": {"cards": cards}},
         topic_channel="Web",
         period_start=date(2026, 1, 1),
-        period_end=date(2026, 2, 9),
+        period_end=date(2026, 1, 31),
     )
     assert "Juan Pérez" not in json.dumps(newsletter, ensure_ascii=False)
     assert "Asociación operativa consistente" in newsletter["lead"]

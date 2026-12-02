@@ -62,7 +62,7 @@ def validate_metric_payload(payload: Any) -> None:
                 )
                 if pro is not None and det is not None and values.get("classic_nps") is not None:
                     assert_metric_equal(
-                        values["classic_nps"], (pro - det) * 100, "NPS clásico y pesos porcentuales"
+                        values["classic_nps"], (pro - det) * 100, "NPS y pesos porcentuales"
                     )
                 if pro is not None and det is not None and neutral is not None:
                     assert_metric_equal(pro + det + neutral, 1, "Pesos porcentuales")

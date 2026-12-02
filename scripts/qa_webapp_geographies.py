@@ -17,6 +17,7 @@ def payload(key, owner, month, channels):
         "screens": {
             "dashboard": {
                 "context_label": owner,
+                "metric_basis": "calendar_month_v1",
                 "scope": {
                     "cumulative": {
                         "label": owner,

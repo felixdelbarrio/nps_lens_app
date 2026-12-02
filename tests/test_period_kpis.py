@@ -68,24 +68,28 @@ def test_period_kpis_use_official_temporal_taxonomy_and_aggregated_period_nps() 
         "classic_nps",
         "detractor_rate",
         "promoter_rate",
+        "detractor_count",
+        "promoter_count",
     ]
 
     cumulative = scope["cumulative"]
     assert cumulative["note"] == "KPIs agregados para el periodo del 2026-01-01 al 2026-03-31."
     assert cumulative["kpis"]["samples"] == 8
-    assert cumulative["kpis"]["classic_nps"] == -25.0
+    assert cumulative["kpis"]["classic_nps"] is None
+    assert cumulative["kpis"]["detractor_count"] == 5
+    assert cumulative["kpis"]["promoter_count"] == 3
     assert cumulative["deltas"] is None
     assert cumulative["show_deltas"] is False
 
     temporal = scope["period"]["temporal"]
     assert temporal["base_display"]["classic_nps"] == "100,00"
-    assert temporal["display"]["classic_nps"] == "-100,00"
-    assert temporal["deltas"]["classic_nps"]["display"] == "-200,00 pts"
-    assert temporal["display"]["detractor_rate"] == "100,00%"
+    assert temporal["display"]["classic_nps"] == "0,00"
+    assert temporal["deltas"] is None
+    assert temporal["display"]["detractor_rate"] == "50,00%"
     assert daily_nps_explanation(scope["period"])[:2] == [
-        "El NPS clásico agregado de Marzo 2026 es **0,00**.",
-        "En el primer día con respuestas (2026-03-01) el NPS clásico es "
-        "**100,00**; en el último (2026-03-31) es **-100,00**.",
+        "El NPS mensual de Marzo 2026 es **0,00**.",
+        "En el primer día con respuestas (2026-03-01) el NPS acumulado del mes es "
+        "**100,00**; en el último (2026-03-31) es **0,00**.",
     ]
 
     aggregates = scope["period_aggregates"]

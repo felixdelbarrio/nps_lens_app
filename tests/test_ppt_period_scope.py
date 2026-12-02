@@ -1,9 +1,7 @@
 from datetime import date
-from io import BytesIO
 
 import pandas as pd
 import pytest
-from pptx import Presentation
 
 from nps_lens.reports import executive_ppt as ppt
 from nps_lens.reports.coherence import ReportCoherenceError
@@ -60,7 +58,7 @@ def test_historic_rates_use_cumulative_population_and_include_final_day():
     )
     result = context(period_kpis=kpis)
     assert result.overview["comments"] == 2
-    assert result.overview["base_detractor_rate"] == 0.5
+    assert result.overview["base_detractor_rate"] == 0
     assert result.overview["cumulative_detractor_rate"] == 0.5
     assert result.overview["start_detr"] == 0  # Monthly base is February, not historical base.
     assert result.overview["cumulative_classic_nps"] == 0
@@ -99,68 +97,19 @@ def test_voc_evidence_must_belong_to_period_but_incidents_can_precede_it():
     assert result.causal.channel == "Todos"
 
 
-def test_multimonth_deck_has_no_monthly_or_fabricated_deterioration_claim(monkeypatch):
+def test_multimonth_deck_rejects_nonmonthly_nps(monkeypatch):
     monkeypatch.setattr(ppt, "_RENDERER_AVAILABLE", False)
     frame = history().iloc[:4]
-    report = ppt.generate_business_review_ppt(
-        service_origin="Banco",
-        service_origin_n1="",
-        service_origin_n2="",
-        period_start=date(2026, 1, 1),
-        period_end=date(2026, 3, 18),
-        focus_name="Todos",
-        topic_channel="Todos",
-        selected_nps_df=frame,
-        comparison_nps_df=history(),
-        include_causal_section=False,
-    )
-    deck = Presentation(BytesIO(report.content))
-    texts = "\n".join(
-        shape.text for slide in deck.slides for shape in slide.shapes if shape.has_text_frame
-    )
-    assert "mensual" not in texts.lower()
-    assert "del mes" not in texts.lower()
-    assert "NPS clásico del tópico − NPS global histórico (puntos)" in texts
-    assert "Todos los grupos NPS" in texts
-    assert "2026-03-01 -> 2026-03-18" in texts
-    assert "Sin deterioro presenta" not in texts
-    assert "fuera del periodo" not in texts
-    assert "2026-01-01" in texts and "2026-03-18" in texts
-    for slide in deck.slides:
-        assert "Periodo VoC:" in slide.notes_slide.notes_text_frame.text
-
-
-def test_selected_month_across_years_keeps_intervening_months_out_of_topic_metrics():
-    frame = history().iloc[:3].copy()
-    frame["Fecha"] = pd.to_datetime(["2025-03-01", "2025-04-01", "2026-03-01"])
-    selected = frame.loc[frame.Fecha.dt.month.eq(3)]
-    kpis = build_period_kpis(
-        history_df=frame,
-        current_df=selected,
-        pop_year="Todos",
-        pop_month="03",
-        context_label="Marzo (todos los años)",
-    )
-    result = context(
-        frame,
-        selected_nps_df=selected,
-        period_start=date(2025, 3, 1),
-        period_end=date(2026, 3, 1),
-        period_kpis=kpis,
-    )
-    assert result.overview["comments"] == 2
-    assert result.dimensions["Palanca"].topic_table_df.iloc[0]["n"] == 2
-
-
-def test_comparison_base_is_verified_against_history_not_just_its_own_formula():
-    frame = history()
-    current = frame.loc[frame.Fecha.dt.month.eq(3)]
-    wrong = build_period_kpis(
-        history_df=frame.loc[~frame.Fecha.dt.month.eq(2)],
-        current_df=current,
-        pop_year="2026",
-        pop_month="03",
-        context_label="Marzo 2026",
-    )
-    with pytest.raises(ReportCoherenceError, match="Población de la base"):
-        context(frame, period_kpis=wrong)
+    with pytest.raises(ReportCoherenceError, match="único mes natural"):
+        ppt.generate_business_review_ppt(
+            service_origin="Banco",
+            service_origin_n1="",
+            service_origin_n2="",
+            period_start=date(2026, 1, 1),
+            period_end=date(2026, 3, 18),
+            focus_name="Todos",
+            topic_channel="Todos",
+            selected_nps_df=frame,
+            comparison_nps_df=history(),
+            include_causal_section=False,
+        )

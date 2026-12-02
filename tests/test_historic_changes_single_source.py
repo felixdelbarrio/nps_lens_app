@@ -61,8 +61,10 @@ def test_shared_gap_windows_use_latest_month_for_accumulated_scope():
     )
     result = select_gap_population(frame, pop_year="2026", pop_month="Todos")
     assert result.current.Fecha.tolist() == [pd.Timestamp("2026-08-18")]
-    assert len(result.baseline) == 2
+    assert result.baseline.empty
+    assert result.base_window.start.isoformat() == "2026-07-01"
     assert result.base_window.end.isoformat() == "2026-07-31"
+    assert nps_gaps(result.current, result.baseline, "Palanca").base_nps is None
 
 
 def test_no_valid_historical_scores_produces_no_fabricated_gaps():
@@ -83,10 +85,10 @@ def test_valid_zero_baseline_is_not_treated_as_missing():
 def test_gap_population_is_used_without_replacing_full_period_topic_metrics():
     history = pd.DataFrame(
         {
-            "Fecha": pd.to_datetime(["2026-01-01", "2026-08-01"]),
-            "NPS": [10, 0],
-            "Palanca": ["Mixed CASE", "Mixed CASE"],
-            "Canal": ["Web", "Web"],
+            "Fecha": pd.to_datetime(["2026-01-01", "2026-07-01", "2026-08-01"]),
+            "NPS": [0, 10, 0],
+            "Palanca": ["Mixed CASE", "Otro", "Mixed CASE"],
+            "Canal": ["Web", "Web", "Web"],
         }
     )
     population = select_gap_population(history, pop_year="2026", pop_month="Todos")
@@ -101,4 +103,8 @@ def test_gap_population_is_used_without_replacing_full_period_topic_metrics():
     assert result.base_nps == 100
     assert result.gap_table_df.iloc[0]["value"] == "Mixed CASE"
     assert result.gap_table_df.iloc[0]["gap_vs_base"] == -200
-    assert result.topic_table_df.iloc[0]["n"] == 2
+    assert result.base_n == 1
+    assert (
+        result.topic_table_df.loc[result.topic_table_df["value"].eq("Mixed CASE"), "n"].item() == 2
+    )
+    assert result.topic_table_df["n"].sum() == 3

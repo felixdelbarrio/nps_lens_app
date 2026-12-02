@@ -89,7 +89,7 @@ LINE = {
         {
             "type": "scatter",
             "mode": "lines+markers",
-            "name": "NPS clásico",
+            "name": "NPS",
             "x": ["2026-11-01", "2026-11-15", "2026-11-30"],
             "y": [12, 35, 38],
         },
@@ -106,7 +106,7 @@ LINE = {
         "width": 960,
         "height": 320,
         "xaxis": {"type": "date", "title": "Día"},
-        "yaxis": {"title": "NPS clásico (pp)"},
+        "yaxis": {"title": "NPS (pp)"},
         "yaxis2": {"title": "% detractores", "overlaying": "y", "side": "right"},
         "legend": {"orientation": "h", "y": 1.18},
     },
@@ -146,6 +146,23 @@ FIXTURE = {
     "screens": {
         "dashboard": {
             "context_label": "Noviembre 2026",
+            "metric_basis": "calendar_month_v1",
+            "scope": {
+                "cumulative": {
+                    "label": "Datos acumulados hasta Noviembre 2026",
+                    "kpis": {
+                        "comments": 20,
+                        "nps_average": 7.5,
+                        "detractor_count": 4,
+                        "promoter_count": 11,
+                    },
+                },
+                "period": {
+                    "label": "Noviembre 2026",
+                    "base_label": "Octubre 2026",
+                    "kpis": {"comments": 20, "classic_nps": 35},
+                },
+            },
             "kpis": {"comments": 20, "classic_nps": 35},
             "overview": {
                 "period_aggregates_figure": LINE,
