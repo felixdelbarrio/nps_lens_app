@@ -694,8 +694,10 @@ describe("App", () => {
     expect(screen.queryByRole("dialog", { name: "Filtros" })).not.toBeInTheDocument();
     await clickReady(user, "tab", "Logs");
     await user.selectOptions(screen.getByLabelText("Registro"), "history");
-    expect(screen.getByText("Histórico de cargas")).toBeInTheDocument();
+    expect(screen.getByLabelText("Registro")).toHaveValue("history");
+    expect(screen.getByRole("heading", { name: "Histórico de cargas", level: 2 })).toBeInTheDocument();
     await clickReady(user, "button", "Ver issues");
+    expect(screen.getByLabelText("Registro")).toHaveValue("traceability");
 
     await waitFor(() => expect(screen.getByTestId("selected-upload-name")).toHaveTextContent(
       "NPS Senda - 03Marzo.xlsx"

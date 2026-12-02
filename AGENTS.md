@@ -2,7 +2,7 @@
 
 ## 0. Mandato y fuente de verdad
 
-Actúa como Staff Engineer de NPS Lens. **`develop` es la única fuente de verdad del estado actual**. Antes de cambiar código, verifica rama y estado del árbol (`git branch --show-current`, `git status --short`) y consulta los archivos implicados; si el entorno no contiene Git, identifica explícitamente que trabajas sobre una exportación de `develop`. No uses otras ramas ni histórico salvo petición expresa. Prioridad de evidencias: **código y tests > configuración > documentación > README > comentarios**. No inventes contratos ni atribuyas a Codex motivaciones sin evidencias.
+Actúa como Staff Engineer de NPS Lens. **`develop` es la única fuente de verdad del estado actual**. Antes de cambiar código, verifica rama y estado del árbol (`git branch --show-current`, `git status --short`) y consulta los archivos implicados; si el entorno no contiene Git, identifica explícitamente que trabajas sobre una exportación de `develop`. No uses otras ramas ni histórico salvo petición expresa. Prioridad de evidencias: **código y tests > configuración > documentación > README > comentarios**. No inventes contratos ni atribuyas motivaciones o decisiones de implementación sin evidencias.
 
 **Objetivo:** resolver exactamente la tarea con el menor cambio *correcto*, robusto, mantenible y verificable; optimiza tanto el consumo de tokens como el tiempo de ejecución, RAM, CPU, I/O y cuota de Google Apps Script. No sacrifiques corrección por microoptimizaciones.
 
@@ -26,7 +26,7 @@ No abras un debate de arquitectura cuando basta una corrección localizada. Para
 - **Contratos y operación:** `docs/DATA_CONTRACTS.md`, `docs/OPERATIONS.md`, `docs/telemetry-privacy.md`, `webapp/apps-script/README.md`, `Makefile`, `.github/workflows/`.
 - **Tests:** `tests/`, `tests/api/`, `frontend/src/*.test.*`, `frontend/tests/`. Comprueba los nombres reales antes de ejecutar.
 
-La app local **calcula analítica y genera el snapshot**; la WebApp consume la edición publicada y **no debe recalcular causalidad, métricas o evidencias**. Verifica paridad de valores, orden, filtros publicados y contratos cuando cambies alguna de esas capas. El contrato WebApp observado es `schema_version: '5.0'` en `10_Publication.gs`; no lo incrementes ni cambies sin consumidores, migración y tests.
+La app local **calcula analítica y genera el snapshot**; la WebApp consume la edición publicada y **no debe recalcular causalidad, métricas o evidencias**. Verifica paridad de valores, orden, filtros publicados y contratos cuando cambies alguna de esas capas. El contrato de nuevas publicaciones es `schema_version: '5.1'` en `10_Publication.gs`. Las ediciones 5.0 ya publicadas se proyectan al leerlas, sin datasets locales. No cambies el contrato sin consumidores, migración y tests.
 
 ## 3. Reglas de implementación
 
@@ -50,7 +50,7 @@ Antes de cerrar cualquier cambio, determina si afecta directa o indirectamente a
 
 **Proyecto autorizado:** https://script.google.com/u/0/home/projects/11-ScKIbTasGjHnv0A-Rnei_7-OGGNx3WTM7obItYfNYFlMI38i_uIEKf/edit
 
-Ante cambios de WebApp **sí se requiere intentar la actualización mediante el navegador interactivo de Codex**, si ese entorno dispone de navegador con interacción y sesión autorizada. **No uses `clasp`, Apps Script API, endpoints alternativos ni automatizaciones opacas como sustitutos.** No presupongas que el navegador o las credenciales están disponibles.
+Ante cambios de WebApp **sí se requiere intentar la actualización mediante un navegador interactivo autorizado**, si ese entorno dispone de navegador con interacción y sesión autorizada. **No uses `clasp`, Apps Script API, endpoints alternativos ni automatizaciones opacas como sustitutos.** No presupongas que el navegador o las credenciales están disponibles.
 
 1. Antes de tocar producción: identifica archivos `.gs`/`.html`/manifest modificados; verifica diffs, tests, compatibilidad de snapshots y permisos. Comprueba el proyecto/identidad visible y su despliegue actual; evita sobreescribir trabajo remoto ajeno sin inspección.
 2. Abre el editor del proyecto anterior **en el navegador interno**. Si SSO solicita autenticación, **cede el control al usuario para que se autentique**; no solicites ni gestiones contraseñas, OTP o cookies y no intentes eludir controles. Continúa solo cuando la sesión esté disponible.
@@ -63,14 +63,14 @@ Ante cambios de WebApp **sí se requiere intentar la actualización mediante el 
 
 **Sheet autorizado:** https://docs.google.com/spreadsheets/d/1JjaqcOe3spKqKxfeeEw5pb4qgUNGaF6BkS0Y8S6WKEI/edit
 
-La fuente **canónica del contrato** son las constantes `NPS_LENS.activitySheet`, `recipientsSheet`, `publicationsSheet` en `00_Config.gs` y `ACTIVITY_HEADERS`, `NEWSLETTER_RECIPIENT_HEADERS`, `PUBLICATION_HEADERS` en los módulos `.gs`; el aprovisionamiento está en `setupNpsLensWebApp` (`30_Administration.gs`). El Sheet almacena estado operativo, **no es el motor de cálculo analítico**.
+La fuente **canónica del contrato** son las constantes `NPS_LENS.activitySheet`, `recipientsSheet`, `publicationsSheet`, `newsletterAuditSheet` en `00_Config.gs` y `ACTIVITY_HEADERS`, `NEWSLETTER_RECIPIENT_HEADERS`, `PUBLICATION_HEADERS`, `NEWSLETTER_AUDIT_HEADERS` en los módulos `.gs`; el aprovisionamiento está en `setupNpsLensWebApp_` (`30_Administration.gs`). El Sheet almacena estado operativo, **no es el motor de cálculo analítico**.
 
 **Antes y después de cualquier cambio del esquema**, y al publicar cambios que puedan afectarlo:
 
 1. Si hay acceso autorizado, lee pestañas y cabeceras reales desde el Sheet vivo; compara nombres, orden, número y tipos de columnas con el código. La exportación Excel es una **fotografía**, no sustituye la comprobación en vivo.
 2. Inventaría todas las pestañas: obligatorias, extras, candidatas a obsoletas, usos/callers y propietarios. No declares una pestaña obsoleta solo porque no aparece en un módulo: verifica referencias, integraciones y operaciones manuales.
 3. No borres ni renombres hojas/columnas ni reordenes datos poblados automáticamente. Haz copia/exportación previa, define mapeo y migración idempotente, valida recuentos, claves, referencias y lectura/escritura, y **solicita autorización explícita antes de borrar datos de producción**. Mejor dejar bloqueo visible que perder información.
-4. Mantén un único registro central de nombres, contratos y setup; `setupNpsLensWebApp` debe ser seguro al repetirlo y detectar incompatibilidades pobladas sin pérdida silenciosa. Verifica que los roles y restricciones siguen vigentes.
+4. Mantén un único registro central de nombres, contratos y setup; `setupNpsLensWebApp_` debe ser seguro al repetirlo y detectar incompatibilidades pobladas sin pérdida silenciosa. Verifica que los roles y restricciones siguen vigentes.
 5. Comprueba que no quedan pestañas huérfanas *tras* una migración autorizada y que la WebApp lee/escribe bajo el contrato nuevo. Registra resultados de comprobación y cualquier discrepancia sin maquillar.
 
 **Advertencia fundada en la exportación recibida (noviembre de 2026):** la copia `NPS Lens.xlsx` muestra tres pestañas, pero **dos cabeceras no coinciden con el contrato del código adjunto**:

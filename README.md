@@ -57,7 +57,7 @@ NPS↔Helix]
   Procesa cada archivo por separado en su proyecto GPT e importa su respuesta.
   Cada lote conserva las validaciones de identidad, taxonomía y contenido;
   las importaciones acumulan el progreso sin repetir registros ya clasificados.
-- **Python 3.13.x** (entorno corporativo; usar una instalación independiente del runtime interno de Codex)
+- **Python 3.13.x** (entorno corporativo; usar una instalación de Python independiente y un entorno virtual dedicado)
 - `make` (macOS / Linux)
 - (Opcional) `xcode-select --install` en macOS para builds nativas.
 ### Setup

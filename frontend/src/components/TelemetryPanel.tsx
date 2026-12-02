@@ -48,7 +48,7 @@ export function TelemetryPanel({ disabled = false }: { disabled?: boolean }) {
           }}
           type="button"
         >
-          Descargar JSON para CODEX
+          Descargar diagnóstico JSON
         </button>
         {downloadStatus ? <p className="field-hint" role="status">{downloadStatus}</p> : null}
       </div>
