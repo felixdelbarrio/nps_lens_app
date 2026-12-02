@@ -505,11 +505,11 @@ def build_period_aggregates(
         return []
     scoped_dates = _coerce_dates(scoped)
     scoped = scoped.assign(_period_key=scoped_dates.dt.to_period("M"))
-    groups = {key: group for key, group in scoped.groupby("_period_key", sort=True)}
+    groups = {str(key): group for key, group in scoped.groupby("_period_key", sort=True)}
     first = scoped_dates.min().to_period("M")
     last = end_date.to_period("M")
     return [
-        _period_aggregate_payload(_month_label(period.start_time), groups.get(period, scoped.iloc[:0]))
+        _period_aggregate_payload(_month_label(period.start_time), groups.get(str(period), scoped.iloc[:0]))
         for period in pd.period_range(first, last, freq="M")
     ]
 
@@ -547,9 +547,14 @@ def build_period_kpis(
     cumulative_start = _selection_start_date(history_df, pop_year, pop_month)
     end_date = _explicit_or_selection_end_date(history_df, pop_year, pop_month, period_end)
     current_start = end_date.to_period("M").start_time if end_date is not None else None
-    if period_start is not None and current_start is not None:
-        if pd.Timestamp(period_start).to_period("M") != current_start.to_period("M"):
-            raise ValueError("El NPS debe corresponder a un único mes natural.")
+    if (
+        period_start is not None
+        and current_start is not None
+        and pd.Timestamp(period_start).to_period("M") != current_start.to_period("M")
+    ):
+        raise ValueError("El NPS debe corresponder a un único mes natural.")
+    previous_start: pd.Timestamp | None = None
+    previous_end: pd.Timestamp | None = None
     if current_start is not None:
         previous_end = current_start - pd.Timedelta(days=1)
         previous_start = previous_end.to_period("M").start_time
@@ -559,7 +564,6 @@ def build_period_kpis(
         context_label = _month_label(current_start)
         previous_label = _month_label(previous_start)
     else:
-        previous_start = previous_end = None
         current_df = current_df.iloc[:0].copy()
         cumulative_df = history_df.iloc[:0].copy()
         baseline_df = history_df.iloc[:0].copy()

@@ -101,7 +101,7 @@ def test_multimonth_deck_rejects_nonmonthly_nps(monkeypatch):
     monkeypatch.setattr(ppt, "_RENDERER_AVAILABLE", False)
     frame = history().iloc[:4]
     with pytest.raises(ReportCoherenceError, match="único mes natural"):
-        report = ppt.generate_business_review_ppt(
+        ppt.generate_business_review_ppt(
             service_origin="Banco",
             service_origin_n1="",
             service_origin_n2="",

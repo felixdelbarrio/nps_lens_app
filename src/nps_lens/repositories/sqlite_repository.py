@@ -1012,8 +1012,12 @@ class SqliteNpsRepository:
         from nps_lens.core.metrics import summarize
 
         dates = pd.to_datetime(records["Fecha"], errors="coerce")
-        latest_month = dates.max().to_period("M") if dates.notna().any() else None
-        monthly_records = records.loc[dates.dt.to_period("M").eq(latest_month)] if latest_month is not None else records.iloc[:0]
+        latest_month_start = dates.max().to_period("M").start_time if dates.notna().any() else None
+        # All dated records at or after this boundary belong to the latest available month.
+        monthly_records = (
+            records.loc[dates.ge(latest_month_start)]
+            if latest_month_start is not None else records.iloc[:0]
+        )
         monthly = summarize(monthly_records)
         promoter_rate = monthly.promoter_rate if monthly.n else None
         detractor_rate = monthly.detractor_rate if monthly.n else None

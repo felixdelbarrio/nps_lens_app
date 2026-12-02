@@ -344,7 +344,7 @@ def test_generate_business_review_ppt_builds_new_story() -> None:
     assert any("NPS" in t for t in texts)
     assert any("acumulado dentro de cada mes" in t for t in texts)
     assert any("El peso detractor pasa" in t for t in texts)
-    assert any("A 31 de Enero de 2026 alcanza" in t for t in texts)
+    assert any("En Enero 2026, a 31 de Enero de 2026, alcanza" in t for t in texts)
     assert any("mayor brecha NPS negativa frente a la base global" in t for t in texts)
     assert not any("entre los tópicos observados en Todos" in t for t in texts)
     assert not any("Qué ha cambiado en Subpalanca" in t for t in texts)
@@ -1051,7 +1051,12 @@ def test_generate_business_review_ppt_handles_selected_period_without_history_or
                 for paragraph in shape.text_frame.paragraphs:
                     texts.append(paragraph.text or "")
 
-    assert any("acumulado dentro de cada mes" in t for t in texts)
+    assert any("acumulado dentro de cada mes" in " ".join(t.split()) for t in texts)
+    explanation = next(
+        shape for shape in prs.slides[1].shapes if shape.name == "Historical explanation"
+    )
+    assert "NPS del mes anterior (Diciembre 2025): n/d" in explanation.text
+    assert "En Enero 2026, a 31 de Enero de 2026, alcanza n/d" not in explanation.text
     assert len(prs.slides) == 6
     assert not any("Evidencia Helix ↔ VoC en tópico NPS ancla" in t for t in texts)
     assert not any("7.1" in t for t in texts)
@@ -1106,8 +1111,13 @@ def test_generate_business_review_ppt_handles_missing_raw_nps() -> None:
                 for paragraph in shape.text_frame.paragraphs:
                     texts.append(paragraph.text or "")
 
-    assert any("acumulado dentro de cada mes" in t for t in texts)
-    assert any("El peso detractor pasa" in t for t in texts)
+    assert any("acumulado dentro de cada mes" in " ".join(t.split()) for t in texts)
+    explanation = next(
+        shape for shape in prs.slides[1].shapes if shape.name == "Historical explanation"
+    )
+    assert "NPS del mes anterior (Diciembre 2025): n/d" in explanation.text
+    assert "En Enero 2026, a 31 de Enero de 2026, alcanza n/d" in explanation.text
+    assert "El peso detractor pasa de n/d a n/d" in explanation.text
 
 
 def test_text_topic_selector_limits_table_rows() -> None:

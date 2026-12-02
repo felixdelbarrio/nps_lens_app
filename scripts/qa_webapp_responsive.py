@@ -147,7 +147,20 @@ FIXTURE = {
         "dashboard": {
             "context_label": "Noviembre 2026",
             "metric_basis": "calendar_month_v1",
-            "scope": {"cumulative": {"label": "Datos acumulados hasta Noviembre 2026", "kpis": {"comments": 20, "nps_average": 7.5, "detractor_count": 4, "promoter_count": 11}}, "period": {"label": "Noviembre 2026", "base_label": "Octubre 2026", "kpis": {"comments": 20, "classic_nps": 35}}},
+            "scope": {
+                "cumulative": {
+                    "label": "Datos acumulados hasta Noviembre 2026",
+                    "kpis": {
+                        "comments": 20, "nps_average": 7.5,
+                        "detractor_count": 4, "promoter_count": 11,
+                    },
+                },
+                "period": {
+                    "label": "Noviembre 2026",
+                    "base_label": "Octubre 2026",
+                    "kpis": {"comments": 20, "classic_nps": 35},
+                },
+            },
             "kpis": {"comments": 20, "classic_nps": 35},
             "overview": {
                 "period_aggregates_figure": LINE,

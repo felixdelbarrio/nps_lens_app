@@ -1048,9 +1048,16 @@ def test_dashboard_report_endpoint_respects_selected_period_and_baseline_history
                 slide_2_texts.append(paragraph.text or "")
     slide_2_text = " ".join(slide_2_texts)
 
-    assert "nps del periodo" in slide_2_text.lower()
-    assert "Febrero 2026" in slide_2_text
+    assert "nps acumulado del mes" in " ".join(slide_2_text.lower().split())
+    assert "NPS del mes anterior (Febrero 2026)" in slide_2_text
     assert "Marzo 2026" in slide_2_text
+    comparison_text = " ".join(
+        " ".join(shape.text.split())
+        for shape in presentation.slides[2].shapes
+        if shape.has_text_frame
+    )
+    assert "NPS del periodo" in comparison_text
+    assert "Febrero 2026 frente a Marzo 2026" in comparison_text
 
     all_texts: list[str] = []
     for slide in presentation.slides:
