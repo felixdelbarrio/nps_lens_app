@@ -5,15 +5,18 @@ from pathlib import Path
 
 
 def test_edc_admin_context_and_usage_analytics() -> None:
-    root = Path('webapp/apps-script')
-    source = '\n'.join((root / name).read_text() for name in ('00_Config.gs', '20_Activity.gs'))
-    script = r"""
+    root = Path("webapp/apps-script")
+    source = "\n".join((root / name).read_text() for name in ("00_Config.gs", "20_Activity.gs"))
+    script = (
+        r"""
 const assert=require('node:assert/strict');
 const storage=new Map();
 const CacheService={getScriptCache:()=>({get:key=>storage.get(key)||null,put:(key,value)=>storage.set(key,value)})};
 const PropertiesService={getScriptProperties:()=>({getProperty:()=>''})};
 const Utilities={getUuid:()=> 'f47ac10b-58cc-4372-a567-0e02b2c3d479',formatDate:date=>date.toISOString().slice(0,10)};
-""" + source + r"""
+"""
+        + source
+        + r"""
 const admin={domainAllowed:true,isAdmin:true,email:'one@bbva.com'};
 const reader={domainAllowed:true,isAdmin:false,email:'reader@bbva.com'};
 const grant=_issueAdminContext_(admin);
@@ -44,4 +47,5 @@ assert.equal(usage.adoptionUsers.length,2);
 assert.ok(usage.devices.some(item=>item.key==='UNKNOWN'));
 assert.equal(usage.tracking.rowsAnalyzed,4);
 """
-    subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True)
+    )
+    subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)

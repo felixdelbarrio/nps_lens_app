@@ -73,14 +73,17 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await page.goto("/");
   await expect(
     page.getByRole("heading", {
-      name: /NPS Lens/i
+      name: /EDC NPS Lens/i
     })
   ).toBeVisible();
+  await page.getByRole("button", { name: "Administración", exact: true }).click();
+  await page.getByRole("tab", { name: "Configuración de negocio", exact: true }).click();
+  await page.getByLabel("Catálogo", { exact: true }).selectOption("ingest");
   await expect(page.getByTestId("upload-input")).toBeVisible();
-
-  await page.getByRole("tab", { name: "Ingesta" }).click();
   await page.getByTestId("upload-input").setInputFiles(marchFixture);
   await page.getByRole("button", { name: "Importar / actualizar NPS" }).click();
+  await expect(page.getByRole("tab", { name: "Logs", selected: true })).toBeVisible({ timeout: 180000 });
+  await expect(page.getByLabel("Registro", { exact: true })).toHaveValue("traceability");
   await expect(page.getByTestId("uploads-table")).toContainText(marchFixtureSuffix, {
     timeout: 180000
   });
@@ -88,21 +91,21 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await expect(page.getByTestId("selected-upload-name")).toContainText(marchFixtureSuffix);
   await expect(page.getByTestId("selected-issues-list")).toContainText("extra_columns_detected");
 
-    await page.getByRole("button", { name: /Abrir configuración global/i }).click();
-  await page.getByRole("tab", { name: "Ajustes avanzados" }).click();
+  await page.getByRole("tab", { name: "Configuración de negocio", exact: true }).click();
+  await page.getByLabel("Catálogo", { exact: true }).selectOption("advanced");
   const [reprocessed] = await Promise.all([
     page.waitForResponse(response => response.url().includes("/api/reprocess") && response.request().method() === "POST"),
     page.getByTestId("reprocess-button").click(),
   ]);
   expect(reprocessed.ok()).toBeTruthy();
   await expect(page.getByTestId("reprocess-button")).toHaveText("Reprocesar agregados", {timeout: 15000});
-  await page.getByRole("button", { name: /Cerrar configuración/i }).click();
 
   await page.getByRole("tab", { name: "Datos" }).click();
   await expect(page.getByTestId("data-table")).toContainText("Browser");
   await expect(page.getByTestId("error-banner")).toHaveCount(0);
 
-  await page.getByRole("tab", { name: "Taxonomy Studio" }).click();
+  await page.getByRole("tab", { name: "Configuración de negocio", exact: true }).click();
+  await page.getByLabel("Catálogo", { exact: true }).selectOption("taxonomy");
   await expect(page.getByLabel("Marco de clasificación")).toHaveValue("SOURCE");
   await expect(page.getByText("Normalización · tabla de equivalencias")).toHaveCount(0);
   const semantic = page.locator("article").filter({has:page.getByRole("heading", {name:"Crear similitud semántica",exact:true})});
@@ -213,12 +216,14 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await expect(evidenceTab).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("switch", {name:"Vinculación con LLM"})).toBeDisabled({timeout:45000});
   await page.getByRole("button", { name: "Administración", exact: true }).click();
-  await page.getByRole("tab", { name: "Ingesta", exact: true }).click();
+  await page.getByRole("tab", { name: "Configuración de negocio", exact: true }).click();
+  await page.getByLabel("Catálogo", { exact: true }).selectOption("ingest");
   await expect(page.getByTestId("upload-input")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole("tab", { name: "Ingesta", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("option", { name: "Ingesta", exact: true })).toHaveCount(0);
   await expect(page.getByTestId("upload-input")).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "Datos", selected: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Configuración de negocio", selected: true })).toBeVisible();
+  await expect(page.getByLabel("Catálogo", { exact: true })).toHaveValue("appearance");
   await expect(page.locator(".main-nav")).toHaveCSS("position", "fixed");
   await page.getByRole("button", { name: "Comentarios", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Qué dicen los clientes", exact: true })).toBeVisible();
@@ -226,5 +231,8 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(page.locator(".main-nav")).toHaveCSS("position", "sticky");
   await page.getByRole("button", { name: "Administración", exact: true }).click();
-  await expect(page.getByRole("tab", { name: "Ingesta", exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Configuración de negocio", exact: true }).click();
+  await expect(page.getByRole("option", { name: "Ingesta", exact: true })).toHaveCount(1);
+  await page.getByLabel("Catálogo", { exact: true }).selectOption("ingest");
+  await expect(page.getByTestId("upload-input")).toBeVisible();
 });

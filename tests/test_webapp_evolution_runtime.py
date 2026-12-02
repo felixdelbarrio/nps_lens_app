@@ -20,7 +20,21 @@ function _viewer_(){return {email:'admin@bbva.com',isAdmin:true};}
 function _assertAdmin_(viewer){assert.equal(viewer.isAdmin,true);}
 function _assertAdminContext_(viewer,token){_assertAdmin_(viewer);assert.equal(token,'grant');}
 const audit=[];const LockService={getScriptLock:()=>({waitLock(){},releaseLock(){}})};
-function _sheet_(){return {appendRow:row=>audit.push(row),getLastRow:()=>audit.length+1,getRange:(row,col,n,width)=>({getValues:()=>audit,createTextFinder:id=>({matchEntireCell:()=>({findNext:()=>({getRow:()=>audit.findIndex(item=>item[0]===id)+2})})}),setValues:values=>{audit[row-2].splice(col-1,width,...values[0]);}})};}
+function _sheet_(){
+  return {
+    appendRow:row=>audit.push(row),
+    getLastRow:()=>audit.length+1,
+    getRange:(row,col,n,width)=>({
+      getValues:()=>audit,
+      createTextFinder:id=>({
+        matchEntireCell:()=>({
+          findNext:()=>({getRow:()=>audit.findIndex(item=>item[0]===id)+2})
+        })
+      }),
+      setValues:values=>{audit[row-2].splice(col-1,width,...values[0]);}
+    })
+  };
+}
 const PropertiesService = {getScriptProperties:()=>({setProperty:(key,value)=>properties.set(key,value)})};
 const ScriptApp = {getService:()=>({getUrl:()=> 'https://script.google.com/test/exec'})};
 const Utilities = {

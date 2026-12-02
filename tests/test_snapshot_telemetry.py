@@ -5,8 +5,11 @@ import json
 from io import BytesIO
 from zipfile import ZipFile
 
+import pytest
+
 from nps_lens.core.telemetry import TelemetryCollector
-from nps_lens.platform.publication import build_publication_archive, build_static_data_snapshot
+from nps_lens.platform import publication as publication_module
+from nps_lens.platform.publication import build_publication_archive, web_projection
 
 
 def test_telemetry_is_bounded_and_does_not_export_payloads() -> None:
@@ -28,45 +31,42 @@ def test_telemetry_is_bounded_and_does_not_export_payloads() -> None:
     assert "body" not in payload["events"][0]
 
 
-def test_publication_is_self_contained_and_never_exceeds_budget() -> None:
-    rows = [
-        {
-            "id": index,
-            "comment": hashlib.sha256(str(index).encode()).hexdigest() * 10,
-        }
-        for index in range(800)
-    ]
-    snapshot = build_static_data_snapshot(
-        {"columns": ["id", "comment"], "rows": list(rows)},
-        {"columns": ["id", "comment"], "rows": list(rows)},
-        page_size=20,
-    )
-    publication: dict[str, object] = {
-        "schema_version": "5.0",
-        "screens": {
-            "dashboard": {"kpis": {"samples": 800, "delta_nps": float("nan")}},
-            "linking": {"diagnostics": {"nps_total": 800, "nps_non_matchable": 123}},
-            "data": {"nps": {"deferred": True}, "helix": {"deferred": True}},
-        },
-        "snapshots": {
-            "data": snapshot,
-            "taxonomy": {"records": "unused" * 300_000},
-        },
-        "manifest": {},
-    }
-    assert set(snapshot["datasets"]["nps"]) == {"columns", "total_rows", "page"}
-    assert len(snapshot["datasets"]["nps"]["columns"]) <= 14
-    assert len(snapshot["datasets"]["helix"]["columns"]) <= 14
-    artifact = build_publication_archive(
+def _build_archive(publication: dict[str, object], *, max_bytes: int = 25_000):
+    return build_publication_archive(
         publication,
         report_name="informe.pptx",
         report_content=b"PPTX" * 100,
         compact_report_name="informe-sin-evolucion-nps.pptx",
         compact_report_content=b"COMPACT" * 100,
         file_name="publication.zip",
-        max_bytes=25_000,
+        max_bytes=max_bytes,
     )
-    assert artifact.size_bytes <= 25_000
+
+
+def test_publication_is_self_contained_and_never_exceeds_budget() -> None:
+    rows = [
+        {
+            "id": index,
+            "comment": "LOCAL_ONLY_" + hashlib.sha256(str(index).encode()).hexdigest() * 10,
+        }
+        for index in range(800)
+    ]
+    publication: dict[str, object] = {
+        "schema_version": "5.0",
+        "screens": {
+            "dashboard": {"kpis": {"samples": 800, "delta_nps": float("nan")}},
+            "comments": {"topics": []},
+            "linking": {"diagnostics": {"nps_total": 800, "nps_non_matchable": 123}},
+            "data": {"nps": {"deferred": True}, "helix": {"deferred": True}},
+        },
+        "snapshots": {
+            "data": {"datasets": {"nps": {"rows": rows}, "helix": {"rows": rows}}},
+            "taxonomy": {"records": "unused" * 300_000},
+        },
+        "manifest": {"data_rows": {"nps": 800, "helix": 800}, "truncated": True},
+    }
+    artifact = _build_archive(publication)
+    assert artifact.size_bytes == len(artifact.content) <= 25_000
     with ZipFile(BytesIO(artifact.content)) as archive:
         assert set(archive.namelist()) == {
             "publication.json",
@@ -77,22 +77,29 @@ def test_publication_is_self_contained_and_never_exceeds_budget() -> None:
         publication_json = archive.read("publication.json")
         assert b"NaN" not in publication_json
         assert b"Infinity" not in publication_json
+        assert b"LOCAL_ONLY_" not in publication_json
         contract = json.loads(publication_json)
+        assert contract["schema_version"] == "5.1"
+        assert set(contract["screens"]) == {"dashboard", "comments", "linking"}
+        assert contract["screens"]["dashboard"]["kpis"]["samples"] == 800
         assert contract["screens"]["dashboard"]["kpis"]["delta_nps"] is None
         assert contract["screens"]["linking"]["diagnostics"]["nps_non_matchable"] == 123
-        assert set(contract["snapshots"]) == {"data"}
+        assert "snapshots" not in contract
+        assert "data_rows" not in contract["manifest"]
+        assert "truncated" not in contract["manifest"]
         assert contract["manifest"]["size_budget_bytes"] == 25_000
         assert contract["manifest"]["publication_json_bytes"] < 100_000
-        assert contract["manifest"]["truncated"] is True
         assert b"Banca de Empresas e Instituciones" in archive.read("newsletter.html")
+    # The local source remains untouched when generating a web publication.
+    assert "snapshots" in publication
+    assert publication["schema_version"] == "5.0"
 
 
-def test_wide_exports_retain_ingestion_provenance_in_publication() -> None:
+def test_web_projection_excludes_wide_raw_exports_without_losing_analytical_evidence() -> None:
     extra = {f"raw_{index}": index for index in range(30)}
     nps = {
         **extra,
         "ID": "opinion-42",
-        "Comment": "",
         "NPS": 4,
         "match_status": "non_matchable",
         "_source_id": "duplicate-id",
@@ -106,15 +113,42 @@ def test_wide_exports_retain_ingestion_provenance_in_publication() -> None:
         "incident_registered_at": "2026-09-03",
         "incident_occurred_at_source": "bbva_startdatetime",
     }
-    snapshot = build_static_data_snapshot(
-        {"columns": list(nps), "rows": [nps], "total_rows": 1000},
-        {"columns": list(helix), "rows": [helix]},
-    )
-    for kind, original in [("nps", nps), ("helix", helix)]:
-        dataset = snapshot["datasets"][kind]
-        assert len(dataset["columns"]) == 14
-        published = dataset["page"]["rows"][0]
-        for key, value in original.items():
-            if not key.startswith("raw_"):
-                assert published[key] == value
-    assert snapshot["datasets"]["nps"]["total_rows"] == 1000
+    data = {"nps": {"rows": [nps]}, "helix": {"rows": [helix]}}
+    analytics = {
+        "dashboard": {"kpis": {"samples": 1}},
+        "comments": {"topics": []},
+        "linking": {"diagnostics": {"nps_non_matchable": 1}},
+    }
+    publication: dict[str, object] = {
+        "screens": {**analytics, "data": data},
+        "snapshots": {"data": data},
+        "manifest": {"data_rows": 2, "truncated": False, "report": "informe.pptx"},
+    }
+    projected = web_projection(publication)
+    assert projected["screens"] == analytics
+    assert projected["manifest"] == {"report": "informe.pptx"}
+    assert "snapshots" not in projected
+    assert publication["screens"] == {**analytics, "data": data}
+    assert publication["snapshots"] == {"data": data}
+
+
+def test_publication_rejects_missing_analytic_screens() -> None:
+    with pytest.raises(ValueError, match="tres pantallas analíticas"):
+        _build_archive({"screens": {"dashboard": {}, "linking": {}}})
+
+
+def test_publication_rejects_zip_over_budget() -> None:
+    publication: dict[str, object] = {
+        "screens": {"dashboard": {}, "comments": {}, "linking": {}},
+    }
+    with pytest.raises(ValueError, match="límite absoluto"):
+        _build_archive(publication, max_bytes=1)
+
+
+def test_publication_rejects_oversized_analytic_json(monkeypatch) -> None:
+    monkeypatch.setattr(publication_module, "MAX_PUBLICATION_JSON_BYTES", 100)
+    publication: dict[str, object] = {
+        "screens": {"dashboard": {"note": "x" * 200}, "comments": {}, "linking": {}},
+    }
+    with pytest.raises(ValueError, match="más datos de los permitidos"):
+        _build_archive(publication)

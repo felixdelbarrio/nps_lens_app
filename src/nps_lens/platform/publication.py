@@ -30,10 +30,16 @@ def web_projection(payload: dict[str, object]) -> dict[str, object]:
     result.pop("snapshots", None)
     screens = result.get("screens")
     if isinstance(screens, dict):
-        result["screens"] = {key: value for key, value in screens.items() if key in {"dashboard", "comments", "linking"}}
+        result["screens"] = {
+            key: value
+            for key, value in screens.items()
+            if key in {"dashboard", "comments", "linking"}
+        }
     manifest = result.get("manifest")
     if isinstance(manifest, dict):
-        result["manifest"] = {key: value for key, value in manifest.items() if key not in {"data_rows", "truncated"}}
+        result["manifest"] = {
+            key: value for key, value in manifest.items() if key not in {"data_rows", "truncated"}
+        }
     return result
 
 

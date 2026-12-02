@@ -74,7 +74,7 @@ def test_apps_script_converts_report_and_supports_admin_operations() -> None:
     assert "newsletterFrom: 'nps-lens.group@bbva.com'" in config
     assert "newsletterSenderName: 'EDC NPS Lens'" in config
     assert "Gmail.Users.Settings.SendAs.list('me')" in newsletter
-    assert "Gmail.Users.Messages.send({raw}, 'me')" in newsletter
+    assert re.search(r"Gmail\.Users\.Messages\.send\(\s*\{raw\}\s*,\s*'me'\s*\)", newsletter)
     assert "MailApp.sendEmail" not in newsletter
     assert [
         service["serviceId"] for service in manifest["dependencies"]["enabledAdvancedServices"]
@@ -260,7 +260,9 @@ def test_newsletter_is_short_and_uses_the_evolution_toggle_for_its_headline() ->
     assert "La voz del cliente" in newsletter
     assert "insight.signals_title" in newsletter
     assert "insight.signals_basis" in newsletter
-    assert newsletter.index("Ver análisis completo</a>") < newsletter.index("Explorar EDC NPS Lens</a>")
+    assert newsletter.index("Ver análisis completo</a>") < newsletter.index(
+        "Explorar EDC NPS Lens</a>"
+    )
     assert "background:#001391;color:#fff" in newsletter
     assert "background:#004481;color:#fff" in newsletter
 
