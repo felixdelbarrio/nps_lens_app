@@ -24,8 +24,7 @@ def daily_nps_explanation(
     start_label = str(temporal.get("base_label") or "primer día con respuestas")
     end_label = str(temporal.get("actual_label") or "último día con respuestas")
     return [
-        f"El NPS mensual de {period_label} es "
-        f"**{display.get('classic_nps', 'n/d')}**.",
+        f"El NPS mensual de {period_label} es " f"**{display.get('classic_nps', 'n/d')}**.",
         f"En el primer día con respuestas ({start_label}) el NPS acumulado del mes es "
         f"**{base_display.get('classic_nps', 'n/d')}**; en el último "
         f"({end_label}) es **{actual_display.get('classic_nps', 'n/d')}**.",

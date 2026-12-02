@@ -150,9 +150,7 @@ def daily_metrics(
     return agg[_DAILY_METRICS_COLUMNS].copy()
 
 
-def month_to_date_metrics(
-    daily: pd.DataFrame, *, days: int | None = None
-) -> pd.DataFrame:
+def month_to_date_metrics(daily: pd.DataFrame, *, days: int | None = None) -> pd.DataFrame:
     """Convert canonical daily snapshots to calendar-month cumulative metrics.
 
     ``daily`` must include the complete available month before any display truncation.

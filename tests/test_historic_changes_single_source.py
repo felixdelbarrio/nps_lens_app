@@ -104,5 +104,7 @@ def test_gap_population_is_used_without_replacing_full_period_topic_metrics():
     assert result.gap_table_df.iloc[0]["value"] == "Mixed CASE"
     assert result.gap_table_df.iloc[0]["gap_vs_base"] == -200
     assert result.base_n == 1
-    assert result.topic_table_df.loc[result.topic_table_df["value"].eq("Mixed CASE"), "n"].item() == 2
+    assert (
+        result.topic_table_df.loc[result.topic_table_df["value"].eq("Mixed CASE"), "n"].item() == 2
+    )
     assert result.topic_table_df["n"].sum() == 3

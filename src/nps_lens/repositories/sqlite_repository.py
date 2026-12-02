@@ -1016,7 +1016,8 @@ class SqliteNpsRepository:
         # All dated records at or after this boundary belong to the latest available month.
         monthly_records = (
             records.loc[dates.ge(latest_month_start)]
-            if latest_month_start is not None else records.iloc[:0]
+            if latest_month_start is not None
+            else records.iloc[:0]
         )
         monthly = summarize(monthly_records)
         promoter_rate = monthly.promoter_rate if monthly.n else None

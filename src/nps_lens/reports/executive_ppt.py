@@ -419,8 +419,11 @@ def _period_overview(
     )
     if not period_block and any(col in current_nps_df.columns for col in ("Fecha", "date")):
         resolved = build_period_kpis(
-            history_df=current_nps_df, current_df=current_nps_df,
-            pop_year=POP_ALL, pop_month=POP_ALL, context_label="Mes seleccionado",
+            history_df=current_nps_df,
+            current_df=current_nps_df,
+            pop_year=POP_ALL,
+            pop_month=POP_ALL,
+            context_label="Mes seleccionado",
         ).get("period")
         if isinstance(resolved, dict):
             period_block = resolved

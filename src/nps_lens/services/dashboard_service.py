@@ -1126,8 +1126,11 @@ class DashboardService:
         gaps = nps_gaps(current_df, base_df, dimension, channel=channel)
         base_nps = gaps.base_nps
         base_label = (
-            selected_month_label(pop_year=str(base_window.start.year), pop_month=f"{base_window.start.month:02d}")
-            if base_window is not None else "sin mes anterior"
+            selected_month_label(
+                pop_year=str(base_window.start.year), pop_month=f"{base_window.start.month:02d}"
+            )
+            if base_window is not None
+            else "sin mes anterior"
         )
         base_date_values = (
             base_df["Fecha"] if "Fecha" in base_df.columns else pd.Series(dtype="datetime64[ns]")

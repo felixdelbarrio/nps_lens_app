@@ -151,8 +151,10 @@ FIXTURE = {
                 "cumulative": {
                     "label": "Datos acumulados hasta Noviembre 2026",
                     "kpis": {
-                        "comments": 20, "nps_average": 7.5,
-                        "detractor_count": 4, "promoter_count": 11,
+                        "comments": 20,
+                        "nps_average": 7.5,
+                        "detractor_count": 4,
+                        "promoter_count": 11,
                     },
                 },
                 "period": {

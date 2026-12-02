@@ -185,7 +185,6 @@ def _current_period_start_date(
     return pd.Timestamp(in_selection.dropna().min()).normalize()
 
 
-
 def _explicit_or_selection_end_date(
     frame: pd.DataFrame,
     pop_year: str,
@@ -440,8 +439,11 @@ def _comparison_payload(
 
 def build_period_boundary_kpis(current_df: pd.DataFrame) -> dict[str, object]:
     """First observed day and month-to-date close, for daily narrative only (no delta)."""
-    scored = (current_df.loc[valid_nps_scores(current_df["NPS"]).notna()]
-              if "NPS" in current_df.columns else current_df.iloc[:0])
+    scored = (
+        current_df.loc[valid_nps_scores(current_df["NPS"]).notna()]
+        if "NPS" in current_df.columns
+        else current_df.iloc[:0]
+    )
     start_frame, _ = _period_boundary_frames(scored)
     baseline = compute_score_kpis(start_frame)
     actual = compute_score_kpis(current_df)
@@ -450,7 +452,9 @@ def build_period_boundary_kpis(current_df: pd.DataFrame) -> dict[str, object]:
         "label": "Evolución diaria del mes",
         "period_type": "internal_period_evolution",
         "base_label": _date_label(start_frame, default="Inicio del mes"),
-        "actual_label": pd.Timestamp(dates.max()).date().isoformat() if not dates.empty else "Fin del mes",
+        "actual_label": (
+            pd.Timestamp(dates.max()).date().isoformat() if not dates.empty else "Fin del mes"
+        ),
         "kpis": actual.to_dict(),
         "base_kpis": baseline.to_dict(),
         "display": _display_payload(actual),
@@ -509,10 +513,11 @@ def build_period_aggregates(
     first = scoped_dates.min().to_period("M")
     last = end_date.to_period("M")
     return [
-        _period_aggregate_payload(_month_label(period.start_time), groups.get(str(period), scoped.iloc[:0]))
+        _period_aggregate_payload(
+            _month_label(period.start_time), groups.get(str(period), scoped.iloc[:0])
+        )
         for period in pd.period_range(first, last, freq="M")
     ]
-
 
 
 def _available_date_range_note(frame: pd.DataFrame, *, prefix: str) -> str:
@@ -596,7 +601,9 @@ def build_period_kpis(
         previous_end.date().isoformat() if previous_end is not None else None
     )
     period_payload["temporal"] = temporal
-    period_payload["start_date"] = current_start.date().isoformat() if current_start is not None else None
+    period_payload["start_date"] = (
+        current_start.date().isoformat() if current_start is not None else None
+    )
     period_payload["end_date"] = end_date.date().isoformat() if end_date is not None else None
     return {
         "historical": _kpi_payload(

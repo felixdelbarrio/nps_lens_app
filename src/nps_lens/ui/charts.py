@@ -234,28 +234,34 @@ def chart_period_aggregates(periods: list[dict[str, object]], theme: Theme):
     detractor, _, promoter = _status_colors(theme)
     import plotly.graph_objects as go
 
-    colors = [promoter if value > 0 else detractor if value < 0 else th.accent
-              for value in agg["classic_nps"]]
+    colors = [
+        promoter if value > 0 else detractor if value < 0 else th.accent
+        for value in agg["classic_nps"]
+    ]
     customdata: list[list[Any]] = agg[
         ["samples", "comments", "nps_average", "start_date", "end_date"]
     ].values.tolist()
-    fig = go.Figure(go.Scatter(
-        x=agg["label"],
-        y=[None if pd.isna(value) else float(value) for value in agg["classic_nps"]],
-        mode="lines+markers",
-        name="NPS mensual",
-        connectgaps=False,
-        line=dict(width=3, color=th.accent),
-        marker=dict(size=9, color=colors, line=dict(color=th.paper_bg, width=1)),
-        customdata=customdata,
-        hovertemplate=(
-            "Mes=%{x}<br>NPS=%{y:.2f} pts<br>Muestras=%{customdata[0]:.0f}<br>"
-            "Comentarios=%{customdata[1]:.0f}<br>Score medio=%{customdata[2]:.2f}<br>"
-            "%{customdata[3]} → %{customdata[4]}<extra></extra>"
-        ),
-    ))
+    fig = go.Figure(
+        go.Scatter(
+            x=agg["label"],
+            y=[None if pd.isna(value) else float(value) for value in agg["classic_nps"]],
+            mode="lines+markers",
+            name="NPS mensual",
+            connectgaps=False,
+            line=dict(width=3, color=th.accent),
+            marker=dict(size=9, color=colors, line=dict(color=th.paper_bg, width=1)),
+            customdata=customdata,
+            hovertemplate=(
+                "Mes=%{x}<br>NPS=%{y:.2f} pts<br>Muestras=%{customdata[0]:.0f}<br>"
+                "Comentarios=%{customdata[1]:.0f}<br>Score medio=%{customdata[2]:.2f}<br>"
+                "%{customdata[3]} → %{customdata[4]}<extra></extra>"
+            ),
+        )
+    )
     fig.update_layout(
-        yaxis_title="NPS (puntos)", xaxis_title="Mes", showlegend=False,
+        yaxis_title="NPS (puntos)",
+        xaxis_title="Mes",
+        showlegend=False,
         hovermode="x unified",
     )
     _layout_common(fig, th, height=340)
@@ -403,7 +409,9 @@ def chart_daily_kpis(
             mode="lines+markers",
             name="NPS acumulado del mes",
             hovertemplate=(
-                "Día=%{x|%Y-%m-%d}<br>" "NPS del mes=%{y:.2f}<br>" "Muestras acumuladas=%{customdata}<extra></extra>"
+                "Día=%{x|%Y-%m-%d}<br>"
+                "NPS del mes=%{y:.2f}<br>"
+                "Muestras acumuladas=%{customdata}<extra></extra>"
             ),
             customdata=agg["n"],
         ),
@@ -558,8 +566,12 @@ def chart_daily_nps_committee_stack(
         legend=dict(orientation="h", x=0, y=1.12, title_text=""),
         margin=dict(l=54, r=78, t=82, b=62),
     )
-    fig.update_yaxes(title_text="NPS del mes (puntos)", row=1, col=1, secondary_y=False, rangemode="tozero")
-    fig.update_yaxes(title_text="% detractores del mes", row=1, col=1, secondary_y=True, ticksuffix="%")
+    fig.update_yaxes(
+        title_text="NPS del mes (puntos)", row=1, col=1, secondary_y=False, rangemode="tozero"
+    )
+    fig.update_yaxes(
+        title_text="% detractores del mes", row=1, col=1, secondary_y=True, ticksuffix="%"
+    )
     fig.update_yaxes(title_text="% diario", row=2, col=1, ticksuffix="%", range=[0, 100])
     fig.update_xaxes(title_text="", row=1, col=1)
     fig.update_xaxes(title_text="Día", row=2, col=1)
