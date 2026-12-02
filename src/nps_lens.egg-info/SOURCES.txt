@@ -118,6 +118,7 @@ tests/test_design_tokens.py
 tests/test_desktop_runtime.py
 tests/test_downloads.py
 tests/test_drivers.py
+tests/test_edc_admin_runtime.py
 tests/test_editorial_thread.py
 tests/test_evidence_highlights.py
 tests/test_executive_newsletter.py
