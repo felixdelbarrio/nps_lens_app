@@ -6,6 +6,7 @@ from nps_lens.design.tokens import DesignTokens, palette
 from nps_lens.platform.resources import resource_root
 
 BRAND = {
+    "product": "EDC NPS Lens",
     "name": "BBVA Banca de Empresas e Instituciones",
     "initiative": "bIA",
     "initiative_name": "Banca Inteligente y Autónoma",

@@ -3286,10 +3286,10 @@ def generate_business_review_ppt(
         raise FileNotFoundError(f"No se encuentra la plantilla ejecutiva: {REPORT_TEMPLATE}")
     prs = Presentation(str(REPORT_TEMPLATE))
     prs.core_properties.author = BRAND["name"] + " · " + BRAND["initiative"]
-    prs.core_properties.last_modified_by = "NPS Lens"
-    prs.core_properties.subject = "NPS Lens · comentarios e incidencias"
+    prs.core_properties.last_modified_by = BRAND["product"]
+    prs.core_properties.subject = f'{BRAND["product"]} · comentarios e incidencias'
     prs.core_properties.keywords = f"BBVA,bIA,NPS,incidencias,{REPORT_DESIGN_VERSION}"
-    prs.core_properties.comments = f"NPS Lens report design: {REPORT_DESIGN_VERSION}"
+    prs.core_properties.comments = f'{BRAND["product"]} report design: {REPORT_DESIGN_VERSION}'
 
     context = _build_presentation_context(
         service_origin=service_origin,

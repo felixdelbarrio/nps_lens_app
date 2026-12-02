@@ -101,7 +101,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     service = NpsService(repository=repository, settings=app_settings)
     dashboard_service = DashboardService(repository=repository, settings=app_settings)
 
-    app = FastAPI(title="NPS Lens API", version="2.0.0")
+    app = FastAPI(title="EDC NPS Lens API", version="2.0.0")
     app.state.settings = app_settings
     app.state.repository = repository
     app.state.service = service

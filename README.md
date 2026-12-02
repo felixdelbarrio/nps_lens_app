@@ -1,4 +1,4 @@
-# NPS Lens — Plataforma de Insights VoC (NPS + Texto + Incidencias)
+# EDC NPS Lens — Plataforma de Insights VoC (NPS + Texto + Incidencias)
 `develop`
 [![CI](https://github.com/felixdelbarrio/nps_lens_app/actions/workflows/ci.yml/badge.svg?branch=develop&event=push)](https://github.com/felixdelbarrio/nps_lens_app/actions/workflows/ci.yml?query=branch%3Adevelop)
 [![Typecheck](https://github.com/felixdelbarrio/nps_lens_app/actions/workflows/typecheck.yml/badge.svg?branch=develop&event=push)](https://github.com/felixdelbarrio/nps_lens_app/actions/workflows/typecheck.yml?query=branch%3Adevelop)
@@ -11,9 +11,9 @@
 
 
 ---
-## Qué es NPS Lens
+## Qué es EDC NPS Lens
 
-**NPS Lens** es una plataforma para convertir señales de Voz del Cliente en **insights accionables**, combinando:
+**EDC NPS Lens** es una plataforma para convertir señales de Voz del Cliente en **insights accionables**, combinando:
 
 - **NPS** (score 0-10 + texto + palanca/subpalanca/canal/segmento)
 - **Incidencias Helix** (tickets/bugs) para asociación operativa
@@ -57,7 +57,7 @@ NPS↔Helix]
   Procesa cada archivo por separado en su proyecto GPT e importa su respuesta.
   Cada lote conserva las validaciones de identidad, taxonomía y contenido;
   las importaciones acumulan el progreso sin repetir registros ya clasificados.
-- **Python 3.13.x** (entorno corporativo; usar una instalación independiente del runtime interno de Codex)
+- **Python 3.13.x** (entorno corporativo; usar una instalación de Python independiente y un entorno virtual dedicado)
 - `make` (macOS / Linux)
 - (Opcional) `xcode-select --install` en macOS para builds nativas.
 ### Setup

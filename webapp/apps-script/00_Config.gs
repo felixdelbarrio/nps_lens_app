@@ -1,9 +1,9 @@
 const NPS_LENS = Object.freeze({
-  version: '3.0.10',
+  version: '3.1.0',
   domain: 'bbva.com',
   initialAdmin: 'felix.delbarrio@bbva.com',
   newsletterFrom: 'nps-lens.group@bbva.com',
-  newsletterSenderName: 'NPS Lens',
+  newsletterSenderName: 'EDC NPS Lens',
   publicationFolderProperty: 'NPS_LENS_PUBLICATION_FOLDER_ID',
   cacheEpochProperty: 'NPS_LENS_CACHE_EPOCH',
   selectedScopeProperty: 'NPS_LENS_SELECTED_SCOPE_KEY',
@@ -11,6 +11,7 @@ const NPS_LENS = Object.freeze({
   adminEmailsProperty: 'NPS_LENS_ADMIN_EMAILS',
   activitySheet: 'ACTIVIDAD_NPS_LENS',
   recipientsSheet: 'DESTINATARIOS_NEWSLETTER',
+  newsletterAuditSheet: 'HISTORICO_ENVIOS_NPS',
   publicationsSheet: 'PUBLICACIONES_NPS',
   maxPublicationBytes: 30 * 1024 * 1024,
   maxActivityRows: 50000,
@@ -63,7 +64,7 @@ function _assertAdmin_(viewer) {
 function _spreadsheet_() {
   if (NPS_LENS_REQUEST.spreadsheet) return NPS_LENS_REQUEST.spreadsheet;
   const spreadsheetId = _property_('NPS_LENS_SPREADSHEET_ID');
-  if (!spreadsheetId) throw new Error('Ejecuta setupNpsLensWebApp antes de utilizar la administración.');
+  if (!spreadsheetId) throw new Error('Ejecuta setupNpsLensWebApp_ antes de utilizar la administración.');
   NPS_LENS_REQUEST.spreadsheet = SpreadsheetApp.openById(spreadsheetId);
   return NPS_LENS_REQUEST.spreadsheet;
 }
@@ -71,11 +72,26 @@ function _spreadsheet_() {
 function _sheet_(name) {
   if (NPS_LENS_REQUEST.sheets[name]) return NPS_LENS_REQUEST.sheets[name];
   const sheet = _spreadsheet_().getSheetByName(name);
-  if (!sheet) throw new Error('Ejecuta setupNpsLensWebApp para preparar la sección ' + name + '.');
+  if (!sheet) throw new Error('Ejecuta setupNpsLensWebApp_ para preparar la sección ' + name + '.');
   NPS_LENS_REQUEST.sheets[name] = sheet;
   return sheet;
 }
 
 function _cleanText_(value, limit) {
   return String(value == null ? '' : value).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, limit || 500);
+}
+
+// A direct admin page has an expiring grant bound to the authenticated user.
+function _issueAdminContext_(viewer) {
+  _assertAdmin_(viewer);
+  const token=Utilities.getUuid();
+  CacheService.getScriptCache().put(_cacheKey_('admin-context-'+token),viewer.email,21600);
+  return token;
+}
+function _assertAdminContext_(viewer, token) {
+  _assertAdmin_(viewer);
+  if (!/^[a-f0-9-]{36}$/i.test(String(token||'')) ||
+      CacheService.getScriptCache().get(_cacheKey_('admin-context-'+token)) !== viewer.email) {
+    throw new Error('Abre de nuevo la WebApp directamente para acceder a Administración.');
+  }
 }

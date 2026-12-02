@@ -889,7 +889,6 @@ def test_publication_embeds_the_executive_report_with_causal_slides(
     captured: dict[str, object] = {}
     dashboard_request: dict[str, object] = {}
     linking_request: dict[str, object] = {}
-    dataset_requests: dict[str, dict[str, object]] = {}
 
     def _dashboard(**kwargs):
         dashboard_request.update(kwargs)
@@ -928,8 +927,7 @@ def test_publication_embeds_the_executive_report_with_causal_slides(
     )
 
     def _dataset(*, dataset_kind, **kwargs):
-        dataset_requests[dataset_kind] = kwargs
-        return {"dataset_kind": dataset_kind, "rows": []}
+        pytest.fail(f"La publicación no debe consultar el dataset local: {dataset_kind}")
 
     monkeypatch.setattr(service, "dataset_rows", _dataset)
 
@@ -959,13 +957,15 @@ def test_publication_embeds_the_executive_report_with_causal_slides(
     assert linking_request["nps_group"] == "Todos"
     assert linking_request["score_channel"] == "Todos"
     assert captured["nps_group"] == "Todos"
-    assert dataset_requests["nps"]["nps_group"] == "Promotores"
-    assert dataset_requests["nps"]["score_channel"] == "Todos"
     with ZipFile(BytesIO(artifact.content)) as archive:
         assert archive.read("informe-ejecutivo.pptx") == b"EXECUTIVE"
         assert archive.read("informe-ejecutivo-sin-evolucion-nps.pptx") == b"COMPACT"
         assert b"presentaci\xc3\xb3n ejecutiva" in archive.read("newsletter.html")
         publication = json.loads(archive.read("publication.json"))
+        assert publication["schema_version"] == "5.1"
+        assert set(publication["screens"]) == {"dashboard", "comments", "linking"}
+        assert "snapshots" not in publication
+        assert "data_rows" not in publication["manifest"]
         assert publication["static_views"] == {
             "default": {"nps_group": "Promotores", "score_channel": "Todos"},
             "immutable": True,

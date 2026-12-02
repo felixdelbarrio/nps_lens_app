@@ -420,7 +420,7 @@ def _run_desktop(port: int) -> None:
         _set_macos_app_icon(icon_path)
         bridge = DesktopBridge(port=port)
         window_kwargs: dict[str, Any] = {
-            "title": "NPS Lens",
+            "title": "EDC NPS Lens",
             "url": f"http://127.0.0.1:{port}",
             "width": 1440,
             "height": 920,
@@ -450,7 +450,7 @@ def _run_desktop(port: int) -> None:
 
 
 def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="NPS Lens desktop launcher")
+    parser = argparse.ArgumentParser(description="EDC NPS Lens desktop launcher")
     parser.add_argument("--internal-server", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--port",

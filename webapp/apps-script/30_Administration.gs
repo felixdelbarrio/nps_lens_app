@@ -17,13 +17,13 @@ function _evolutionNpsVisible_() {
   return _property_(NPS_LENS.evolutionNpsVisibleProperty).toLowerCase() !== 'false';
 }
 
-function getEvolutionNpsSettings() {
-  const viewer = _viewer_(); _assertAdmin_(viewer);
+function getEvolutionNpsSettings(adminContext) {
+  const viewer = _viewer_(); _assertAdminContext_(viewer, adminContext);
   return {visible:_evolutionNpsVisible_()};
 }
 
-function saveEvolutionNpsSettings(visible, scopeKey) {
-  const viewer = _viewer_(); _assertAdmin_(viewer);
+function saveEvolutionNpsSettings(visible, scopeKey, adminContext) {
+  const viewer = _viewer_(); _assertAdminContext_(viewer, adminContext);
   const savedVisible = visible !== false;
   const publication = String(scopeKey || '').trim() ? _publicationByKey_(scopeKey) : null;
   const reportUrl = publication ? _reportUrl_(publication.scopeKey,savedVisible) : '';
@@ -31,12 +31,12 @@ function saveEvolutionNpsSettings(visible, scopeKey) {
   return {visible:savedVisible,reportUrl};
 }
 
-function getAdministration() {
+function getAdministration_() {
   const viewer = _viewer_(); _assertAdmin_(viewer);
   return _administration_(_selectedPublication_(), viewer);
 }
 
-function diagnoseNpsLensAccess() {
+function diagnoseNpsLensAccess_() {
   const viewer = _viewer_();
   _assertViewer_(viewer);
   return {
@@ -49,7 +49,7 @@ function diagnoseNpsLensAccess() {
   };
 }
 
-function setupNpsLensWebApp(spreadsheetId, adminEmails) {
+function setupNpsLensWebApp_(spreadsheetId, adminEmails) {
   ScriptApp.requireAllScopes(ScriptApp.AuthMode.FULL);
   const viewer = _viewer_();
   const configuredAdmins = _property_(NPS_LENS.adminEmailsProperty);
@@ -69,10 +69,10 @@ function setupNpsLensWebApp(spreadsheetId, adminEmails) {
   const requestedSpreadsheetId = String(spreadsheetId || '').trim() || configuredSpreadsheetId;
   const created = !requestedSpreadsheetId;
   const book = created
-    ? SpreadsheetApp.create('NPS Lens · Administración')
+    ? SpreadsheetApp.create('EDC NPS Lens · Administración')
     : SpreadsheetApp.openById(requestedSpreadsheetId);
   const cleanSpreadsheetId = book.getId();
-  const specifications = [[NPS_LENS.activitySheet, ACTIVITY_HEADERS], [NPS_LENS.recipientsSheet, NEWSLETTER_RECIPIENT_HEADERS], [NPS_LENS.publicationsSheet, PUBLICATION_HEADERS]];
+  const specifications = [[NPS_LENS.activitySheet, ACTIVITY_HEADERS], [NPS_LENS.recipientsSheet, NEWSLETTER_RECIPIENT_HEADERS], [NPS_LENS.publicationsSheet, PUBLICATION_HEADERS], [NPS_LENS.newsletterAuditSheet, NEWSLETTER_AUDIT_HEADERS]];
   specifications.forEach(specification => {
     let sheet = book.getSheetByName(specification[0]);
     if (!sheet) sheet = book.insertSheet(specification[0]);
@@ -111,4 +111,17 @@ function setupNpsLensWebApp(spreadsheetId, adminEmails) {
   };
   console.log(JSON.stringify(result));
   return result;
+}
+
+function getAdminConsole(adminContext) {
+  const viewer=_viewer_(); _assertAdminContext_(viewer,adminContext);
+  const publications=_publicationRows_(), latest=_latestPublications_(), folder=_property_(NPS_LENS.publicationFolderProperty);
+  const audit=_readNewsletterAudit_(), usage=_usageAnalytics_();
+  return {version:NPS_LENS.version,generatedAt:new Date().toISOString(),contract:'5.1',
+    newsletterAccepted:audit.totalAccepted,newsletterAuditReady:audit.ready,analyticsUsers:usage.adoptionUsers.length,analyticsEvents:usage.tracking.rowsAnalyzed,
+    lastImportAt:publications.reduce((latest,item)=>Math.max(latest,new Date(item.importedAt||0).getTime()||0),0)||null,
+    publications:publications.length,audiences:latest.length,
+    reports:publications.filter(item=>item.slidesFileId).length,folderConfigured:Boolean(folder),
+    latest:latest.map(item=>({owner:item.ownerSupportCompany,period:item.year+'-'+item.month,generatedAt:item.generatedAt,importedAt:String(item.importedAt||''),method:item.causalMethodLabel})),
+    access:{email:viewer.email,ready:viewer.configurationReady}};
 }

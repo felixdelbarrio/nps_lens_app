@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { expect, it, vi } from "vitest";
 
-import { SettingsSheet, type SettingsTab } from "./SettingsSheet";
+import { SettingsSheet, SETTINGS_TABS, type SettingsTab } from "./SettingsSheet";
 import { updateNpsColumnAliases } from "../api";
 
 vi.mock("../api", () => ({
@@ -26,9 +26,9 @@ vi.mock("../api", () => ({
 
 function SettingsHarness() {
   const [tab, setTab] = useState<SettingsTab>("appearance");
-  return <SettingsSheet
+  return <><label>Catálogo<select value={tab} onChange={event=>setTab(event.target.value as SettingsTab)}>{SETTINGS_TABS.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label><SettingsSheet
     taxonomyContext={{ service_origin: "Bank", service_origin_n1: "Web" }}
-    open activeTab={tab} onTabChange={setTab} onClose={vi.fn()}
+    activeTab={tab}
     downloadsPath="" setDownloadsPath={vi.fn()}
     helixBaseUrl="" setHelixBaseUrl={vi.fn()}
     reportDimensionAnalysis="palanca" setReportDimensionAnalysis={vi.fn()}
@@ -38,7 +38,7 @@ function SettingsHarness() {
     serviceOrigins={[]} serviceOriginN1Map={{}} serviceOriginN2Map={{}}
     hierarchySaving={false} onSaveHierarchy={vi.fn()}
     onReprocess={vi.fn()} reprocessPending={false}
-  />;
+  /></>;
 }
 
 it("places downloads and report settings consecutively", () => {
@@ -51,13 +51,13 @@ it("places downloads and report settings consecutively", () => {
 it("shows fixed score rules separately from editable equivalences", async () => {
   const user = userEvent.setup();
   render(<SettingsHarness />);
-  await user.click(screen.getByRole("tab", { name: "Reglas de ingesta" }));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Catálogo" }), screen.getByRole("option", { name: "Reglas de ingesta" }));
   expect(screen.getByRole("heading", { name: "Clasificación automática NPS" })).toBeInTheDocument();
   expect(screen.getByText("≤6: detractor")).toBeInTheDocument();
   expect(screen.getByText("7–8: neutro")).toBeInTheDocument();
   expect(screen.getByText("≥9: promotor")).toBeInTheDocument();
   expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
-  await user.click(screen.getByRole("tab", { name: "Equivalencias" }));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Catálogo" }), screen.getByRole("option", { name: "Equivalencias" }));
   expect(await screen.findByRole("heading", { name: "nps.Palanca" })).toBeInTheDocument();
   expect(screen.getByRole("option", { name: "Subpalanca" })).toBeInTheDocument();
   expect(screen.queryByText("Clasificación NPS")).not.toBeInTheDocument();
@@ -67,7 +67,7 @@ it("edits NPS column aliases while keeping required status read-only", async () 
   const user = userEvent.setup();
   render(<SettingsHarness />);
 
-  await user.click(screen.getByRole("tab", { name: "Alias de columnas NPS" }));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Catálogo" }), screen.getByRole("option", { name: "Alias de columnas NPS" }));
   expect(await screen.findByRole("heading", { name: "Fecha" })).toBeInTheDocument();
   expect(screen.getByText("Obligatorio")).toBeInTheDocument();
   expect(screen.getByText("Opcional")).toBeInTheDocument();

@@ -8,6 +8,7 @@ from typing import cast
 from zipfile import ZipFile
 
 from nps_lens.design.brand import BRAND
+from nps_lens.platform.publication import web_projection
 
 INCLUDE_RE = re.compile(r"<\?!=\s*include\(['\"]([^'\"]+)['\"]\)\s*\?>")
 
@@ -25,9 +26,9 @@ def latest_publication(search_dirs: list[Path]) -> Path | None:
 def load_publication(path: Path | None) -> dict[str, object]:
     if path is None:
         return {
-            "schema_version": "5.0",
+            "schema_version": "5.1",
             "generated_at": "",
-            "screens": {"dashboard": {}, "linking": {}, "data": {}},
+            "screens": {"dashboard": {}, "comments": {}, "linking": {}},
             "manifest": {"status": "La edición local todavía no se ha generado."},
         }
     with ZipFile(path) as archive:
@@ -62,6 +63,7 @@ def build_preview(
     index = INCLUDE_RE.sub(
         lambda match: (source / f"{match.group(1)}.html").read_text(encoding="utf-8"), index
     )
+    payload = web_projection(payload)
     encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     index = index.replace("<?!= publicationJson ?>", encoded)
     viewer = {

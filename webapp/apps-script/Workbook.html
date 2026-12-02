@@ -1,0 +1,87 @@
+<script>
+  (()=>{
+    "use strict";
+    const spreadsheet="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    const relations="http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    const packageRelations="http://schemas.openxmlformats.org/package/2006/relationships";
+    const packageContentTypes="http://schemas.openxmlformats.org/package/2006/content-types";
+    const packageTypes="application/vnd.openxmlformats-officedocument";
+    const xml=value=>String(value??"").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,"")
+      .replace(/[&<>"']/g,char=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&apos;"})[char]);
+    function column(index){
+      let letters="";
+      for(let n=index+1;n;n=Math.floor((n-1)/26))letters=String.fromCharCode(65+(n-1)%26)+letters;
+      return letters;
+    }
+    const relationship=(id,type,target)=>`<Relationship Id="${id}" Type="${relations}/${type}" Target="${target}"/>`;
+    const relationshipFile=entries=>`<Relationships xmlns="${packageRelations}">${entries}</Relationships>`;
+    const crcTable=Uint32Array.from({length:256},(_,byte)=>{
+      for(let bit=0;bit<8;bit++)byte=(byte>>>1)^((byte&1)?0xedb88320:0);
+      return byte;
+    });
+    function zip(files){
+      const encoder=new TextEncoder(), body=[], directory=[];
+      let offset=0, directorySize=0;
+      const header=(length,fields)=>{
+        const buffer=new Uint8Array(length), view=new DataView(buffer.buffer);
+        for(const [position,value,width=2] of fields){
+          if(width===4)view.setUint32(position,value,true);
+          else view.setUint16(position,value,true);
+        }
+        return buffer;
+      };
+      for(const [path,content] of files){
+        const name=encoder.encode(path), data=encoder.encode(content);
+        let crc=0xffffffff;
+        for(const byte of data)crc=(crc>>>8)^crcTable[(crc^byte)&255];
+        crc^=0xffffffff;
+        const local=header(30,[[0,0x04034b50,4],[4,20],[12,33],[14,crc,4],[18,data.length,4],[22,data.length,4],[26,name.length]]);
+        const central=header(46,[[0,0x02014b50,4],[4,20],[6,20],[14,33],[16,crc,4],[20,data.length,4],
+          [24,data.length,4],[28,name.length],[42,offset,4]]);
+        body.push(local,name,data);
+        directory.push(central,name);
+        offset+=local.length+name.length+data.length;
+        directorySize+=central.length+name.length;
+      }
+      if(offset+directorySize>0xffffffff)throw new Error("El archivo supera el tamaño admitido.");
+      const end=header(22,[[0,0x06054b50,4],[8,files.size],[10,files.size],[12,directorySize,4],[16,offset,4]]);
+      return new Blob([...body,...directory,end],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+    }
+    function build(sheets){
+      const files=new Map(), types=[], workbookRelations=[], workbookSheets=[];
+      function part(path,type,content){
+        files.set(path,content);
+        types.push(`<Override PartName="/${path}" ContentType="${packageTypes}.${type}+xml"/>`);
+      }
+      sheets.forEach(({name,filters,header,rows},index)=>{
+        if(!rows.length)return;
+        const id=index+1;
+        const content=[...filters,[],header,...rows];
+        if(content.length>1048576||header.length>16384)throw new Error("La selección supera los límites de Excel.");
+        const columns=Array.from({length:Math.max(2,header.length)},(_,i)=>{
+          const lengths=[header[i]?.length||0,...filters.map(row=>String(row[i]??"").length)];
+          for(const row of rows.slice(0,100))lengths.push(String(row[i]??"").length);
+          return `<col min="${i+1}" max="${i+1}" width="${Math.min(72,Math.max(12,...lengths)+2)}" customWidth="1"/>`;
+        }).join("");
+        const data=content.map((row,i)=>`<row r="${i+1}">${row.map((value,j)=>{
+          const address=column(j)+(i+1);
+          if(value==null||value==="")return "";
+          if(Number.isFinite(value))return `<c r="${address}"><v>${value}</v></c>`;
+          // Inline strings keep public comments and filter text out of Excel's formula evaluator.
+          return `<c r="${address}" t="inlineStr"><is><t xml:space="preserve">${xml(String(value).slice(0,32767))}</t></is></c>`;
+        }).join("")}</row>`).join("");
+        part(`xl/worksheets/sheet${id}.xml`,"spreadsheetml.worksheet",
+          `<worksheet xmlns="${spreadsheet}" xmlns:r="${relations}"><cols>${columns}</cols><sheetData>${data}</sheetData></worksheet>`);
+        workbookRelations.push(relationship(`rId${id}`,"worksheet",`worksheets/sheet${id}.xml`));
+        workbookSheets.push(`<sheet name="${xml(name)}" sheetId="${id}" r:id="rId${id}"/>`);
+      });
+      if(!workbookSheets.length)throw new Error("No hay datos para descargar con estos filtros.");
+      part("xl/workbook.xml","spreadsheetml.sheet.main",`<workbook xmlns="${spreadsheet}" xmlns:r="${relations}"><sheets>${workbookSheets.join("")}</sheets></workbook>`);
+      files.set("xl/_rels/workbook.xml.rels",relationshipFile(workbookRelations.join("")));
+      files.set("_rels/.rels",relationshipFile(relationship("rId1","officeDocument","xl/workbook.xml")));
+      files.set("[Content_Types].xml",`<Types xmlns="${packageContentTypes}"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>${types.join("")}</Types>`);
+      return zip(files);
+    }
+    window.NpsWorkbook=Object.freeze({build});
+  })();
+</script>

@@ -1,12 +1,9 @@
-import { useEffect } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { taxonomyRequest, taxonomyUrl, type TaxonomyDiscoverySettings } from "../api";
 import { TaxonomyProject } from "./TaxonomyProject";
 import type { EngineStatus } from "./ClassificationEngineControl";
 
 import type { ServiceOriginHierarchyPayload } from "../api";
-import { Icon } from "./Icon";
-import { NavigationTabs } from "./NavigationTabs";
 import { ServiceOriginMaintenance } from "./ServiceOriginMaintenance";
 import { EquivalenceMaintenance } from "./EquivalenceMaintenance";
 import { SnapshotSettings } from "./TaxonomyStudio";
@@ -21,10 +18,7 @@ type SettingsSheetProps = {
   localTaxonomy?: boolean;
   taxonomyContext?: TaxonomyContext;
   onTaxonomyChange?: () => Promise<void>;
-  open: boolean;
   activeTab: SettingsTab;
-  onTabChange: (value: SettingsTab) => void;
-  onClose: () => void;
   downloadsPath: string;
   setDownloadsPath: (value: string) => void;
   helixBaseUrl: string;
@@ -47,7 +41,7 @@ type SettingsSheetProps = {
   actionsDisabled?: boolean;
 };
 
-const SETTINGS_TABS = [
+export const SETTINGS_TABS = [
   { id: "appearance", label: "Configuración" },
   { id: "ingestion", label: "Reglas de ingesta" },
   { id: "column-aliases", label: "Alias de columnas NPS" },
@@ -61,10 +55,7 @@ const SETTINGS_TABS = [
 export function SettingsSheet({
   taxonomyContext = {},
   onTaxonomyChange = async () => {},
-  open,
   activeTab,
-  onTabChange,
-  onClose,
   classificationContext = {},
   localTaxonomy = false,
   downloadsPath,
@@ -89,54 +80,10 @@ export function SettingsSheet({
   actionsDisabled = false
 }: SettingsSheetProps) {
   const {mutate: revalidate} = useSWRConfig();
-  const {data: discovery} = useSWR(open && activeTab === "equivalences" && localTaxonomy ? taxonomyUrl("/discovery",taxonomyContext) : null, () => taxonomyRequest<TaxonomyDiscoverySettings>("/discovery",taxonomyContext));
-  const {data: causalEngine} = useSWR(open && activeTab === "advanced" && localTaxonomy ? taxonomyUrl("/helix/engine",classificationContext) : null, () => taxonomyRequest<EngineStatus>("/helix/engine",classificationContext));
-  useEffect(() => {
-    if (!open) {
-      return undefined;
-    }
-    function handleEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    }
-    window.addEventListener("keydown", handleEscape);
-    return () => window.removeEventListener("keydown", handleEscape);
-  }, [onClose, open]);
-
-  if (!open) {
-    return null;
-  }
-
+  const {data: discovery} = useSWR(activeTab === "equivalences" && localTaxonomy ? taxonomyUrl("/discovery",taxonomyContext) : null, () => taxonomyRequest<TaxonomyDiscoverySettings>("/discovery",taxonomyContext));
+  const {data: causalEngine} = useSWR(activeTab === "advanced" && localTaxonomy ? taxonomyUrl("/helix/engine",classificationContext) : null, () => taxonomyRequest<EngineStatus>("/helix/engine",classificationContext));
   return (
-    <div className="sheet-backdrop" onClick={onClose} role="presentation">
-      <aside
-        aria-labelledby="settings-sheet-title"
-        aria-modal="true"
-        className="settings-sheet"
-        onClick={(event) => event.stopPropagation()}
-        role="dialog"
-      >
-        <header className="settings-sheet-header">
-          <div className="settings-sheet-title-wrap">
-            <p className="eyebrow">Configuración global</p>
-            <h2 id="settings-sheet-title">Preferencias del producto</h2>
-            <p className="muted">
-              Ajusta ambientación, descargas, vinculación y mantenimiento del catálogo de servicio.
-            </p>
-          </div>
-          <button aria-label="Cerrar configuración" className="button icon-button" onClick={onClose} type="button">
-            <Icon label="Cerrar configuración" name="settings" />
-          </button>
-        </header>
-
-        <NavigationTabs
-          items={SETTINGS_TABS.map((tab) => ({ ...tab }))}
-          onChange={(value) => onTabChange(value as SettingsTab)}
-          value={activeTab}
-          disabled={actionsDisabled}
-        />
-
+    <div className="admin-tab-panel page-stack">
         {activeTab === "appearance" ? (
           <section className="settings-group">
             <div className="panel-head">
@@ -386,7 +333,6 @@ export function SettingsSheet({
             <TelemetryPanel disabled={actionsDisabled} />
           </section>
         ) : null}
-      </aside>
     </div>
   );
 }

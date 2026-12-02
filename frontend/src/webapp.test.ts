@@ -8,14 +8,14 @@ async function open(viewer: Record<string, unknown> = {}, publication = '{}') {
     .replace(/<\?!= include\('([^']+)'\) \?>/g,
       (_, name: string) => readFileSync('../webapp/apps-script/' + name + '.html', 'utf8'))
     .replace('<?!= publicationJson ?>', publication)
-    .replace('<?!= viewerJson ?>', JSON.stringify({local: true, isAdmin: true, ...viewer}));
+    .replace('<?!= viewerJson ?>', JSON.stringify({local: true, isAdmin: true, adminContext: 'qa-grant', ...viewer}));
   const scripts = document.querySelectorAll<HTMLScriptElement>('script:not([src]):not([type="application/json"])');
   for (const script of scripts) await window.eval(script.textContent || '');
 }
 
 function openSettings() {
-  if (!document.querySelector('[data-admin-route="settings"]')) document.querySelector<HTMLButtonElement>('#admin-nav')!.click();
-  document.querySelector<HTMLButtonElement>('[data-admin-route="settings"]')!.click();
+  if (!document.querySelector('[data-admin-route="business"]')) document.querySelector<HTMLButtonElement>('#admin-nav')!.click();
+  document.querySelector<HTMLButtonElement>('[data-admin-route="business"]')!.click();
 }
 
 beforeEach(() => {
@@ -60,6 +60,7 @@ it('waits for persisted visibility before allowing a change', async () => {
   const run = {
     withSuccessHandler(callback: typeof success) { success = callback; return this; },
     withFailureHandler() { return this; },
+    getAdminConsole() { success({access:{ready:true},latest:[],publications:0,audiences:0,reports:0}); },
     getEvolutionNpsSettings() { resolveSettings = success; },
     saveEvolutionNpsSettings: vi.fn((visible: boolean) => success({visible, reportUrl: ''})),
   };
@@ -80,7 +81,7 @@ it('waits for persisted visibility before allowing a change', async () => {
   expect(document.getElementById('evolution-status')?.textContent).toContain('Sin guardar:');
   button.click();
   await vi.advanceTimersByTimeAsync(0);
-  expect(run.saveEvolutionNpsSettings).toHaveBeenCalledWith(true, '');
+  expect(run.saveEvolutionNpsSettings).toHaveBeenCalledWith(true, '', 'qa-grant');
   expect(document.getElementById('evolution-status')?.textContent).toContain('visible');
 });
 
@@ -132,7 +133,7 @@ it('shows bootstrap errors as text instead of leaving an empty screen', async ()
 // A missing or unknown metric_basis must never expose legacy NPS as monthly NPS.
 function deferredSnapshot(metricBasis: string | undefined) {
   return {
-    schema_version: '5.0',
+    schema_version: '5.1',
     scope: {key: 'edition', owner_support_company: 'BBVA España', year: '2026', month: '11'},
     filters: {service_origin: 'BBVA España', year: '2026', month: '11'},
     screens: {
@@ -204,4 +205,13 @@ it.each([
     content.querySelector<HTMLButtonElement>('[data-detail="gaps"]')!.click();
     expect(content.textContent).toContain('Regenera y publica esta edición para consultar brechas frente al mes anterior.');
   }
+});
+
+it('never renders administration or a dataset link for newsletter entries, even if a stale viewer is admin', async()=>{
+  history.replaceState(null,'','/#admin/business/evolution');
+  await open({isAdmin:true,causalMethodLocked:true,reportUrl:'https://docs.google.com/presentation/d/report/edit'});
+  expect(document.querySelector('#admin-nav')).toBeNull();
+  expect(document.querySelector('#secondary-nav')).not.toBeVisible();
+  expect(document.querySelector('[data-published-data]')).toBeNull();
+  expect(document.querySelector('#report-link')).toHaveAccessibleName('Informe');
 });

@@ -15,6 +15,7 @@ const NPS_LENS = {selectedScopeProperty:'selected',version:'test'};
 let currentViewer;
 function _viewer_(){ return currentViewer; }
 function _assertViewer_(){}
+function _issueAdminContext_(){return "grant";}
 function _property_(key){return key==='selected'?selected:'';}
 function _evolutionNpsVisible_(){return true;}
 const HtmlService = {
@@ -53,11 +54,14 @@ for (const admin of [false,true]) {
   assert.equal(newsletter.viewer.scopeKey,'ar-old');
   assert.equal(newsletter.viewer.reportUrl,'https://docs.google.com/presentation/d/old-report/edit');
   assert.equal(newsletter.viewer.isAdmin,false);
+  assert.equal(newsletter.viewer.role,'viewer');
+  assert.equal(newsletter.viewer.adminContext,undefined);
+  assert.equal(direct.viewer.adminContext,admin?'grant':undefined);
   assert.deepEqual(newsletter.viewer.publicationCatalog,[]);
 }
 assert.equal(JSON.stringify(publicationRowsCache),initial);
 assert.throws(()=>getPublishedShell('missing',false),/no está publicado/);
-assert.throws(()=>getPublishedDataset('nps','missing'),/no está publicado/);
+assert.equal(typeof getPublishedDataset,'undefined');
 // Import into a Drive/Sheet test double: existing editions and presentations survive.
 const properties = new Map([['selected','ar-old']]);
 const created = [], trashed = [], appended = [];
@@ -82,17 +86,22 @@ const Drive={Files:{create:(metadata,blob)=>{
 }}};
 const DriveApp={getFileById:id=>({setTrashed:()=>trashed.push(id)})};
 function blob(name,text='payload'){return {getName:()=>name,getBytes:()=>[1,2,3],getDataAsString:()=>text};}
-const edition={schema_version:'5.0',generated_at:'2026-10-01',
+const edition={schema_version:'5.1',generated_at:'2026-10-01',
  scope:{key:'ar-third',audience_key:'ar',owner_support_company:'Argentina',year:'2026',month:'08',causal_method:'domain_touchpoint',causal_method_label:'Subpalanca'},
- screens:{dashboard:{},linking:{},data:{}},manifest:{report:'full.pptx',report_without_evolution:'compact.pptx'},
- snapshots:{data:{schema_version:'5.0',datasets:{nps:{page:{}},helix:{page:{}}}}}};
+ screens:{dashboard:{},comments:{},linking:{}},manifest:{report:'full.pptx',report_without_evolution:'compact.pptx'}};
+assert.throws(()=>_validateArchive_({...edition,snapshots:{data:{}}}),/no admite datasets/);
+assert.throws(()=>_validateArchive_({...edition,schema_version:'5.0'}),/no admite datasets/);
+const legacy=_webShellProjection_({...edition,schema_version:'5.0',screens:{...edition.screens,data:{secret:'raw'}},snapshots:{data:{secret:'raw'}},manifest:{data_rows:30,truncated:true}});
+assert.ok(!JSON.stringify(legacy).includes('secret'));
+assert.equal(legacy.manifest.data_rows,undefined);
 const Utilities={newBlob:(bytes,mime,name)=>blob(name),gzip:value=>value,base64EncodeWebSafe:()=>'',
  unzip:()=>[blob('publication.json',JSON.stringify(edition)),blob('full.pptx'),blob('compact.pptx')]};
 _importPublicationArchiveBlob_(blob('edition.zip'));
 assert.equal(locks,0);
 assert.equal(appended.length,1);
 assert.equal(appended[0][0],'ar-third');
-assert.equal(created.length,6);
+assert.equal(created.length,5);
+assert.equal(appended[0][7],properties.get(_publicationShellProperty_(edition.scope.key)));
 assert.deepEqual(trashed,[]);
 assert.equal(JSON.stringify(publicationRowsCache),initial);
 assert.equal(_reportUrl_('ar-old',true),'https://docs.google.com/presentation/d/old-report/edit');
@@ -103,7 +112,7 @@ assert.throws(()=>_importPublicationArchiveBlob_(blob('failed.zip')),/conversion
 assert.equal(locks,0);
 assert.equal(appended.length,1);
 assert.deepEqual([...properties.entries()],committedProperties);
-assert.deepEqual(trashed,created.slice(6));
+assert.deepEqual(trashed,created.slice(5));
 failConversion=false;edition.scope.key='ar-old';
 assert.throws(()=>_importPublicationArchiveBlob_(blob('duplicate.zip')),/ya está publicada/);
 assert.equal(appended.length,1);

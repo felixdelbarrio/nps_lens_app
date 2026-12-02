@@ -691,11 +691,13 @@ describe("App", () => {
     expect(screen.queryByLabelText("Importar ZIP de vínculos evaluados")).not.toBeInTheDocument();
 
     await clickReady(user, "button", "Administración");
-    await clickReady(user, "tab", "Ingesta");
     expect(screen.queryByRole("dialog", { name: "Filtros" })).not.toBeInTheDocument();
-    await clickReady(user, "tab", "Histórico");
-    expect(screen.getByText("Histórico de cargas")).toBeInTheDocument();
+    await clickReady(user, "tab", "Logs");
+    await user.selectOptions(screen.getByLabelText("Registro"), "history");
+    expect(screen.getByLabelText("Registro")).toHaveValue("history");
+    expect(screen.getByRole("heading", { name: "Histórico de cargas", level: 2 })).toBeInTheDocument();
     await clickReady(user, "button", "Ver issues");
+    expect(screen.getByLabelText("Registro")).toHaveValue("traceability");
 
     await waitFor(() => expect(screen.getByTestId("selected-upload-name")).toHaveTextContent(
       "NPS Senda - 03Marzo.xlsx"
@@ -703,6 +705,8 @@ describe("App", () => {
     expect(screen.getByTestId("selected-issues-list")).toHaveTextContent(
       "extra_columns_detected"
     );
+    await clickReady(user, "tab", "Configuración de negocio");
+    await user.selectOptions(screen.getByLabelText("Catálogo"), "ingest");
     await clickReady(user, "tab", "Publicación Web");
     expect(screen.getByRole("heading", { name: "Preparar la edición para la WebApp" })).toBeInTheDocument();
     expect(screen.getByText("30 MB")).toBeInTheDocument();
@@ -790,8 +794,8 @@ describe("App", () => {
     renderApp();
     await waitForInitialDashboard();
     await clickReady(user, "button", "Administración");
-    await clickReady(user, "tab", "Ingesta");
-    await clickReady(user, "tab", "Histórico");
+    await clickReady(user, "tab", "Logs");
+    await user.selectOptions(screen.getByLabelText("Registro"), "history");
     await clickReady(user, "button", "Ver issues");
     await clickReady(user, "button", "Reemplazar carga anterior");
 

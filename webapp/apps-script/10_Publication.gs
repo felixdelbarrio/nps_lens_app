@@ -78,29 +78,35 @@ function _entryPublication_(scopeKey, newsletter) {
 function _selectedPublication_() { return _publicationByKey_(_property_(NPS_LENS.selectedScopeProperty)); }
 
 function _validateEdition_(payload) {
-  if (!payload || payload.schema_version !== '5.0' || !payload.manifest || !payload.screens || !payload.scope) {
-    throw new Error('La edición no cumple el contrato NPS Lens 5.0 con ámbito inmutable.');
+  if (!payload || !['5.0','5.1'].includes(payload.schema_version) || !payload.manifest || !payload.screens || !payload.scope) {
+    throw new Error('La edición no cumple el contrato EDC NPS Lens.');
   }
-  ['dashboard', 'linking', 'data'].forEach(name => {
-    if (!payload.screens[name] || typeof payload.screens[name] !== 'object') throw new Error('Falta la pantalla requerida: ' + name + '.');
+  ['dashboard','linking',...(payload.schema_version==='5.1'?['comments']:[])].forEach(name => {
+    if (!payload.screens[name] || typeof payload.screens[name] !== 'object') throw new Error('Falta la pantalla requerida: '+name+'.');
   });
   ['key','audience_key','owner_support_company','year','month','causal_method','causal_method_label'].forEach(name => {
-    if (!String(payload.scope[name] || '').trim()) throw new Error('Falta el dato de ámbito: ' + name + '.');
+    if (!String(payload.scope[name] || '').trim()) throw new Error('Falta el dato de ámbito: '+name+'.');
   });
   return payload;
 }
 
 function _validateArchive_(payload) {
   _validateEdition_(payload);
-  const snapshot = payload.snapshots && payload.snapshots.data;
-  const datasets = snapshot && snapshot.datasets;
-  if (!snapshot || snapshot.schema_version !== '5.0' || !datasets || !datasets.nps || !datasets.helix) {
-    throw new Error('La edición no incluye los snapshots estáticos calculados por la aplicación local.');
-  }
-  if (!datasets.nps.page || !datasets.helix.page) {
-    throw new Error('Los snapshots estáticos están incompletos.');
+  if (payload.schema_version !== '5.1' || Object.prototype.hasOwnProperty.call(payload,'snapshots') ||
+      Object.keys(payload.screens).some(name=>!['dashboard','comments','linking'].includes(name)) ||
+      ['data_rows','truncated'].some(name=>Object.prototype.hasOwnProperty.call(payload.manifest,name))) {
+    throw new Error('Regenera la edición con EDC NPS Lens: el contrato web 5.1 no admite datasets locales.');
   }
   return payload;
+}
+
+function _webShellProjection_(payload) {
+  _validateEdition_(payload);
+  const {snapshots, ...shell}=payload;
+  shell.screens=Object.fromEntries(Object.entries(payload.screens).filter(([name])=>['dashboard','comments','linking'].includes(name)));
+  shell.manifest={...payload.manifest};
+  delete shell.manifest.data_rows; delete shell.manifest.truncated;
+  return shell;
 }
 
 function _snapshotCacheKey_(fileId) {
@@ -122,7 +128,7 @@ function _cacheEncodedSnapshot_(fileId, encoded) {
   }
 }
 
-function _encodedSnapshot_(fileId) {
+function _readCachedSnapshot_(fileId) {
   const cache = CacheService.getScriptCache(), key = _snapshotCacheKey_(fileId);
   const count = Number(cache.get(key));
   try {
@@ -134,6 +140,12 @@ function _encodedSnapshot_(fileId) {
       }
     }
   } catch (error) { cache.remove(key); }
+  return null;
+
+}
+
+function _encodedSnapshot_(fileId) {
+  const cached=_readCachedSnapshot_(fileId); if(cached)return cached;
   const blob = DriveApp.getFileById(fileId).getBlob(), bytes = blob.getBytes();
   const gzipBytes = bytes[0] === 31 && (bytes[1] === 139 || bytes[1] === -117)
     ? bytes : Utilities.gzip(Utilities.newBlob(bytes, 'application/json', 'snapshot.json')).getBytes();
@@ -150,10 +162,10 @@ function _loadSnapshot_(fileId) {
 
 function _publishedShell_(scopeKey) {
   const publication = _publicationByKey_(scopeKey);
-  if (!publication) return {schema_version:'5.0',generated_at:'',screens:{},scope:{},manifest:{status:'Sin edición publicada'}};
+  if (!publication) return {schema_version:'5.1',generated_at:'',screens:{},scope:{},manifest:{status:'Sin edición publicada'}};
   const fileId = _property_(_publicationShellProperty_(publication.scopeKey));
   if (!fileId) throw new Error('Esta edición debe volver a publicarse para aplicar la carga optimizada.');
-  return _validateEdition_(_loadSnapshot_(fileId));
+  return _webShellProjection_(_loadSnapshot_(fileId));
 }
 
 function _folderId_(reference) {
@@ -181,13 +193,13 @@ function _configuredPublicationFolder_() {
   return id ? _folderDescriptor_(id) : {id:'',name:'',url:''};
 }
 
-function getPublicationSettings() {
-  const viewer = _viewer_(); _assertAdmin_(viewer);
+function getPublicationSettings(adminContext) {
+  const viewer = _viewer_(); _assertAdminContext_(viewer, adminContext);
   return _configuredPublicationFolder_();
 }
 
-function savePublicationFolder(reference) {
-  const viewer = _viewer_(); _assertAdmin_(viewer);
+function savePublicationFolder(reference, adminContext) {
+  const viewer = _viewer_(); _assertAdminContext_(viewer, adminContext);
   const folder = _folderDescriptor_(reference);
   PropertiesService.getScriptProperties().setProperty(NPS_LENS.publicationFolderProperty, folder.id);
   return folder;
@@ -208,15 +220,15 @@ function _publicationCatalog_(latestOnly) {
   }));
 }
 
-function selectPublicationScope(scopeKey) {
-  const viewer = _viewer_(); _assertAdmin_(viewer);
+function selectPublicationScope(scopeKey, adminContext) {
+  const viewer = _viewer_(); _assertAdminContext_(viewer, adminContext);
   const publication = _publicationRows_().find(item => item.scopeKey === String(scopeKey || ''));
   if (!publication) throw new Error('El ámbito seleccionado no está publicado.');
   PropertiesService.getScriptProperties().setProperty(NPS_LENS.selectedScopeProperty, publication.scopeKey);
-  return getAdministration();
+  return _administration_(publication,viewer);
 }
 
-function importPublicationArchive(form) {
+function _importPublicationArchive_(form) {
   const archiveBlob = form && form.publication;
   if (!archiveBlob || typeof archiveBlob.getBytes !== 'function') throw new Error('Selecciona la edición ZIP generada por la aplicación local.');
   return _importPublicationArchiveBlob_(archiveBlob);
@@ -225,8 +237,8 @@ function importPublicationArchive(form) {
 const NPS_LENS_UPLOAD_CHUNK_BYTES = 192 * 1024;
 const NPS_LENS_UPLOAD_SESSION_PREFIX = 'NPS_LENS_UPLOAD_SESSION_';
 
-function beginPublicationUpload(metadata) {
-  const viewer = _viewer_(); _assertAdmin_(viewer);
+function beginPublicationUpload(metadata, adminContext) {
+  const viewer = _viewer_(); _assertAdminContext_(viewer, adminContext);
   const name = String(metadata && metadata.name || '');
   const size = Number(metadata && metadata.size || 0);
   if (!name.toLowerCase().endsWith('.zip')) throw new Error('La edición debe ser un fichero ZIP.');
@@ -238,8 +250,8 @@ function beginPublicationUpload(metadata) {
   return {uploadId,chunkBytes:NPS_LENS_UPLOAD_CHUNK_BYTES,size};
 }
 
-function appendPublicationUploadChunk(uploadId, index, base64Data) {
-  const viewer = _viewer_(); _assertAdmin_(viewer);
+function appendPublicationUploadChunk(uploadId, index, base64Data, adminContext) {
+  const viewer = _viewer_(); _assertAdminContext_(viewer, adminContext);
   const session = _publicationUploadSession_(uploadId, viewer);
   const expectedIndex = session.chunks.length;
   if (Number(index) !== expectedIndex) throw new Error('La carga ha llegado fuera de secuencia. Reintenta la publicación.');
@@ -257,8 +269,8 @@ function appendPublicationUploadChunk(uploadId, index, base64Data) {
   return {received:session.received,size:session.size,index:expectedIndex};
 }
 
-function commitPublicationUpload(uploadId) {
-  const viewer = _viewer_(); _assertAdmin_(viewer);
+function commitPublicationUpload(uploadId, adminContext) {
+  const viewer = _viewer_(); _assertAdminContext_(viewer, adminContext);
   const session = _publicationUploadSession_(uploadId, viewer);
   try {
     if (session.received !== session.size || !session.chunks.length) throw new Error('La carga está incompleta. Vuelve a seleccionar el ZIP y reintenta.');
@@ -272,8 +284,8 @@ function commitPublicationUpload(uploadId) {
   }
 }
 
-function abortPublicationUpload(uploadId) {
-  const viewer = _viewer_(); _assertAdmin_(viewer);
+function abortPublicationUpload(uploadId, adminContext) {
+  const viewer = _viewer_(); _assertAdminContext_(viewer, adminContext);
   const session = _publicationUploadSession_(uploadId, viewer, true);
   if (session) _discardPublicationUploadSession_(session);
   return {aborted:Boolean(session)};
@@ -329,13 +341,8 @@ function _storePublicationArchive_(archiveBlob, viewer) {
   const compactSlidesProperty = _compactSlidesProperty_(edition.scope.key);
   const previousSelectedScope = _property_(NPS_LENS.selectedScopeProperty);
   const newsletterInsight = JSON.stringify(_newsletterInsight_(edition));
-  let snapshotFileId='', shellFileId='', pptxFileId='', slidesFileId='', compactPptxFileId='', compactSlidesFileId='', committed=false;
+  let shellFileId='', pptxFileId='', slidesFileId='', compactPptxFileId='', compactSlidesFileId='', committed=false;
   try {
-    const snapshotText = JSON.stringify(edition.snapshots.data);
-    const snapshotBytes = Utilities.gzip(Utilities.newBlob(snapshotText,'application/json')).getBytes();
-    const snapshotBlob = Utilities.newBlob(snapshotBytes,'application/gzip','nps-lens-'+edition.scope.key+'-data.json.gz');
-    snapshotFileId = String(Drive.Files.create({name:snapshotBlob.getName(),mimeType:'application/gzip',parents:[destination.id]},snapshotBlob,{supportsAllDrives:true,fields:'id'}).id);
-    delete edition.snapshots;
     const shellText = JSON.stringify(edition);
     const shellBytes = Utilities.gzip(Utilities.newBlob(shellText,'application/json')).getBytes();
     const shellBlob = Utilities.newBlob(shellBytes,'application/gzip','nps-lens-'+edition.scope.key+'-web.json.gz');
@@ -346,7 +353,7 @@ function _storePublicationArchive_(archiveBlob, viewer) {
     compactPptxFileId = String(Drive.Files.create({name:compactReportBlob.getName(),mimeType:'application/vnd.openxmlformats-officedocument.presentationml.presentation',parents:[destination.id]},compactReportBlob,{supportsAllDrives:true,fields:'id'}).id);
     compactSlidesFileId = String(Drive.Files.create({name:compactReportBlob.getName().replace(/\.pptx$/i,''),mimeType:'application/vnd.google-apps.presentation',parents:[destination.id]},compactReportBlob,{supportsAllDrives:true,fields:'id'}).id);
     if (!compactSlidesFileId) throw new Error('Google Drive no ha confirmado la presentación compacta.');
-    const s=edition.scope,row=[s.key,s.audience_key,s.owner_support_company,s.year,s.month,s.causal_method,s.causal_method_label,snapshotFileId,pptxFileId,slidesFileId,newsletterInsight,edition.generated_at,new Date(),viewer.email];
+    const s=edition.scope,row=[s.key,s.audience_key,s.owner_support_company,s.year,s.month,s.causal_method,s.causal_method_label,shellFileId,pptxFileId,slidesFileId,newsletterInsight,edition.generated_at,new Date(),viewer.email];
     const sheet=_sheet_(NPS_LENS.publicationsSheet);
     const properties = PropertiesService.getScriptProperties();
     properties.setProperties({[shellProperty]:shellFileId,[NPS_LENS.selectedScopeProperty]:s.key});
@@ -362,7 +369,7 @@ function _storePublicationArchive_(archiveBlob, viewer) {
       properties.deleteProperty(compactPptxProperty);
       properties.deleteProperty(compactSlidesProperty);
       if(previousSelectedScope) properties.setProperty(NPS_LENS.selectedScopeProperty,previousSelectedScope); else properties.deleteProperty(NPS_LENS.selectedScopeProperty);
-      [snapshotFileId,shellFileId,pptxFileId,slidesFileId,compactPptxFileId,compactSlidesFileId].forEach(id=>{try{if(id)DriveApp.getFileById(id).setTrashed(true);}catch(ignore){}});
+      [shellFileId,pptxFileId,slidesFileId,compactPptxFileId,compactSlidesFileId].forEach(id=>{try{if(id)DriveApp.getFileById(id).setTrashed(true);}catch(ignore){}});
     }
     throw error;
   }
