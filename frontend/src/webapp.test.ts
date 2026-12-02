@@ -128,19 +128,80 @@ it('shows bootstrap errors as text instead of leaving an empty screen', async ()
     .toContain('No se ha podido abrir la edición:');
 });
 
-it.each([false, true])('loads a deferred snapshot and reports failures (failure=%s)', async fail => {
+// Keep the deferred-shell fixture aligned with screens.dashboard in publication.json.
+// A missing or unknown metric_basis must never expose legacy NPS as monthly NPS.
+function deferredSnapshot(metricBasis: string | undefined) {
+  return {
+    schema_version: '5.0',
+    scope: {key: 'edition', owner_support_company: 'BBVA España', year: '2026', month: '11'},
+    filters: {service_origin: 'BBVA España', year: '2026', month: '11'},
+    screens: {
+      dashboard: {
+        ...(metricBasis === undefined ? {} : {metric_basis: metricBasis}),
+        context_label: 'Noviembre 2026',
+        scope: {
+          cumulative: {
+            label: 'Datos acumulados hasta Noviembre 2026',
+            kpis: {comments: 30, nps_average: 7.4, detractor_count: 6, promoter_count: 16},
+          },
+          period: {
+            label: 'Noviembre 2026',
+            base_label: 'Octubre 2026',
+            kpis: {comments: 20, nps_average: 7.5, classic_nps: 35, detractor_rate: 0.2, promoter_rate: 0.55},
+            display: {classic_nps: '35,00'},
+            show_deltas: true,
+            deltas: {classic_nps: {value: 5, display: '+5,00 pts', favorable: true}},
+          },
+        },
+      },
+    },
+  };
+}
+
+it.each([
+  {mode: 'monthly', basis: 'calendar_month_v1'},
+  {mode: 'missing basis', basis: undefined},
+  {mode: 'unsupported basis', basis: 'legacy'},
+  {mode: 'RPC failure', basis: undefined},
+])('loads a deferred snapshot and enforces the monthly contract ($mode)', async ({mode, basis}) => {
   vi.stubGlobal('DecompressionStream', undefined);
   let success: (value: unknown) => void;
   let failure: (error: Error) => void;
   const run = {
     withSuccessHandler(callback: typeof success) { success = callback; return this; },
     withFailureHandler(callback: typeof failure) { failure = callback; return this; },
-    getPublishedShell: vi.fn(() => fail ? failure(new Error('Snapshot no disponible')) : success({payload: {screens: {}}})),
+    getPublishedShell: vi.fn(() => mode === 'RPC failure'
+      ? failure(new Error('Snapshot no disponible'))
+      : success({encoding: 'json', payload: deferredSnapshot(basis)})),
   };
   vi.stubGlobal('google', {script: {run}});
   await open({local: false, shellDeferred: true, scopeKey: 'edition'});
   expect(run.getPublishedShell).toHaveBeenCalledWith('edition', false);
   const content = document.getElementById('content')!;
-  if (fail) expect(content.textContent).toContain('Snapshot no disponible');
-  else expect(content.querySelector('.context-card')).not.toBeNull();
+  expect(content.querySelector('.loading-state')).toBeNull();
+  if (mode === 'RPC failure') {
+    expect(content.querySelector('.error')?.textContent).toContain('Snapshot no disponible');
+    expect(content.querySelector('.context-card')).toBeNull();
+  } else if (mode === 'monthly') {
+    expect(content.querySelector('.context-card')).not.toBeNull();
+    expect(Array.from(content.querySelectorAll('.context-card .metric-card span'), item => item.textContent))
+      .toEqual(['Comentarios', 'Score medio', 'Detractores', 'Promotores']);
+    const nps = content.querySelector('.monthly-evolution-kpis .metric-card');
+    expect(nps?.querySelector('span')?.textContent).toBe('NPS');
+    expect(nps?.querySelector('strong')?.textContent).toBe('35,00');
+    expect(nps?.querySelector('.metric-delta')?.textContent).toBe('+5,00 pts');
+    expect(content.textContent).toContain('Variaciones respecto a Octubre 2026.');
+    expect(content.textContent).not.toContain('Esta edición utiliza la metodología anterior');
+  } else {
+    expect(content.querySelector('.context-card')).toBeNull();
+    expect(content.querySelector('.monthly-evolution-kpis')).toBeNull();
+    expect(content.textContent).toContain('Esta edición utiliza la metodología anterior');
+    content.querySelector<HTMLButtonElement>('[data-detail="daily"]')!.click();
+    expect(content.textContent).toContain('Esta edición utiliza la metodología anterior');
+    expect(content.querySelector('#daily-kpis')).toBeNull();
+    document.querySelector<HTMLButtonElement>('#primary-nav [data-view="nps-analysis"]')!.click();
+    expect(content.textContent).toContain('Qué dicen los clientes');
+    content.querySelector<HTMLButtonElement>('[data-detail="gaps"]')!.click();
+    expect(content.textContent).toContain('Regenera y publica esta edición para consultar brechas frente al mes anterior.');
+  }
 });
