@@ -1,18 +1,18 @@
 function onOpen() {
-  SpreadsheetApp.getUi().createMenu('NPS Lens')
-    .addItem('Validar configuración', 'getAdministration')
-    .addItem('Diagnosticar acceso', 'diagnoseNpsLensAccess')
-    .addItem('Preparar administración', 'setupFromActiveSpreadsheet')
-    .addItem('Borrar cachés e informes', 'clearNpsLensCachesAndReports')
+  SpreadsheetApp.getUi().createMenu('EDC NPS Lens')
+    .addItem('Validar configuración', 'getAdministration_')
+    .addItem('Diagnosticar acceso', 'diagnoseNpsLensAccess_')
+    .addItem('Preparar administración', 'setupFromActiveSpreadsheet_')
+    .addItem('Borrar cachés e informes', 'clearNpsLensCachesAndReports_')
     .addToUi();
 }
 
-function setupFromActiveSpreadsheet() {
+function setupFromActiveSpreadsheet_() {
   const active = SpreadsheetApp.getActiveSpreadsheet();
-  return setupNpsLensWebApp(active ? active.getId() : '', '');
+  return setupNpsLensWebApp_(active ? active.getId() : '', '');
 }
 
-function clearNpsLensCachesAndReports() {
+function clearNpsLensCachesAndReports_() {
   const viewer = _viewer_(); _assertAdmin_(viewer);
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {

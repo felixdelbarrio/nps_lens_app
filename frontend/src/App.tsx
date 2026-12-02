@@ -48,7 +48,7 @@ import { PrimaryNav } from "./components/PrimaryNav";
 import { GeographyTabs } from "./components/GeographyTabs";
 import { FilterPanel, filterOptions, type FilterField, type FilterValues } from "./components/FilterPanel";
 import { RecordTable } from "./components/RecordTable";
-import { SettingsSheet } from "./components/SettingsSheet";
+import { SettingsSheet, SETTINGS_TABS } from "./components/SettingsSheet";
 import type { SettingsTab } from "./components/SettingsSheet";
 import { UploadsTable } from "./components/UploadsTable";
 import { HelixUploadsTable } from "./components/HelixUploadsTable";
@@ -68,24 +68,29 @@ const PUBLIC_VIEWS = [
   { id: "linking", label: "Evidencia Helix ↔ VoC" }
 ];
 const ADMIN_TABS = [
-  { id: "ingest", label: "Ingesta" },
-  { id: "taxonomy", label: "Taxonomy Studio" },
+  { id: "business", label: "Configuración de negocio" },
+  { id: "logs", label: "Logs" },
   { id: "data", label: "Datos" }
+];
+const BUSINESS_CATALOGS = [
+  ...SETTINGS_TABS.filter(tab => tab.id !== "telemetry"),
+  { id: "taxonomy", label: "Taxonomy Studio" },
+  { id: "ingest", label: "Ingesta" }
 ];
 const PRIMARY_VIEWS = [...PUBLIC_VIEWS, {id:"admin",label:"Administración"}];
 const VIEW_COPY: Record<string,string> = {
   summary: "Sigue la evolución del NPS y la composición de las opiniones de tus clientes.",
   "nps-analysis": "Entiende qué dicen los clientes y dónde se concentran las brechas de experiencia.",
   linking: "Explora la evidencia que conecta los comentarios de los clientes con las incidencias de Helix.",
-  admin: "Gestiona las fuentes, la clasificación y los datos de NPS Lens."
+  admin: "Gestiona las fuentes, la clasificación y los datos de EDC NPS Lens."
 };
 
 const INGEST_TABS = [
   { id: "new", label: "Nueva carga" },
-  { id: "history", label: "Histórico" },
-  { id: "traceability", label: "Detalle de ejecución" },
   { id: "publication", label: "Publicación Web" }
 ];
+
+const LOG_RECORDS = [{id:"telemetry",label:"Telemetría"},{id:"history",label:"Histórico de cargas"},{id:"traceability",label:"Detalle de ejecución"}] as const;
 
 const SUMMARY_TABS = [
   { id: "period-aggregates", label: "Evolución" },
@@ -242,9 +247,11 @@ export function App() {
     return () => viewport.removeEventListener?.("change", update);
   }, []);
   useEffect(() => {
-    if (mobile && mainArea === "ingest") setMainArea("data");
+    if (mobile && mainArea === "ingest") setMainArea("business");
   }, [mobile, mainArea]);
-  const lastAdminArea = useRef("data");
+  const lastAdminArea = useRef("business");
+  const lastBusinessArea = useRef("business");
+  useEffect(() => { if (["business", "ingest", "taxonomy"].includes(mainArea)) lastBusinessArea.current = mainArea; }, [mainArea]);
   const initialFilters = useRef<FilterValues | null>(null);
   const [insightTab, setInsightTab] = useState("summary");
   const [summaryTab, setSummaryTab] = useState("period-aggregates");
@@ -252,8 +259,8 @@ export function App() {
   const [linkingTab, setLinkingTab] = useState("situation");
   const [ingestTab, setIngestTab] = useState("new");
   const [dataTab, setDataTab] = useState<"nps" | "helix">("nps");
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
+  const [logRecord, setLogRecord] = useState<"telemetry" | "history" | "traceability">("telemetry");
   const [historyFilter, setHistoryFilter] = useState("");
   const [activeUploadId, setActiveUploadId] = useState<string | null>(null);
   const [tableLimit, setTableLimit] = useState(200);
@@ -662,8 +669,8 @@ export function App() {
       setLatestNpsUpload(result);
       await Promise.all([mutateConfig(), mutateUploads(), mutateDashboard(), mutateDataset(), mutateLinking()]);
       startTransition(() => {
-        setMainArea("ingest");
-        setIngestTab("traceability");
+        setMainArea("logs");
+        setLogRecord("traceability");
         setActiveUploadId(result.upload_id);
       });
     } catch (caughtError) {
@@ -1242,7 +1249,8 @@ export function App() {
     );
   }
 
-  function renderIngestArea() {
+  function renderIngestArea(record?: "history" | "traceability") {
+    const activeTab = record || ingestTab;
     const selectedDuplicateCount = selectedUpload
       ? selectedUpload.duplicate_in_file_rows + selectedUpload.duplicate_historical_rows
       : 0;
@@ -1252,9 +1260,9 @@ export function App() {
         <div className="panel-head">
           <div>
             <p className="eyebrow">Dominio</p>
-            <h2>Ingesta y trazabilidad</h2>
+            <h2>{record ? "Histórico y trazabilidad" : "Ingesta"}</h2>
             <p className="muted">
-              Nueva carga, histórico y detalle de ejecución conviven en el mismo flujo operativo.
+              {record ? "Consulta las cargas y el detalle de ejecución." : "Carga los datos y prepara la edición para publicación web."}
             </p>
           </div>
         </div>
@@ -1278,14 +1286,9 @@ export function App() {
           </article>
         </div>
 
-        <NavigationTabs
-          disabled={actionsDisabled}
-          items={INGEST_TABS}
-          onChange={setIngestTab}
-          value={ingestTab}
-        />
+        {!record ? <NavigationTabs disabled={actionsDisabled} items={INGEST_TABS} onChange={setIngestTab} value={ingestTab}/> : null}
 
-        {ingestTab === "new" ? (
+        {activeTab === "new" ? (
           <section className="ingest-grid">
             <DatasetUploadCard
               ctaLabel="Importar / actualizar NPS"
@@ -1321,7 +1324,7 @@ export function App() {
           </section>
         ) : null}
 
-        {ingestTab === "history" ? (
+        {activeTab === "history" ? (
           <div className="settings-section-stack">
             <UploadsTable
               activeUploadId={activeUploadId}
@@ -1329,7 +1332,7 @@ export function App() {
               onFilterChange={setHistoryFilter}
               onSelectUpload={(uploadId) => {
                 setActiveUploadId(uploadId);
-                setIngestTab("traceability");
+                setLogRecord("traceability");
               }}
               onDeleteUpload={(upload) => void handleDeleteNpsUpload(upload)}
               uploads={uploads}
@@ -1341,7 +1344,7 @@ export function App() {
           </div>
         ) : null}
 
-        {ingestTab === "traceability" ? (
+        {activeTab === "traceability" ? (
           <div className="traceability-layout">
             <section className="panel">
               <div className="panel-head">
@@ -1425,7 +1428,7 @@ export function App() {
           </div>
         ) : null}
 
-        {ingestTab === "publication" ? (
+        {activeTab === "publication" ? (
           <section className="panel stack-panel publication-panel">
             <div className="panel-head panel-head-inline">
               <div>
@@ -1463,7 +1466,7 @@ export function App() {
             <article className="note-card">
               <p className="muted">
                 La edición se comprime y valida contra el límite de publicación. No incluye
-                configuración administrativa ni telemetría.
+                bases de datos NPS/Helix, configuración administrativa ni telemetría.
               </p>
             </article>
           </section>
@@ -1550,15 +1553,27 @@ export function App() {
   }
 
   const screenId=mainArea==="insights"?insightTab:"admin";
+  const adminSection = mainArea === "logs" || mainArea === "data" ? mainArea : "business";
+  const activeCatalog = mainArea === "ingest" || mainArea === "taxonomy" ? mainArea : settingsTab;
+  function selectBusinessCatalog(value: string) {
+    if (value === "ingest" || value === "taxonomy") {
+      lastBusinessArea.current = value;
+      setMainArea(value);
+    } else {
+      setSettingsTab(value as SettingsTab);
+      lastBusinessArea.current = "business";
+      setMainArea("business");
+    }
+  }
   return (
     <>
       <div className="app-shell">
         <header className="topbar">
-          <div className="brand"><img className="bbva-logo" src="/assets/brand/bbva-bei.png" alt={BRAND.name}/><h1 className="brand-product">NPS Lens</h1></div>
+          <div className="brand"><img className="bbva-logo" src="/assets/brand/bbva-bei.png" alt={BRAND.name}/><h1 className="brand-product">{BRAND.product}</h1></div>
           <div className="bia-brand"><img src={biaLogo} alt={BRAND.initiative}/><span>{BRAND.initiative_credit}<br/>{BRAND.initiative_name}</span></div>
         </header>
         <PrimaryNav disabled={actionsDisabled} items={canAdmin ? PRIMARY_VIEWS : PUBLIC_VIEWS} value={mainArea === "insights" ? insightTab : "admin"} onChange={value=>startTransition(()=>{
-          if(value === "admin") setMainArea(mobile && lastAdminArea.current === "ingest" ? "data" : lastAdminArea.current);
+          if(value === "admin") setMainArea(mobile && lastAdminArea.current === "ingest" ? "business" : lastAdminArea.current);
           else {if(mainArea!=="insights")lastAdminArea.current=mainArea;setMainArea("insights");setInsightTab(value);}
         })}/>
         <main className="workspace">
@@ -1566,7 +1581,6 @@ export function App() {
             <div><span className="section-kicker">Banca de Empresas e Instituciones</span><h2><span className="icon" aria-hidden="true" dangerouslySetInnerHTML={{__html:icons[screenId]||""}}/>{PRIMARY_VIEWS.find(item=>item.id===screenId)?.label}</h2><p>{VIEW_COPY[screenId]}</p></div>
             <div className="report-slot">
               <button aria-label="Generar reporte en PowerPoint" className="button report-action" data-testid="generate-report-button" disabled={actionsDisabled} onClick={()=>void handleDownloadReport()} type="button"><Icon name="presentation"/><span>Descargar informe</span></button>
-              {canAdmin && mainArea!=="insights" ? <button aria-label="Abrir configuración global" className="button secondary" disabled={actionsDisabled} onClick={()=>setSettingsOpen(true)} type="button"><Icon name="settings"/><span>Configuración</span></button> : null}
             </div>
             <div className="data-freshness"><span className={`status-chip${operationalState!=="operativo"?" is-busy":""}`} aria-busy={operationalState!=="operativo"} data-testid="operational-state">{operationalState.toUpperCase()}</span><span className="muted" data-testid="status-copy">{statusCopy}</span></div>
             {renderFilters()}
@@ -1582,13 +1596,56 @@ export function App() {
             </section>
           ) : null}
 
-          {mainArea !== "insights" && canAdmin ? <NavigationTabs items={mobile ? ADMIN_TABS.filter(item => item.id !== "ingest") : ADMIN_TABS} value={mainArea} disabled={actionsDisabled} onChange={value=>{lastAdminArea.current=value;setMainArea(value);}}/> : null}
+          {mainArea !== "insights" && canAdmin ? <NavigationTabs items={ADMIN_TABS} value={adminSection} disabled={actionsDisabled} onChange={value=>{
+            const next = value === "business" ? (mobile && lastBusinessArea.current === "ingest" ? "business" : lastBusinessArea.current) : value;
+            lastAdminArea.current=next;setMainArea(next);
+          }}/> : null}
+          {mainArea !== "insights" && canAdmin && adminSection !== "data" ? (
+            <section className="panel admin-catalog-selector">
+              <div className="panel-head"><h3>{adminSection === "business" ? "Configuración de negocio" : "Logs"}</h3></div>
+              {adminSection === "business" ? <label className="field">Catálogo
+                <select id="admin-business-section" value={activeCatalog} disabled={actionsDisabled} onChange={event=>selectBusinessCatalog(event.target.value)}>
+                  {BUSINESS_CATALOGS.filter(item=>!mobile || item.id!=="ingest").map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
+                </select></label> : <label className="field">Registro<select id="admin-log-section" value={logRecord} disabled={actionsDisabled} onChange={event=>setLogRecord(event.target.value as typeof logRecord)}>{LOG_RECORDS.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}
+            </section>
+          ) : null}
 
           {mainArea === "insights" && config && !dashboardLoading && !dashboardValidating ? renderInsightsArea() : null}
           {canAdmin && mainArea === "taxonomy" && config ? <TaxonomyStudio key={JSON.stringify(taxonomyContext)} context={taxonomyContext} classificationContext={classificationContext} onChange={refreshTaxonomy} disabled={actionsDisabled} /> : null}
-          {!mobile && canAdmin && mainArea === "ingest" && config ? <TaxonomyIngestNotice context={taxonomyContext} revision={latestNpsUpload?.upload_id || ""} onOpen={() => setMainArea("taxonomy")} /> : null}
+          {!mobile && canAdmin && mainArea === "ingest" && config ? <TaxonomyIngestNotice context={taxonomyContext} revision={latestNpsUpload?.upload_id || ""} onOpen={() => selectBusinessCatalog("taxonomy")} /> : null}
           {!mobile && canAdmin && mainArea === "ingest" && config ? renderIngestArea() : null}
           {canAdmin && mainArea === "data" && config ? renderDataArea() : null}
+
+          {canAdmin && config && mainArea === "logs" && logRecord !== "telemetry" ? renderIngestArea(logRecord) : null}
+          {canAdmin && config && (mainArea === "business" || (mainArea === "logs" && logRecord === "telemetry")) ? (
+            <SettingsSheet
+              taxonomyContext={taxonomyContext}
+              classificationContext={classificationContext}
+              localTaxonomy={Boolean(config?.access?.local)}
+              onTaxonomyChange={refreshTaxonomy}
+              actionsDisabled={actionsDisabled}
+              activeTab={mainArea === "logs" ? "telemetry" : settingsTab}
+              downloadsPath={downloadsPath}
+              helixBaseUrl={helixBaseUrl}
+              hierarchySaving={isSavingHierarchy}
+              reportDimensionAnalysis={reportDimensionAnalysis}
+              onReprocess={handleReprocess}
+              minNCross={minNCross}
+              minSimilarity={minSimilarity}
+              maxDaysApart={maxDaysApart}
+              onSaveHierarchy={handleSaveHierarchy}
+              serviceOriginN1Map={config?.service_origin_n1_map || {}}
+              serviceOriginN2Map={config?.service_origin_n2_map || {}}
+              serviceOrigins={config?.service_origins || []}
+              reprocessPending={isMutating}
+              setDownloadsPath={setDownloadsPath}
+              setHelixBaseUrl={setHelixBaseUrl}
+              setReportDimensionAnalysis={setReportDimensionAnalysis}
+              setMinNCross={setMinNCross}
+              setMinSimilarity={setMinSimilarity}
+              setMaxDaysApart={setMaxDaysApart}
+            />
+          ) : null}
 
           {(configLoading || dashboardLoading || datasetLoading || (mainArea === "insights" && dashboardValidating)) && (!dashboard || !config || mainArea === "insights") ? (
             <section className="panel">
@@ -1597,41 +1654,10 @@ export function App() {
           ) : null}
         </section>
       </main>
-      <footer className="footer"><strong>NPS Lens · BBVA</strong><span>Digital Client Experience · Banca de Empresas e Instituciones</span><span>{BRAND.initiative_credit} {BRAND.initiative_name}</span></footer>
+      <footer className="footer"><strong>{BRAND.product} · BBVA</strong><span>Digital Client Experience · Banca de Empresas e Instituciones</span><span>{BRAND.initiative_credit} {BRAND.initiative_name}</span></footer>
       </div>
 
-      {canAdmin ? (
-        <SettingsSheet
-          taxonomyContext={taxonomyContext}
-          classificationContext={classificationContext}
-          localTaxonomy={Boolean(config?.access?.local)}
-          onTaxonomyChange={refreshTaxonomy}
-          actionsDisabled={actionsDisabled}
-          activeTab={settingsTab}
-          downloadsPath={downloadsPath}
-          helixBaseUrl={helixBaseUrl}
-          hierarchySaving={isSavingHierarchy}
-          reportDimensionAnalysis={reportDimensionAnalysis}
-          onReprocess={handleReprocess}
-          minNCross={minNCross}
-          minSimilarity={minSimilarity}
-          maxDaysApart={maxDaysApart}
-          onClose={() => setSettingsOpen(false)}
-          onSaveHierarchy={handleSaveHierarchy}
-          onTabChange={setSettingsTab}
-          open={settingsOpen}
-          serviceOriginN1Map={config?.service_origin_n1_map || {}}
-          serviceOriginN2Map={config?.service_origin_n2_map || {}}
-          serviceOrigins={config?.service_origins || []}
-          reprocessPending={isMutating}
-          setDownloadsPath={setDownloadsPath}
-          setHelixBaseUrl={setHelixBaseUrl}
-          setReportDimensionAnalysis={setReportDimensionAnalysis}
-          setMinNCross={setMinNCross}
-          setMinSimilarity={setMinSimilarity}
-          setMaxDaysApart={setMaxDaysApart}
-        />
-      ) : null}
+
     </>
   );
 }

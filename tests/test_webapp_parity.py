@@ -94,18 +94,18 @@ def test_admin_navigation_and_activity_are_centralized() -> None:
     index = (ROOT / "webapp" / "apps-script" / "Index.html").read_text(encoding="utf-8")
     design = (ROOT / "webapp" / "apps-script" / "DesignSystem.html").read_text(encoding="utf-8")
 
-    assert "['settings','Configuración']" in app
-    assert "['newsletter','Newsletter']" in app
-    assert "['import','Ingesta']" in app
+    assert "['business','Configuración de negocio']" in app
+    assert "['subscribers','Suscripciones']" in app
+    assert "['health','Panel de control']" in app
     assert 'id="primary-nav"' in index
     assert "Adopción" in app
     assert "['evolution','Evolución NPS']" in app
-    assert "contentTabs(settingsViews,view,'settings','Secciones de configuración')" in app
+    assert "admin-business-catalog" in app
     assert 'class="settings-page"' in app
     assert 'class="settings-tabs"' not in app
     assert "activity-metrics" in app
     assert "saveEvolutionNpsSettings" in app
-    assert "Probar newsletter" in app
+    assert "Enviar prueba" in app
     assert "recordActivityEvents" in app
     assert "recordTelemetry" not in app
     assert ".report-action" in design

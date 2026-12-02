@@ -3,16 +3,16 @@
   'use strict';
   let publication = JSON.parse(document.getElementById('publication-data').textContent || '{}');
   const viewer = JSON.parse(document.getElementById('viewer-data').textContent || '{}');
+  if(viewer.causalMethodLocked){viewer.isAdmin=false;delete viewer.adminContext;}
   let staticViews = publication.static_views || {};
   let defaultView = staticViews.default || {score_channel:'Web',nps_group:'Detractores'};
   let dashboard = publication.screens?.dashboard || {};
   let comments = publication.screens?.comments || {};
   let linking = publication.screens?.linking || {};
-  let datasets = publication.screens?.data || {};
   const $ = id => document.getElementById(id);
   const mobileViewport=typeof window.matchMedia==='function'?window.matchMedia('(max-width:780px)'):null;
   const isMobile=()=>Boolean(mobileViewport?.matches);
-  let lastAdminRoute='data';
+  let lastAdminRoute='health';
   const rows = value => Array.isArray(value) ? value : [];
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
   const label = value => String(value ?? '').replace(/_/g, ' ').replace(/(^|\s)\p{L}/gu, char => char.toLocaleUpperCase());
@@ -27,6 +27,7 @@
   function updateReportLink(value) {
     const reportUrl=safePresentationUrl(value),reportLink=$('report-link');
     viewer.reportUrl=reportUrl;
+    if(!reportLink)return;
     if(reportUrl)reportLink.href=reportUrl;
     else reportLink.removeAttribute('href');
     reportLink.hidden=!reportUrl;
@@ -34,12 +35,11 @@
   const summaryViews = [['period-aggregates','Evolución'],['daily','NPS vs detractores'],['volume-mix','Cómo y cuándo lo dicen'],['cohorts','Comparativas cruzadas']];
   const npsViews = [['topics','Qué dicen los clientes'],['gaps','Brechas NPS']];
   const fallbackLinkingViews = [['situation','Situación del periodo'],['entity-summary','Resumen de evidencia'],['scenarios','Análisis de escenarios de evidencia']];
-  const settingsViews = [['evolution','Evolución NPS'],['telemetry','Telemetría'],['adoption','Adopción'],['publication','Publicación']];
+  const settingsViews = [['evolution','Evolución NPS'],['publication','Publicación']];
   let linkingViews = rows(linking.navigation).length ? rows(linking.navigation).map(item => [item.id, item.label]) : fallbackLinkingViews;
   const insightSections = [...(viewer.evolutionNpsVisible===false?[]:[['summary','Evolución NPS']]),['nps-analysis','Comentarios'],['linking','Evidencia Helix ↔ VoC']];
   const areas = [
-    {id:'insights',sections:insightSections},
-    {id:'data',label:'Datos',sections:[['nps','NPS'],['helix','Helix']]}
+    {id:'insights',sections:insightSections}
   ];
   const state = {area:'insights',section:'summary',view:'period-aggregates',scenarioIndex:0,evidenceTopic:'',journeyTopic:'',scenarioDetail:'helix',evidenceView:'table',adminRoute:'',settingsView:'evolution',scoreChannel:'Web',npsGroup:'Detractores',gapDimension:'Palanca',started:performance.now()};
   const scopeCatalog = rows(viewer.publicationCatalog);
@@ -79,8 +79,8 @@
     finally{geographyLoading=false;render();}
   }
 
-  const ADMIN_VIEWS = [['import','Ingesta'],['data','Datos'],['newsletter','Newsletter'],['settings','Configuración']];
-  const VIEW_COPY = {summary:'Sigue la evolución del NPS y la composición de las opiniones de tus clientes.', 'nps-analysis':'Entiende qué dicen los clientes y dónde se concentran las brechas de experiencia.', linking:'Explora la evidencia que conecta los comentarios de los clientes con las incidencias de Helix.',admin:'Gestiona las ediciones publicadas, los datos y la configuración de NPS Lens.',data:'Consulta los datos del ámbito publicado.'};
+  const ADMIN_VIEWS = [['health','Panel de control'],['usage','Adopción'],['usage-analysis','Analítica'],['subscribers','Suscripciones'],['business','Configuración de negocio'],['logs','Logs']];
+  const VIEW_COPY = {summary:'Sigue la evolución del NPS y la composición de las opiniones de tus clientes.', 'nps-analysis':'Entiende qué dicen los clientes y dónde se concentran las brechas de experiencia.', linking:'Explora la evidencia que conecta los comentarios de los clientes con las incidencias de Helix.',admin:'Gestiona las publicaciones, la adopción y la configuración de EDC NPS Lens.'};
   let disposeScreenFilters=()=>{};
   let disposeTopicFilters=[];
   let pendingTopicFilters=[];
@@ -88,7 +88,6 @@
   const fixedField = (key,label,value) => ({key,label,fixed:true,always:true,options:[{value:String(value||'—'),label:String(value||'—')}]});
   const sessionId = Array.from(window.crypto.getRandomValues(new Uint8Array(16)),byte=>byte.toString(16).padStart(2,'0')).join('');
   const activityQueue = [];
-  const datasetCache = {};
   let activityTimer = 0;
   let activityCache = {key:'',report:null};
   let telemetryReady = !viewer.shellDeferred;
@@ -131,7 +130,6 @@
     state.npsGroup=keep(state.npsGroup,comments.controls?.groups,initial.group);
     state.gapDimension=keep(state.gapDimension,comments.controls?.dimensions,initial.dimension);
     linking=publication.screens?.linking||{};
-    datasets=publication.screens?.data||{};
     linkingViews=rows(linking.navigation).length?rows(linking.navigation).map(item=>[item.id,item.label]):fallbackLinkingViews;
     PUBLIC_VIEW_REGISTRY.linking=linkingViews;
   }
@@ -207,7 +205,7 @@
     }});
   }
   function hero(title, copy, options={}) {
-    const pills=options.pills===false?[]:rows(options.pills||dashboard.context_pills);
+    const pills=state.adminRoute||options.pills===false?[]:rows(options.pills||dashboard.context_pills);
     return `<section class="panel context-card"><div class="panel-head"><div>${options.eyebrow?`<p class="eyebrow">${esc(options.eyebrow)}</p>`:''}<h2>${esc(title)}</h2><p class="muted">${esc(copy || 'Información consolidada con las mismas reglas de negocio de NPS Lens local.')}</p></div></div>${pills.length?`<div class="pills">${pills.map(value=>`<span class="pill">${esc(value)}</span>`).join('')}</div>`:''}${options.body||''}</section>`;
   }
   function contentTabs(items, active=state.view, dataAttribute='detail', ariaLabel='Detalle de pantalla') {
@@ -302,39 +300,29 @@
     if (view === 'scenarios') return context+`<section class="linking-stack">${heading('',linking.scenarios?.title||'Escenarios de evidencia',linking.scenarios?.subtitle)}<div class="scenario-workspace">${scenarioWorkspace(linking.scenarios?.cards)}</div></section>`;
     return context;
   }
-  function data(view) {
-    const source = datasets[view] || {};
-    const cacheKey=view;
-    if(source.deferred&&!datasetCache[cacheKey])setTimeout(()=>loadStaticDataset(view,cacheKey),0);
-    const visible=datasetCache[cacheKey]||source;
-    const title=view==='nps'?'Base NPS':'Base Helix';
-    return hero(title,'Vista tabular del mismo dataset persistido que soporta el análisis local.',{eyebrow:'Datos',filters:view==='nps'})+`<section class="panel stack-panel"><div class="table-meta"><span>Filas: <strong>${esc(format(visible.total_rows??rows(visible.rows).length))}</strong></span><span>Columnas: <strong>${esc(rows(visible.columns).length)}</strong></span></div>${visible.error?`<p class="error">${esc(visible.error)}</p>`:source.deferred&&!datasetCache[cacheKey]?'<div class="status">Cargando datos del ámbito…</div>':table(visible.rows,500,rows(visible.columns))}</section>`;
-  }
-  async function loadStaticDataset(view,cacheKey){const scopeKey=publication.scope?.key||viewer.scopeKey;const active=()=>state.area==='data'&&state.section===view&&(publication.scope?.key||viewer.scopeKey)===scopeKey;try{datasetCache[cacheKey]=await rpc('getPublishedDataset',[view,scopeKey]);if(active())render();}catch(error){datasetCache[cacheKey]={rows:[],columns:[],total_rows:0,error:error.message};if(active())render();}}
-  function localPublishedDataset(kind){
-    const source=publication.snapshots?.data?.datasets?.[kind];
-    if(!source)return {dataset_kind:kind,total_rows:0,columns:[],rows:[]};
-    const page=source.page;
-    return {dataset_kind:kind,total_rows:page?.total_rows||0,columns:source.columns||[],rows:page?.rows||[]};
-  }
-  const localActivity = {generatedAt:new Date().toISOString(),periodDays:30,summary:{events:18,performanceVersion:'2.3',performanceEvents:18,historicalEvents:0,users:4,sessions:6,errors:0,serverP95Ms:184,renderP95Ms:9},users:[{email:'administrador@bbva.com',events:9},{email:'usuario@bbva.com',events:5}],actions:[{name:'view',events:13},{name:'app_enter',events:4},{name:'download_diagnostic',events:1}],screens:[{name:'insights',events:12},{name:'data',events:4},{name:'settings',events:2}],slowCalls:[{operation:'getActivityReport',duration_ms:184,status:'ok'}],events:[]};
+  // Local preview does not represent actual production usage.
+  const localActivity={generatedAt:new Date().toISOString(),periodDays:30,summary:{events:0,performanceVersion:'local',performanceEvents:0,historicalEvents:0,users:0,sessions:0,errors:0,serverP95Ms:0,renderP95Ms:0},users:[],actions:[],screens:[],slowCalls:[],events:[]};
   function rpc(name, args = []) {
     const callStarted = performance.now();
     return new Promise((resolve,reject) => {
       if (viewer.local) {
         if (name === 'getActivityReport') return resolve(localActivity);
         if (name === 'recordActivityEvents') return resolve({accepted:args[0]?.length || 0});
-        if (name === 'getPublishedDataset') return resolve(localPublishedDataset(args[0]));
-        if (name === 'getNewsletterWorkspace') return resolve({subject:`NPS e incidencias relacionadas - ${publication.scope?.label||'Edición local'}`,scope:publication.scope||{key:'local'},activeCount:1,presentationUrl:viewer.reportUrl || '',recipients:[{email:'direccion@bbva.com',active:true},{email:'seguimiento@bbva.com',active:false}],sender:{ready:true,name:'NPS Lens',effective:'nps-lens.group@bbva.com'}});
+        if (name === 'getUsageAnalytics') return resolve({generatedAt:new Date().toISOString(),kpis:{},weekOverWeek:{},tracking:{rowsAnalyzed:0},adoptionUsers:[],dailyTrend:[],adoptionTrend:[]});
+        if (name === 'getNewsletterAudit') return resolve({ready:false,rows:[],totalAccepted:0});
+        if (name === 'getAdminConsole') return resolve({version:'local',publications:0,audiences:0,reports:0,folderConfigured:false,latest:[],access:{ready:false}});
+        if (name === 'getNewsletterWorkspace') return resolve({subject:`NPS e incidencias relacionadas - ${publication.scope?.label||'Edición local'}`,scope:publication.scope||{key:'local'},activeCount:0,presentationUrl:viewer.reportUrl || '',recipients:[],sender:{ready:false,name:'EDC NPS Lens',effective:'nps-lens.group@bbva.com'}});
         if (name === 'getPublicationSettings') return resolve({id:'local-preview',name:'Vista previa local',url:''});
         if (name === 'getEvolutionNpsSettings') return resolve({visible:viewer.evolutionNpsVisible!==false});
         if (name === 'saveEvolutionNpsSettings') return resolve({visible:args[0]!==false,reportUrl:viewer.reportUrl||''});
         if (name === 'saveNewsletterRecipient' || name === 'savePublicationFolder' || name === 'selectPublicationScope') return resolve({visible:true});
-        if (name === 'testNewsletter') return resolve({sent:1});
-        if (name === 'sendNewsletter') return resolve({sent:1});
+        if (name === 'testNewsletter') return reject(Error('Los envíos están deshabilitados en la vista previa local.'));
+        if (name === 'sendNewsletter') return reject(Error('Los envíos están deshabilitados en la vista previa local.'));
         return resolve({});
       }
-      google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[name](...args);
+      const publicCall=['getPublishedShell','recordActivityEvents'].includes(name);
+      if(!publicCall&&(!viewer.isAdmin||viewer.causalMethodLocked||!viewer.adminContext)){reject(Error('Acceso administrativo no disponible.'));return;}
+      google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[name](...args,...(publicCall?[]:[viewer.adminContext]));
     }).then(value => {
       if(name !== 'recordActivityEvents') queueActivity('server_call',name,'ok',performance.now()-callStarted);
       return value;
@@ -344,7 +332,7 @@
     });
   }
   function uploadRpc(name,args=[]) {
-    return new Promise((resolve,reject) => google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[name](...args));
+    return new Promise((resolve,reject) => google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[name](...args,viewer.adminContext));
   }
   function bytesToBase64(bytes) {
     let binary=''; const block=0x8000;
@@ -383,13 +371,13 @@
   }
   async function downloadActivityReport() {
     const report = await loadActivityReport();
-    const payload = {schema_version:'2.1',app:{name:'NPS Lens WebApp',version:document.body.dataset.appVersion,runtime:'Google Apps Script'},privacy:{authenticated_users_recorded:true,customer_data_recorded:false,filter_values_recorded:false},report};
+    const payload = {schema_version:'2.1',app:{name:'EDC NPS Lens WebApp',version:document.body.dataset.appVersion,runtime:'Google Apps Script'},privacy:{authenticated_users_recorded:true,customer_data_recorded:false,filter_values_recorded:false},report};
     const stamp = new Date().toISOString().replace(/\D/g,'').slice(0,14);
     downloadJson(`nps-lens-webapp-diagnostico-${stamp}.json`,JSON.stringify(payload));
   }
   function queueActivity(name, detail = '', status = 'ok', durationMs = 0) {
     if(!telemetryReady)return;
-    const administrativeView = state.adminRoute === 'settings' ? state.settingsView : state.adminRoute;
+    const administrativeView = state.adminRoute === 'business' ? state.settingsView : state.adminRoute==='logs'?logRecord:state.adminRoute;
     activityQueue.push({occurredAt:new Date().toISOString(),sessionId,name,area:state.adminRoute || state.area,section:state.adminRoute ? administrativeView : state.section,view:state.adminRoute ? administrativeView : state.view,durationMs:Math.max(0,Math.round(durationMs)),status,detail});
     clearTimeout(activityTimer);
     if (activityQueue.length >= 8) flushActivity(); else activityTimer = setTimeout(flushActivity,1800);
@@ -400,9 +388,8 @@
     const batch = activityQueue.splice(0,50);
     rpc('recordActivityEvents',[batch]).catch(() => {});
   }
-  function renderActivity(report, adoption) {
-    if (adoption) return `<div class="grid"><div class="metric-grid metric-grid-3 activity-metrics">${metric('Usuarios únicos',report.summary.users)}${metric('Sesiones',report.summary.sessions)}${metric('Acciones registradas',report.summary.events)}</div><article class="card half"><h3>Actividad por usuario</h3>${table(report.users,100)}</article><article class="card half"><h3>Acciones más utilizadas</h3>${table(report.actions,100)}</article><article class="card wide"><h3>Última actividad</h3>${table(report.events,250)}</article></div>`;
-    return `<div class="grid"><div class="metric-grid metric-grid-5 activity-metrics">${metric(`Eventos ${report.summary.performanceVersion}.x`,report.summary.performanceEvents)}${metric('Histórico conservado',report.summary.historicalEvents)}${metric('Errores',report.summary.errors)}${metric('P95 servidor',`${format(report.summary.serverP95Ms)} ms`)}${metric('P95 render',`${format(report.summary.renderP95Ms)} ms`)}</div><article class="card wide"><h3>Llamadas más lentas</h3>${table(report.slowCalls,100)}</article><article class="card half"><h3>Áreas más consultadas</h3>${table(report.screens,100)}</article><article class="card half"><h3>Operaciones más utilizadas</h3>${table(report.actions,100)}</article></div>`;
+  function renderActivity(report) {
+    return `<div class="grid"><div class="metric-grid metric-grid-5 activity-metrics">${metric(`Eventos ${report.summary.performanceVersion}.x`,report.summary.performanceEvents)}${metric('Histórico conservado',report.summary.historicalEvents)}${metric('Errores',report.summary.errors)}${metric('P95 servidor',`${format(report.summary.serverP95Ms)} ms`)}${metric('P95 render',`${format(report.summary.renderP95Ms)} ms`)}</div><article class="card wide"><h3>Llamadas más lentas</h3>${table(report.slowCalls,100)}</article><article class="card half"><h3>Áreas más consultadas</h3>${table(report.screens,100)}</article><article class="card half"><h3>Operaciones más utilizadas</h3>${table(report.actions,100)}</article><article class="card wide"><h3>Registro de actividad</h3>${table(report.events,250)}</article></div>`;
   }
   async function loadActivityReport(force = false) {
     const request = {days:Number($('activity-days')?.value || 30),email:$('activity-email')?.value || ''};
@@ -428,7 +415,7 @@
     }catch(error){if(status.isConnected)status.textContent=error.message;}
   }
   function settings(view) {
-    const tabs = contentTabs(settingsViews,view,'settings','Secciones de configuración');
+    const tabs = view==='telemetry'?'':`<label class="field admin-catalog-selector">Catálogo<select id="admin-business-catalog">${settingsViews.map(([id,name])=>`<option value="${id}" ${id===view?'selected':''}>${esc(name)}</option>`).join('')}</select></label>`;
     let title;
     let copy;
     let body;
@@ -438,35 +425,249 @@
       copy = 'Control global de visibilidad para todos los ámbitos y usuarios de la WebApp y sus presentaciones.';
       body = '<article class="panel stack-panel"><div class="toggle-row"><div><h3>Mostrar Evolución NPS</h3><p class="muted">Encendido: muestra los indicadores NPS. Apagado: los oculta en la WebApp y newsletter y abre la presentación sin las diapositivas 2 y 3.</p></div><label class="switch"><input id="evolution-visible" type="checkbox" aria-label="Mostrar Evolución NPS" disabled><span aria-hidden="true"></span></label></div><button id="evolution-save" class="button" disabled>Guardar visibilidad global</button><p id="evolution-status" class="status">Consultando la visibilidad guardada…</p></article>';
     } else if(view==='publication'){
-      setTimeout(async()=>{try{const folder=await rpc('getPublicationSettings');$('publication-folder').value=folder.id||'';if(folder.url){$('publication-folder-open').href=folder.url;$('publication-folder-open').hidden=false;}}catch(error){$('publication-folder-status').textContent=error.message;}},0);
+      setTimeout(async()=>{const input=$('publication-folder'),status=$('publication-folder-status');if(!input)return;try{const folder=await rpc('getPublicationSettings');if(!input.isConnected)return;input.value=folder.id||'';if(folder.url){$('publication-folder-open').href=folder.url;$('publication-folder-open').hidden=false;}}catch(error){if(status.isConnected)status.textContent=error.message;}},0);
       title = 'Publicación';
       copy = 'Define la carpeta de Drive donde se guardan el PPTX importado y la presentación nativa utilizada por la newsletter.';
       body = '<article class="panel stack-panel"><div class="admin-form"><label class="field">ID o enlace de carpeta<input id="publication-folder" placeholder="ID o enlace de Google Drive"></label><button id="publication-folder-save" class="button secondary">Guardar y validar</button><a id="publication-folder-open" class="button ghost" target="_blank" hidden>Abrir carpeta</a></div><p id="publication-folder-status" class="status">La siguiente importación utilizará esta carpeta.</p></article>';
     } else {
-      setTimeout(async () => { try { const report = await loadActivityReport(); if($('activity-body')) $('activity-body').innerHTML = renderActivity(report,view === 'adoption'); } catch (error) { if($('activity-body')) $('activity-body').innerHTML = `<p class="error">${esc(error.message)}</p>`; } },0);
-      title = view === 'adoption' ? 'Adopción y uso' : 'Telemetría de experiencia';
-      copy = view === 'adoption' ? 'Conoce quién utiliza NPS Lens y qué recorridos realiza para orientar la evolución del producto.' : 'Tiempos, errores y recorridos preparados para que CODEX identifique cuellos de botella sin exponer datos de cliente.';
+      setTimeout(async()=>{const target=$('activity-body');if(!target)return;try{const report=await loadActivityReport();if(target.isConnected)target.innerHTML=renderActivity(report);}catch(error){if(target.isConnected)target.textContent=error.message;}},0);
+      title = 'Telemetría de experiencia';
+      copy = 'Tiempos, errores y recorridos para identificar cuellos de botella sin incluir el contenido de las opiniones de clientes.';
       body = '<article class="panel stack-panel"><div class="admin-form"><label class="field">Periodo<select id="activity-days"><option value="7">7 días</option><option value="30" selected>30 días</option><option value="90">90 días</option><option value="365">12 meses</option></select></label><label class="field">Usuario (opcional)<input id="activity-email" type="email" placeholder="usuario@bbva.com"></label><button id="activity-refresh" class="button secondary">Actualizar</button></div><div id="activity-body" class="status">Preparando lectura…</div><div class="toolbar"><button id="activity-download" class="button">Descargar diagnóstico JSON</button><span id="activity-status" class="status"></span></div></article>';
     }
-    return `<div class="settings-page">${hero(title,copy)}${tabs}${body}</div>`;
+    return `<div class="settings-page">${tabs}${hero(title,copy)}${body}</div>`;
   }
+  const UI={escape:esc,formatNumber:format,formatDate:value=>value?new Date(value).toLocaleString('es-ES'):'—',empty:(title,copy)=>`<div class="empty-state"><strong>${esc(title)}</strong><p>${esc(copy)}</p></div>`};
+  const adminPageSize = 10;
+  let adoptionFilters = { query: '' }, adoptionCohort = 'dau', adoptionPage = 0, renderedAdoptionTrend;
+  const usageDateLabel = day => new Intl.DateTimeFormat('es-ES',{dateStyle:'medium',timeZone:'UTC'}).format(new Date(day+'T00:00:00Z'));
+  const usageFmt = (value, digits) => Number(value).toLocaleString('es-ES',{maximumFractionDigits:digits});
+  const usageViewLabel = value => ([...insightSections,...ADMIN_VIEWS,...summaryViews,...npsViews,...linkingViews,...settingsViews].find(item=>item[0]===value)||[value,value||'—'])[1];
+  const usageActionLabel = value => ({navigation:'Apertura de sección',admin_navigation:'Navegación de administración',settings_tab_selected:'Navegación de administración',trend_chart_selected:'Filtro de gráfico',insights_section_selected:'Filtro de lectura',presentation_open:'Abrir presentación',issues_layout_selected:'Vista de incidencias'})[value] || String(value || '').replaceAll('_',' ');
+    const usageMetric=card=>`<article class="metric-card ${card.accent?"accent":""}"><div class="metric-label">${UI.escape(card.label)}</div><div class="metric-value ${UI.escape(card.valueClass||"")}">${UI.escape(card.value)} <small>${UI.escape(card.suffix||"")}</small></div><div class="metric-foot ${UI.escape(card.footClass||"")}">${UI.escape(card.foot||"")}</div></article>`;
+    const usageMetrics=cards=>(cards||[]).map(usageMetric).join("");
+
+    function adminDataTable(columns,rows){
+      return '<div class="table-wrap"><table><thead><tr>'+columns.map(x=>'<th scope="col">'+UI.escape(x)+'</th>').join("")+
+        '</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map((x,i)=>'<td data-label="'+UI.escape(columns[i])+'">'+UI.escape(String(x??""))+'</td>').join("")+
+          '</tr>').join("")+'</tbody></table></div>';
+    }
+
+    function renderAdminPagination(id,count,page,onPage,pageSize=adminPageSize){
+      const target=$(id), pages=Math.max(1,Math.ceil(count/pageSize));
+      const current=Math.min(page,pages-1);
+      target.innerHTML=pages>1?`<button class="button" type="button" data-step="-1" ${current?"":"disabled"}>Anterior</button>
+        <span>${current+1} / ${pages}</span><button class="button" type="button" data-step="1" ${current+1<pages?"":"disabled"}>Siguiente</button>`:"";
+      target.onclick=event=>{
+        const step=event.target.dataset.step;
+        if(!step)return;
+        onPage(current+Number(step));
+        (target.querySelector(`[data-step="${step}"]:not(:disabled)`)||target.querySelector("button:not(:disabled)"))?.focus();
+      };
+      return current;
+    }
+
+
+    function renderAdminActivity(target,days,label,primary,heading="Actividad diaria"){
+      const root=$(target);
+      if(!days.length){root.innerHTML=UI.empty("Sin actividad diaria","");return}
+      const max=Math.max(1,...days.map(primary));
+      const months=new Map();
+      for(const day of days){const key=day.date.slice(0,7);months.set(key,(months.get(key)||0)+1)}
+      const monthFormat=new Intl.DateTimeFormat("es-ES",{month:"long",year:"numeric",timeZone:"UTC"});
+      const control=(step,caption)=>`<button type="button" class="button activity-control" data-step="${step}" aria-label="${caption}">${step<0?"‹":"›"}</button>`;
+      root.innerHTML=`<section class="activity-timeline"><div class="activity-heading"><div><strong>${UI.escape(heading)}</strong>
+        <p class="activity-range small muted" aria-live="polite"></p></div><button type="button" class="button" data-step="end">Últimos días</button></div>
+        <div class="activity-navigation">${control(-1,"Ver días anteriores")}<ul class="activity-chart" tabindex="0" aria-label="${UI.escape(label)}">${days.map((day,i)=>{
+          const month=day.date.slice(0,7), value=primary(day);
+          const description=`${usageDateLabel(day.date)} · ${UI.formatNumber(value)} ${label.toLocaleLowerCase("es-ES")}`;
+          return `<li class="activity-column" data-date="${day.date}" aria-label="${UI.escape(description)}" title="${UI.escape(description)}"><span>${UI.formatNumber(value)}</span>
+            <div class="activity-bars"><i style="height:${100*value/max}%"></i></div>
+            <time datetime="${day.date}">${day.date.slice(8)}</time>${days[i-1]?.date.slice(0,7)!==month?`<span class="activity-month" style="--days:${months.get(month)}">${UI.escape(monthFormat.format(new Date(month+"-01T00:00:00Z")))}</span>`:""}</li>`;
+        }).join("")}</ul>${control(1,"Ver días siguientes")}</div></section>`;
+      const chart=root.querySelector(".activity-chart"), range=root.querySelector(".activity-range");
+      const earlier=root.querySelector('[data-step="-1"]'), later=root.querySelector('[data-step="1"]'), latest=root.querySelector('[data-step="end"]');
+      const step=()=>chart.children[1]?.offsetLeft-chart.children[0].offsetLeft||chart.children[0].offsetWidth||1;
+      const update=()=>{
+        const left=chart.scrollLeft, width=step();
+        earlier.disabled=left<=1;later.disabled=latest.disabled=left+chart.clientWidth>=chart.scrollWidth-1;
+        const first=Math.min(days.length-1,Math.floor((left+1)/width));
+        const last=Math.min(days.length-1,Math.max(first,Math.ceil((left+chart.clientWidth-1)/width)-1));
+        const text=`${usageDateLabel(days[first].date)} – ${usageDateLabel(days[last].date)}`;
+        if(range.textContent!==text)range.textContent=text;
+      };
+      const navigate=direction=>{
+        const page=step()*Math.max(1,Math.floor(chart.clientWidth/step())-1);
+        chart.scrollLeft=direction==="end"?chart.scrollWidth:direction==="start"?0:chart.scrollLeft+direction*page;
+        update();
+      };
+      [earlier,later,latest].forEach(button=>button.onclick=()=>navigate(button===latest?"end":Number(button.dataset.step)));
+      chart.onkeydown=event=>{
+        const direction={ArrowLeft:-1,ArrowRight:1,PageUp:-1,PageDown:1,Home:"start",End:"end"}[event.key];
+        if(direction!==undefined){event.preventDefault();navigate(direction)}
+      };
+      chart.addEventListener("scroll",update,{passive:true});
+      navigate("end");
+    }
+
+
+    function renderAdminAdoption(usage){
+      if(!usage)return;
+
+      const trend=usage.adoptionTrend||usage.dailyTrend||[], asOf=Date.parse(usage.generatedAt);
+      const query=adoptionFilters.query.trim().toLowerCase();
+      const candidates=(usage.adoptionUsers||[]).filter(row=>row.email.includes(query));
+      const since=(row,days)=>Date.parse(row.lastSeenAt)>=asOf-days*86400000;
+      const recent=candidates.filter(row=>since(row,30)).map(row=>({...row,sessions:row.recentSessions,events:row.recentEvents}));
+      const cohorts=[
+        {key:"dau",label:"DAU",hint:"Usuarios · 24 horas",rows:recent.filter(row=>since(row,1))},
+        {key:"wau",label:"WAU",hint:"Usuarios · 7 días",rows:recent.filter(row=>since(row,7))},
+        {key:"mau",label:"MAU",hint:"Usuarios · 30 días",rows:recent},
+        {key:"returning",label:"Recurrentes",hint:"Más de una sesión · 30 días",rows:recent.filter(row=>row.sessions>1)},
+        {key:"total",label:"Total usuarios",hint:"Usuarios · registros retenidos",rows:candidates}
+      ];
+      const selected=cohorts.find(item=>item.key===adoptionCohort)||cohorts[0], matched=selected.rows;
+      if(trend!==renderedAdoptionTrend || !$("admin-adoption-chart").firstChild){
+        renderAdminActivity("admin-adoption-chart",trend,"Usuarios",day=>day.users||0,"Usuarios por día");
+        renderedAdoptionTrend=trend;
+      }
+      const metrics=$("admin-adoption-metrics");
+      metrics.innerHTML=cohorts.map(item=>`<button type="button" class="metric" data-cohort="${item.key}" aria-pressed="${item===selected}"><span>${item.label}</span><strong>${UI.formatNumber(item.rows.length)}</strong><small>${item.hint}</small></button>`).join("");
+      metrics.onclick=event=>{
+        const key=event.target.closest("[data-cohort]")?.dataset.cohort;
+        if(key&&key!==adoptionCohort){adoptionCohort=key;adoptionPage=0;renderAdminAdoption(usage);metrics.querySelector(`[data-cohort="${key}"]`)?.focus()}
+      };
+      const coverage=usage.tracking||{};
+      const sessions=matched.reduce((sum,row)=>sum+row.sessions,0),events=matched.reduce((sum,row)=>sum+row.events,0);
+      const scoped=["dau","wau"].includes(selected.key)?" · sesiones y eventos de 30 días":"";
+      $("admin-adoption-summary").textContent=`${selected.label} · ${UI.formatNumber(matched.length)} usuarios · ${UI.formatNumber(sessions)} sesiones · ${UI.formatNumber(events)} eventos${scoped}${coverage.truncated?` · Cobertura parcial desde ${UI.formatDate(coverage.coverageStart)}`:""}${coverage.excludedAnonymous?` · ${UI.formatNumber(coverage.excludedAnonymous)} eventos sin identidad excluidos`:''}${coverage.excludedInvalid?` · ${UI.formatNumber(coverage.excludedInvalid)} eventos inválidos excluidos`:''}`;
+      adoptionPage=renderAdminPagination("admin-adoption-pagination",matched.length,adoptionPage,page=>{adoptionPage=page;renderAdminAdoption(usage)});
+      $("admin-adoption-rows").innerHTML=adminDataTable(["Usuario","Último acceso","Sesiones registradas","Eventos registrados","Primer acceso"],
+        matched.slice(adoptionPage*adminPageSize,(adoptionPage+1)*adminPageSize).map(row=>[row.email,UI.formatDate(row.lastSeenAt),row.sessions,row.events,UI.formatDate(row.firstSeenAt)]));
+
+    }
+
+    function usageDelta(value){if(value===null)return{value:"Nuevo",tone:"delta-up"};if(!Number.isFinite(value))return{value:"—",tone:""};return{value:`${value>0?"+":""}${usageFmt(value,1)}%`,tone:value>0?"delta-up":value<0?"delta-down":""}}
+
+    function renderAdminUsage(usage){const k=usage.kpis||{},wow=usage.weekOverWeek||{},topView=(usage.topViews||[])[0],usersDelta=usageDelta(wow.usersChangePct),sessionsDelta=usageDelta(wow.sessionsChangePct);$("admin-usage-kpis").innerHTML=usageMetrics([{label:"Usuarios hoy",value:UI.formatNumber(k.usersToday||0),foot:`${UI.formatNumber(k.sessionsToday||0)} sesiones`,accent:true},{label:"Usuarios este mes",value:UI.formatNumber(k.usersMonth||0),foot:`${UI.formatNumber(k.sessionsMonth||0)} sesiones`},{label:"Usuarios este año",value:UI.formatNumber(k.usersYear||0),foot:`${UI.formatNumber(k.sessionsYear||0)} sesiones`},{label:"Interacciones hoy",value:UI.formatNumber(k.eventsToday||0),foot:"Aperturas, vistas, acciones y errores"},{label:"Incidencias este mes",value:UI.formatNumber(k.errorsMonth||0),foot:"Errores de experiencia",valueClass:k.errorsMonth?"delta-down":"delta-up"}]);$("usage-wow-users").textContent=usersDelta.value;$("usage-wow-users").className=usersDelta.tone;$("usage-wow-users-copy").textContent=`${UI.formatNumber(wow.users)} esta semana vs. ${UI.formatNumber(wow.previousUsers)} en el mismo tramo anterior`;$("usage-wow-sessions").textContent=sessionsDelta.value;$("usage-wow-sessions").className=sessionsDelta.tone;$("usage-wow-sessions-copy").textContent=`${UI.formatNumber(wow.sessions)} sesiones vs. ${UI.formatNumber(wow.previousSessions)}`;$("usage-favorite-view").textContent=topView?usageViewLabel(topView.key):"Sin datos";$("usage-favorite-view-copy").textContent=topView?`${UI.formatNumber(topView.count)} visitas registradas este año`:"Sin actividad medida";renderUsageTrend(usage.dailyTrend||[]);renderUsageRanking("admin-usage-views",usage.topViews||[],usageViewLabel);renderUsageRanking("admin-usage-actions",usage.topActions||[],usageActionLabel);renderUsageRanking("admin-usage-devices",usage.devices||[],value=>({DESKTOP:"Ordenador",MOBILE:"Móvil",TABLET:"Tablet",UNKNOWN:"Sin identificar"})[value]||value);renderUsagePeople("admin-most-active",usage.mostActive||[]);renderUsagePeople("admin-least-active",usage.leastActive||[]);const tracking=usage.tracking||{},start=tracking.coverageStart?UI.formatDate(tracking.coverageStart):"sin actividad";$("usage-coverage").textContent=`Desde ${start} · ${UI.formatNumber(tracking.rowsAnalyzed||0)} eventos${tracking.truncated?" · lectura limitada":""}${tracking.excludedAnonymous?` · ${UI.formatNumber(tracking.excludedAnonymous)} sin identidad excluidos`:""}${tracking.excludedInvalid?` · ${UI.formatNumber(tracking.excludedInvalid)} inválidos excluidos`:""}`}
+    function renderUsageTrend(rows,target="admin-usage-trend"){if(!rows.length){$(target).innerHTML=UI.empty("Sin telemetría","La actividad aparecerá tras los primeros accesos.");return}const max=Math.max(1,...rows.map(row=>Math.max(row.users||0,row.sessions||0)));$(target).innerHTML=`<div class="usage-trend-legend"><span><i class="users"></i>Usuarios</span><span><i class="sessions"></i>Sesiones</span></div><div class="usage-trend-bars">${rows.map(row=>`<article class="usage-trend-day" title="${UI.escape(`${row.date}: ${row.users} usuarios, ${row.sessions} sesiones, ${row.events} interacciones`)}"><div><i class="users" style="height:${Math.max(row.users?8:0,(row.users||0)/max*100)}%"></i><i class="sessions" style="height:${Math.max(row.sessions?8:0,(row.sessions||0)/max*100)}%"></i></div><strong>${UI.formatNumber(row.users)}</strong><span>${UI.escape(new Intl.DateTimeFormat("es-ES",{day:"2-digit",month:"short"}).format(new Date(`${row.date}T12:00:00`)))}</span></article>`).join("")}</div>`}
+    function renderUsageRanking(id,rows,labeler){if(!rows.length){$(id).innerHTML=UI.empty("Sin actividad","Aún no hay eventos suficientes para ordenar.");return}const max=Math.max(...rows.map(row=>row.count),1),total=rows.reduce((sum,row)=>sum+row.count,0);$(id).innerHTML=rows.slice(0,8).map((row,index)=>`<article class="usage-rank-row"><span>${index+1}</span><div><strong>${UI.escape(labeler(row.key))}</strong><i><b style="width:${row.count/max*100}%"></b></i></div><em>${UI.formatNumber(row.count)}<small>${total?` · ${usageFmt(row.count/total*100,0)}%`:""}</small></em></article>`).join("")}
+    function renderUsagePeople(id,rows){if(!rows.length){$(id).innerHTML=UI.empty("Sin usuarios medidos","La clasificación aparecerá con los primeros accesos.");return}$(id).innerHTML=`<table class="admin-table"><thead><tr><th>Usuario</th><th>Días</th><th>Sesiones</th><th>Vistas</th><th>Último uso</th></tr></thead><tbody>${rows.map(row=>`<tr><td>${UI.escape(row.email)}</td><td>${UI.formatNumber(row.activeDays)}</td><td>${UI.formatNumber(row.sessions)}</td><td>${UI.formatNumber(row.views)}</td><td>${UI.escape(UI.formatDate(row.lastSeenAt))}${row.errors?`<small class="delta-down">${UI.formatNumber(row.errors)} incidencias</small>`:""}</td></tr>`).join("")}</tbody></table>`}
+
+
+  let usageCache=null,usageCachedAt=0;
+  async function loadUsage(force=false){
+    if(!force&&usageCache&&Date.now()-usageCachedAt<60000)return usageCache;
+    usageCache=await rpc('getUsageAnalytics');usageCachedAt=Date.now();return usageCache;
+  }
+  function adminUsage(route){
+    const html=route==='usage'?`<div id="admin-panel-usage" class="admin-tab-panel" data-admin-panel="usage" role="tabpanel" aria-labelledby="admin-tab-usage">
+            <section class="panel"><div class="panel-header"><div><p class="eyebrow">Uso de EDC NPS Lens</p><h3>Adopción</h3></div></div>
+              <div id="admin-adoption-filters" class="radar-filters record-toolbar"><label class="field">Usuario<input id="adoption-query" type="search" placeholder="Buscar por correo…" autocomplete="off"></label></div>
+              <div class="adoption-chart" id="admin-adoption-chart"></div><div class="metrics adoption-cohorts" id="admin-adoption-metrics"></div>
+              <p class="adoption-users-label" id="admin-adoption-summary"></p><div class="panel-body" id="admin-adoption-rows"></div><div id="admin-adoption-pagination" class="pagination"></div>
+            </section>
+          </div>`:`<div id="admin-panel-usage-analysis" class="admin-tab-panel" data-admin-panel="usage-analysis" role="tabpanel" aria-labelledby="admin-tab-usage-analysis">
+            <div id="admin-usage-kpis" class="kpi-grid"></div>
+            <section class="usage-wow-grid">
+              <article class="panel usage-wow-card"><span>Semana contra semana</span><strong id="usage-wow-users">—</strong><small id="usage-wow-users-copy">Usuarios activos</small></article>
+              <article class="panel usage-wow-card"><span>Sesiones frente a la semana anterior</span><strong id="usage-wow-sessions">—</strong><small id="usage-wow-sessions-copy">Comparativa semanal</small></article>
+              <article class="panel usage-wow-card accent"><span>Sección favorita</span><strong id="usage-favorite-view">—</strong><small id="usage-favorite-view-copy">Sin actividad registrada</small></article>
+            </section>
+            <section class="section panel"><div class="panel-header"><div><h3>Pulso de adopción</h3><span>Usuarios y sesiones de los últimos 14 días</span></div><span id="usage-coverage" class="panel-meta">—</span></div><div id="admin-usage-trend" class="usage-trend"></div></section>
+            <section class="usage-insight-grid">
+              <article class="panel"><div class="panel-header"><div><h3>Qué visitan</h3><span>Vistas acumuladas del año</span></div></div><div id="admin-usage-views" class="usage-ranking"></div></article>
+              <article class="panel"><div class="panel-header"><div><h3>Cómo la usan</h3><span>Filtros y acciones más frecuentes</span></div></div><div id="admin-usage-actions" class="usage-ranking"></div></article>
+              <article class="panel"><div class="panel-header"><div><h3>Dispositivos</h3><span>Distribución de eventos</span></div></div><div id="admin-usage-devices" class="usage-ranking"></div></article>
+            </section>
+            <section class="section usage-people-grid">
+              <article class="panel"><div class="panel-header"><div><h3>Usuarios más activos</h3><span>Días, sesiones y vistas del año</span></div></div><div id="admin-most-active" class="admin-table-wrap"></div></article>
+              <article class="panel"><div class="panel-header"><div><h3>Usuarios con menor adopción</h3><span>Cuentas que pueden necesitar acompañamiento</span></div></div><div id="admin-least-active" class="admin-table-wrap"></div></article>
+            </section>
+
+          </div>`;
+    return `<div class="admin-content" id="usage-root"><div class="toolbar"><button class="button secondary" id="usage-refresh">Actualizar</button><span class="status" id="usage-status">Consultando actividad…</span></div>${html}</div>`;
+  }
+  async function bindUsage(force=false){
+    const root=$('usage-root'),status=$('usage-status'),route=state.adminRoute;
+    if(!root)return;
+    try{
+      const usage=await loadUsage(force);if(!root.isConnected)return;
+      status.textContent=viewer.local?'Vista previa sin telemetría de producción':'Actualizado: '+UI.formatDate(usage.generatedAt);
+      if(route==='usage'){
+        const query=$('adoption-query');query.value=adoptionFilters.query;query.oninput=()=>{adoptionFilters={query:query.value};adoptionPage=0;renderAdminAdoption(usage);};
+        renderAdminAdoption(usage);
+      }else renderAdminUsage(usage);
+    }catch(error){if(root.isConnected)status.textContent=error.message||error;}
+  }
+  function health(){
+    return hero('Panel de control','Estado de las publicaciones, presentaciones y acceso administrativo.')+`<div id="health-status" class="status">Consultando estado…</div><div id="health-body"></div>${isMobile()?'':publicationImport()}`;
+  }
+  async function bindHealth(){
+    const target=$('health-body'),status=$('health-status');if(!target)return;
+    try{const value=await rpc('getAdminConsole');if(!target.isConnected)return;status.textContent=viewer.local?'Vista previa local':'Versión '+value.version+' · '+(value.access.ready?'Configuración preparada':'Configuración pendiente');target.innerHTML=metrics([{label:'Ediciones publicadas',value:value.publications},{label:'Ámbitos activos',value:value.audiences},{label:'Presentaciones',value:value.reports},{label:'Última importación',value:UI.formatDate(value.lastImportAt)},{label:'Newsletter · aceptados por Gmail',value:value.newsletterAuditReady?value.newsletterAccepted:'Sin registro'},{label:'Usuarios registrados',value:value.analyticsUsers??0}])+`<section class="panel"><h3>Versiones y accesos</h3><p>WebApp ${esc(value.version)} · Contrato ${esc(value.contract||'5.1')} · Carpeta ${value.folderConfigured?'preparada':'pendiente'}</p><h3>Última edición por ámbito</h3>${table(value.latest,100,['owner','period','generatedAt','importedAt','method'],{owner:'Geografía',period:'Periodo',generatedAt:'Generada',importedAt:'Publicada',method:'Método'})}</section>`;}catch(error){if(status.isConnected)status.textContent=error.message||error;}
+  }
+  function exportAdminRows(name,header,rows){
+    const file=window.NpsWorkbook.build([{name,filters:[],header,rows}]);
+    const url=URL.createObjectURL(file),link=document.createElement('a');
+    link.href=url;link.download='EDC NPS Lens - '+name+'.xlsx';link.click();
+    window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+  let logRecord='history' ,logPage=0,logRows=[];
+  function logs(){
+    return `<section class="panel admin-catalog-selector"><h3>Logs</h3><label class="field">Registro<select id="admin-log-section"><option value="history" ${logRecord==='history'?'selected':''}>Histórico de envíos</option><option value="telemetry" ${logRecord==='telemetry'?'selected':''}>Telemetría</option></select></label></section>`+(logRecord==='telemetry'?settings('telemetry'):`<section class="admin-content panel"><div class="panel-header"><div><h3>Histórico de envíos</h3><p>Auditoría de comunicaciones y pruebas · últimos 100 registros</p></div></div><div class="admin-form record-toolbar"><label class="field">Buscar<input id="log-query" type="search"></label><label class="field">Desde<input id="log-start" type="date"></label><label class="field">Hasta<input id="log-end" type="date"></label><button class="button secondary" id="log-refresh">Actualizar</button><button class="button secondary" id="log-export" disabled>Exportar selección</button></div><div id="log-status" class="status">Consultando histórico…</div><div id="log-history"></div><div id="log-pagination" class="pagination"></div></section>`);
+  }
+  function renderNewsletterAudit(){
+    const query=$('log-query').value.toLowerCase(),start=$('log-start').value,end=$('log-end').value;
+    const matched=logRows.filter(item=>(!query||[item.user,item.owner,item.status,item.mode].join(' ').toLowerCase().includes(query))&&(!start||item.at.slice(0,10)>=start)&&(!end||item.at.slice(0,10)<=end));
+    const header=['Fecha','Administrador','Modo','Ámbito','Solicitados','Aceptados','Estado'];
+    const fields=item=>[item.at,item.user,item.mode==='test'?'Prueba':'Envío',item.owner,item.requested,item.accepted,item.status];
+    $('log-export').disabled=!matched.length;
+    $('log-export').onclick=()=>exportAdminRows('Histórico de envíos',header,matched.map(fields));
+    $('log-status').textContent=`${format(matched.length)} registros · ${format(matched.reduce((n,item)=>n+item.accepted,0))} mensajes aceptados por Gmail (incluye pruebas)`;
+    logPage=renderAdminPagination('log-pagination',matched.length,logPage,page=>{logPage=page;renderNewsletterAudit();});
+    $('log-history').innerHTML=matched.length?adminDataTable(['Fecha','Administrador','Modo','Ámbito','Solicitados','Aceptados','Estado'],matched.slice(logPage*adminPageSize,(logPage+1)*adminPageSize).map(item=>[UI.formatDate(item.at),item.user,item.mode==='test'?'Prueba':'Envío',item.owner,item.requested,item.accepted,({SENT:'Aceptado',PARTIAL:'Parcial',ERROR:'Error',SENDING:'En curso / sin confirmación'})[item.status]||item.status])):UI.empty('Sin registros','Los envíos anteriores a esta versión no están disponibles en este registro.');
+  }
+  async function bindLogHistory(){const target=$('log-history'),status=$('log-status');if(!target)return;logRows=[];$('log-export').disabled=true;try{const result=await rpc('getNewsletterAudit');if(!target.isConnected)return;if(!result.ready){status.textContent='Registro pendiente de inicialización administrativa.';return;}logRows=rows(result.rows);renderNewsletterAudit();}catch(error){if(target.isConnected)status.textContent=error.message||error;}}
+  let newsletterScope=viewer.selectedScopeKey||rows(viewer.newsletterCatalog)[0]?.scopeKey||'',recipientPage=0,newsletterWorkspace=null;
   function recipientRows(items) {
-    return rows(items).map(item => `<div class="recipient-row"><span class="recipient-email">${esc(item.email)}</span><span class="badge ${item.active?'active':'inactive'}">${item.active?'Activo':'Inactivo'}</span><button class="button ghost" data-recipient="${esc(item.email)}" data-active="${item.active?'false':'true'}">${item.active?'Desactivar':'Activar'}</button></div>`).join('') || '<div class="empty-state">Todavía no hay destinatarios.</div>';
+    const query=String($('recipient-query')?.value||'').trim().toLowerCase(),status=$('recipient-status')?.value||'';
+    const matched=rows(items).filter(item=>item.email.includes(query)&&(!status||(item.active?'ACTIVE':'PAUSED')===status));
+    $('recipient-export').disabled=!matched.length;
+    $('recipient-export').onclick=()=>exportAdminRows('Suscripciones',['Suscriptor','Ámbito','Estado'],matched.map(item=>[item.email,newsletterWorkspace?.scope?.ownerSupportCompany||newsletterScope,item.active?'Activa':'Desactivada']));
+    $('recipient-summary').textContent=`${format(matched.length)} destinatarios · ${format(matched.filter(item=>item.active).length)} activos`;
+    recipientPage=renderAdminPagination('recipient-pagination',matched.length,recipientPage,page=>{recipientPage=page;renderRecipients();});
+    return matched.slice(recipientPage*adminPageSize,(recipientPage+1)*adminPageSize).map(item=>`<div class="recipient-row"><span class="recipient-email">${esc(item.email)}</span><span class="badge ${item.active?'active':'inactive'}">${item.active?'Activo':'Inactivo'}</span><button class="button ghost" data-recipient="${esc(item.email)}" data-active="${item.active?'false':'true'}">${item.active?'Desactivar':'Activar'}</button></div>`).join('')||'<div class="empty-state">No hay destinatarios en esta selección.</div>';
   }
+  function renderRecipients(){if(!$('recipient-list'))return;$('recipient-list').innerHTML=recipientRows(newsletterWorkspace?.recipients);wireRecipientActions();}
   function newsletter() {
-    setTimeout(loadNewsletter,0);
-    return hero('Newsletter ejecutiva','Selecciona un ámbito publicado, gestiona la audiencia de su Owner Support Company y prueba la comunicación antes del envío general.') + '<div class="grid"><article class="card wide"><h3>Ámbito y presentación</h3><div class="admin-form"><label class="field">Edición publicada<select id="newsletter-scope"></select></label><button id="newsletter-scope-open" class="button secondary">Seleccionar edición</button></div></article><article class="card wide"><h3>Edición y envío</h3><div id="newsletter-sender" class="callout">Validando el buzón corporativo…</div><label class="field">Asunto definido por el ámbito<input id="newsletter-subject" readonly></label><div class="toolbar"><button id="newsletter-test" class="button ghost">Probar newsletter</button><button id="newsletter-send" class="button">Enviar a destinatarios activos</button></div><p id="newsletter-status" class="status">La prueba se enviará únicamente al administrador conectado.</p></article><article class="card wide"><h3>Destinatarios del Owner Support Company seleccionado</h3><p class="callout">La audiencia se comparte entre todas las ediciones del mismo Owner Support Company. Solo los correos activos reciben la newsletter.</p><div class="admin-form"><label class="field">Correo BBVA<input id="recipient-email" type="email" placeholder="usuario@bbva.com"></label><button id="recipient-add" class="button">Añadir activo</button></div><div id="recipient-list" class="recipient-list"><div class="status">Cargando destinatarios…</div></div></article></div>';
+    return hero('Suscripciones','Gestiona las audiencias y prueba la comunicación del informe antes de enviarlo.')+`<div class="admin-content grid"><article class="card wide"><h3>Ámbito del informe</h3><div class="admin-form"><label class="field">Edición publicada<select id="newsletter-scope">${rows(viewer.newsletterCatalog).map(item=>`<option value="${esc(item.scopeKey)}" ${item.scopeKey===newsletterScope?'selected':''}>${esc(item.label)}</option>`).join('')}</select></label></div></article><article class="card wide"><p class="eyebrow">Identidad y entrega</p><h3>Remitente y prueba de comunicaciones</h3><div id="newsletter-sender" class="callout">Validando el buzón corporativo…</div><label class="field">Asunto definido por el ámbito<input id="newsletter-subject" readonly></label><div class="toolbar"><button id="newsletter-test" class="button ghost" disabled>Enviar prueba</button><button id="newsletter-send" class="button" disabled>Enviar a destinatarios activos</button></div><p id="newsletter-status" class="status" role="status">Envía y revisa primero una prueba de esta edición. Solo la recibirá el administrador conectado.</p></article><article class="card wide"><div class="panel-header"><div><p class="eyebrow">Gestión de suscriptores</p><h3>Suscripciones del equipo</h3><p>Destinatarios del Owner Support Company seleccionado</p><p id="recipient-summary" class="muted"></p></div><button type="button" id="recipient-new" class="button">Alta manual</button></div><form id="recipient-editor" class="panel" hidden><div class="admin-form"><label class="field">Correo BBVA<input id="recipient-email" type="email" required placeholder="usuario@bbva.com"></label><label class="field">Newsletter activa<input id="recipient-active" type="checkbox" checked></label><button id="recipient-add" class="button" type="submit">Crear suscripción</button><button id="recipient-cancel" type="button" class="button ghost">Cancelar</button></div></form><div class="admin-form record-toolbar"><label class="field">Usuario<input id="recipient-query" type="search" placeholder="Buscar por correo…"></label><label class="field">Newsletter<select id="recipient-status"><option value="">Todas</option><option value="ACTIVE">Activa</option><option value="PAUSED">Desactivada</option></select></label><button class="button secondary" id="recipient-export" disabled>Exportar selección</button></div><div id="recipient-list" class="recipient-list"><div class="status">Cargando destinatarios…</div></div><div id="recipient-pagination" class="pagination"></div></article></div>`;
   }
   async function loadNewsletter() {
-    try { const value=await rpc('getNewsletterWorkspace'),sender=value.sender||{},ready=Boolean(sender.ready&&value.scope);$('newsletter-subject').value=value.subject||'';$('recipient-list').innerHTML=recipientRows(value.recipients);$('newsletter-scope').innerHTML=rows(viewer.newsletterCatalog).map(item=>`<option value="${esc(item.scopeKey)}" ${item.scopeKey===viewer.selectedScopeKey?'selected':''}>${esc(item.label)}</option>`).join('');$('newsletter-sender').innerHTML=`<strong>${sender.ready?'Buzón corporativo preparado':'Buzón corporativo pendiente'}</strong><br><span>${esc(sender.name||'NPS Lens')} &lt;${esc(sender.effective||sender.requested||'nps-lens.group@bbva.com')}&gt;</span>${sender.ready?'':`<br><small>${esc(sender.message||'Verifica el alias corporativo.')}</small> <button id="newsletter-sender-refresh" class="button ghost" type="button">Revalidar buzón</button>`}`;$('newsletter-test').disabled=!ready;$('newsletter-send').disabled=!ready;if($('newsletter-sender-refresh'))$('newsletter-sender-refresh').onclick=async()=>{try{await rpc('revalidateNewsletterSender');await loadNewsletter();}catch(error){$('newsletter-status').textContent=error.message;}};wireRecipientActions();wireNewsletterScopeActions(); }
-    catch(error){ $('newsletter-status').textContent=error.message; }
+    const target=$('recipient-list'),scope=newsletterScope,status=$('newsletter-status');if(!target)return;
+    $('newsletter-test').disabled=true;$('newsletter-send').disabled=true;$('recipient-new').disabled=true;
+    try{const value=await rpc('getNewsletterWorkspace',[scope]),sender=value.sender||{},ready=Boolean(sender.ready&&value.scope);if(!target.isConnected||scope!==newsletterScope)return;
+      newsletterWorkspace=value;if(!newsletterScope&&value.scope?.scopeKey)newsletterScope=value.scope.scopeKey;
+      $('newsletter-subject').value=value.subject||'';renderRecipients();$('newsletter-sender').innerHTML=`<strong>${sender.ready?'Buzón corporativo preparado':'Buzón corporativo pendiente'}</strong><br><span>${esc(sender.name||'EDC NPS Lens')} &lt;${esc(sender.effective||sender.requested||'nps-lens.group@bbva.com')}&gt;</span>${sender.ready?'':`<br><small>${esc(sender.message||'Verifica el alias corporativo.')}</small> <button id="newsletter-sender-refresh" class="button ghost" type="button">Revalidar buzón</button>`}`;
+      $('newsletter-test').disabled=!ready;$('newsletter-send').disabled=!ready||!value.activeCount;$('recipient-new').disabled=!value.scope;
+      if($('newsletter-sender-refresh'))$('newsletter-sender-refresh').onclick=async()=>{try{await rpc('revalidateNewsletterSender');if(target.isConnected)await loadNewsletter();}catch(error){status.textContent=error.message;}};
+    }catch(error){if(target.isConnected)status.textContent=error.message||error;}
   }
   function publicationImport() {
     const value=viewer.administration||{},access=value.access||{};
     return hero('Validar y cargar una edición','Publica el fichero preparado en la aplicación local y genera automáticamente la presentación nativa de Google Slides.') + `<article class="card wide"><h3>Edición disponible</h3><p id="admin-status" class="status">Versión ${esc(value.version||'—')} · ${esc(access.email||'sesión administradora')} · Información generada ${esc(value.generatedAt||'sin fecha')}</p><div class="upload-zone"><form id="publication-form" class="publication-form"><label><span>Fichero de edición (ZIP, máximo 30 MB)</span><input name="publication" id="publication-file" type="file" accept=".zip,application/zip" required></label><button class="button" type="submit">Validar y publicar</button></form></div><p id="publication-status" class="status">La edición vigente no cambia hasta que el contenido y la presentación se han validado completamente.</p></article>`;
   }
-  function wireRecipientActions(){document.querySelectorAll('[data-recipient]').forEach(button=>button.onclick=async()=>{try{await rpc('saveNewsletterRecipient',[{email:button.dataset.recipient,active:button.dataset.active==='true'}]);queueActivity('recipient_status_changed');await loadNewsletter();}catch(error){$('newsletter-status').textContent=error.message;}});}
-  function wireNewsletterScopeActions(){if($('newsletter-scope-open'))$('newsletter-scope-open').onclick=async()=>{try{await rpc('selectPublicationScope',[$('newsletter-scope').value]);viewer.selectedScopeKey=$('newsletter-scope').value;await loadNewsletter();}catch(error){$('newsletter-status').textContent=error.message;}};}
+  function wireRecipientActions(){document.querySelectorAll('[data-recipient]').forEach(button=>button.onclick=async()=>{const status=$('newsletter-status'),scope=newsletterScope;button.disabled=true;try{await rpc('saveNewsletterRecipient',[{scopeKey:scope,email:button.dataset.recipient,active:button.dataset.active==='true'}]);queueActivity('recipient_status_changed');if(status.isConnected&&scope===newsletterScope)await loadNewsletter();}catch(error){status.textContent=error.message;}finally{button.disabled=false;}});}
+  function bindNewsletter(){
+    const select=$('newsletter-scope');if(!select)return;
+    select.onchange=()=>{newsletterScope=select.value;recipientPage=0;newsletterWorkspace=null;$('recipient-export').disabled=true;$('recipient-list').textContent='Cargando destinatarios…';void loadNewsletter();};
+    $('recipient-query').oninput=$('recipient-status').onchange=()=>{recipientPage=0;renderRecipients();};
+    $('recipient-new').onclick=()=>{$('recipient-editor').hidden=false;$('recipient-email').focus();};
+    $('recipient-cancel').onclick=()=>{$('recipient-editor').hidden=true;};
+    $('recipient-editor').onsubmit=async event=>{event.preventDefault();const status=$('newsletter-status'),scope=newsletterScope,button=$('recipient-add');button.disabled=true;try{await rpc('saveNewsletterRecipient',[{scopeKey:scope,email:$('recipient-email').value,active:$('recipient-active').checked}]);if(status.isConnected&&scope===newsletterScope){$('recipient-editor').hidden=true;status.textContent='Suscripción guardada.';await loadNewsletter();}queueActivity('recipient_added');}catch(error){status.textContent=error.message;}finally{button.disabled=false;}};
+    for(const [id,operation] of [['newsletter-test','testNewsletter'],['newsletter-send','sendNewsletter']])$(id).onclick=async()=>{const button=$(id),status=$('newsletter-status'),scope=newsletterScope;if(operation==='sendNewsletter'&&!window.confirm('¿Enviar la newsletter a los destinatarios activos de esta edición?'))return;button.disabled=true;try{const result=await rpc(operation,[scope]);status.textContent=`Newsletter enviada: ${result.sent} destinatarios.`;queueActivity(operation==='testNewsletter'?'newsletter_test_sent':'newsletter_sent');}catch(error){status.textContent=error.message;}finally{if(button.isConnected&&scope===newsletterScope)button.disabled=false;}};
+    void loadNewsletter();
+  }
   function wireContentActions() {
     document.querySelectorAll('[data-detail]').forEach(button => { button.onclick = () => { state.view = button.dataset.detail; render(); }; });
     document.querySelectorAll('[data-scenario-detail]').forEach(button=>button.onclick=()=>{state.scenarioDetail=button.dataset.scenarioDetail;render();});
@@ -477,42 +678,36 @@
       try { const value = await importPublication(event.currentTarget); const href=location.pathname+'?scope='+encodeURIComponent(value.selectedScopeKey||'');status.innerHTML=`Edición publicada correctamente · ${esc(value.generatedAt||'')} <a class="button secondary" href="${href}">Abrir edición</a>`; }
       catch (error) { status.textContent = error.message; }
     };
-    document.querySelectorAll('[data-settings]').forEach(button=>button.onclick=()=>{state.settingsView=button.dataset.settings;render();});
-    const refresh=async()=>{try{const report=await loadActivityReport(true);$('activity-body').innerHTML=renderActivity(report,state.settingsView==='adoption');}catch(error){$('activity-body').innerHTML=`<p class="error">${esc(error.message)}</p>`;}};
+    if($('admin-business-catalog'))$('admin-business-catalog').onchange=event=>{state.settingsView=event.target.value;render();};
+    if($('usage-refresh')){$('usage-refresh').onclick=()=>bindUsage(true);void bindUsage();}
+    if($('health-body'))void bindHealth();
+    if($('admin-log-section'))$('admin-log-section').onchange=event=>{logRecord=event.target.value;render();};
+    if($('log-history')){for(const id of ['log-query','log-start','log-end'])$(id).oninput=()=>{logPage=0;renderNewsletterAudit();};$('log-refresh').onclick=bindLogHistory;void bindLogHistory();}
+    if($('newsletter-scope'))bindNewsletter();
+    const refresh=async()=>{const target=$('activity-body');try{const report=await loadActivityReport(true);if(target?.isConnected)target.innerHTML=renderActivity(report);}catch(error){if(target?.isConnected)target.textContent=error.message;}};
     if($('activity-refresh')) $('activity-refresh').onclick=refresh;
     if($('activity-download')) $('activity-download').onclick=async()=>{try{await downloadActivityReport();$('activity-status').textContent='Diagnóstico descargado correctamente.';queueActivity('download_diagnostic');}catch(error){$('activity-status').textContent=error.message;}};
     if($('publication-folder-save')) $('publication-folder-save').onclick=async()=>{try{const folder=await rpc('savePublicationFolder',[$('publication-folder').value]);$('publication-folder-status').textContent='Carpeta validada y guardada.';if(folder.url){$('publication-folder-open').href=folder.url;$('publication-folder-open').hidden=false;}}catch(error){$('publication-folder-status').textContent=error.message;}};
     if($('evolution-visible')) $('evolution-visible').onchange=()=>{$('evolution-status').textContent='Sin guardar: '+evolutionStatus($('evolution-visible').checked);};
     if($('evolution-save')) $('evolution-save').onclick=async()=>{const button=$('evolution-save'),status=$('evolution-status'),visible=$('evolution-visible').checked;button.disabled=true;status.textContent='Guardando visibilidad global…';try{const value=await rpc('saveEvolutionNpsSettings',[visible,publication.scope?.key||viewer.scopeKey||'']);applyEvolutionNpsVisibility(value);$('evolution-visible').checked=value.visible!==false;status.textContent=evolutionStatus(value.visible!==false);}catch(error){status.textContent=error.message;}finally{button.disabled=false;}};
-    if($('recipient-add')) $('recipient-add').onclick=async()=>{try{await rpc('saveNewsletterRecipient',[{email:$('recipient-email').value,active:true}]);$('newsletter-status').textContent='Destinatario guardado como activo.';queueActivity('recipient_added');await loadNewsletter();}catch(error){$('newsletter-status').textContent=error.message;}};
-    if($('newsletter-test')) $('newsletter-test').onclick=async()=>{try{const value=await rpc('testNewsletter');$('newsletter-status').textContent=`Prueba enviada al administrador conectado (${value.sent}).`;queueActivity('newsletter_test_sent');}catch(error){$('newsletter-status').textContent=error.message;}};
-    if($('newsletter-send')) $('newsletter-send').onclick=async()=>{try{const value=await rpc('sendNewsletter');$('newsletter-status').textContent=`Newsletter enviada a ${value.sent} destinatarios activos.`;queueActivity('newsletter_sent');}catch(error){$('newsletter-status').textContent=error.message;}};
-    wireRecipientActions();
   }
   function openPublic(section) {
     state.adminRoute='';state.area='insights';state.section=section;state.view=detailViews(section)[0]?.[0]||section;render();
   }
   function openAdmin(route) {
-    if(!viewer.isAdmin)return;
-    if(isMobile()&&route==='import')route='data';
-    if(!ADMIN_VIEWS.some(([id])=>id===route))return;
-    lastAdminRoute=route;
-    if(route==='data'){state.adminRoute='';state.area='data';state.section='nps';state.view='nps';}
-    else{state.adminRoute=route;state.area='insights';}
-    render();
+    if(!viewer.isAdmin||viewer.causalMethodLocked||!ADMIN_VIEWS.some(([id])=>id===route))return;
+    lastAdminRoute=route;state.adminRoute=route;state.area='insights';render();
   }
   function setScreenTitle(id,title){const node=$('screen-title');node.replaceChildren();if(window.NpsUI.icons[id]){const icon=document.createElement('span');icon.className='icon';icon.setAttribute('aria-hidden','true');icon.innerHTML=window.NpsUI.icons[id];node.append(icon);}node.append(document.createTextNode(title));}
   function renderNavigation() {
-    const active=state.adminRoute||state.area==='data'&&viewer.isAdmin?'admin':state.area==='insights'?state.section:'';
-    const items=[...insightSections,...(viewer.isAdmin?[['admin','Administración']]:[])];
-    $('primary-nav').innerHTML=items.map(([id,name])=>`<button type="button" class="nav-button${id===active?' active':''}" ${id===active?'aria-current="page"':''} ${id==='admin'?'id="admin-nav"':''} aria-label="${esc(name)}" data-view="${esc(id)}"><span class="icon" aria-hidden="true">${window.NpsUI.icons[id]||''}</span><span class="nav-label">${esc(name)}</span>${id==='admin'||id==='linking'?`<span class="nav-label-compact" aria-hidden="true">${id==='admin'?'Admin.':'Helix ↔ VoC'}</span>`:''}</button>`).join('');
+    const active=state.adminRoute?'admin':state.section;
+    const items=[...insightSections,['report','Informe'],...(viewer.isAdmin&&!viewer.causalMethodLocked?[['admin','Administración']]:[])];
+    $('primary-nav').innerHTML=items.map(([id,name])=>id==='report'?`<a id="report-link" class="nav-button" aria-label="Informe" target="_blank" rel="noopener noreferrer" hidden><span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 3h16v13H4zM12 16v5m-4 0h8M8 12l3-3 3 2 3-4"/></svg></span><span class="nav-label">Informe</span></a>`:`<button type="button" class="nav-button${id===active?' active':''}" ${id===active?'aria-current="page"':''} ${id==='admin'?'id="admin-nav"':''} aria-label="${esc(name)}" data-view="${esc(id)}"><span class="icon" aria-hidden="true">${window.NpsUI.icons[id]||''}</span><span class="nav-label">${esc(name)}</span>${id==='admin'||id==='linking'?`<span class="nav-label-compact" aria-hidden="true">${id==='admin'?'Admin.':'Helix ↔ VoC'}</span>`:''}</button>`).join('');
+    updateReportLink(viewer.reportUrl);$('report-link').onclick=()=>queueActivity('presentation_open');
     $('primary-nav').querySelectorAll('[data-view]').forEach(button=>{button.disabled=geographyLoading;button.onclick=()=>button.dataset.view==='admin'?openAdmin(lastAdminRoute):openPublic(button.dataset.view);});
-    const publishedData=document.querySelector('[data-published-data]');
-    if(publishedData){publishedData.hidden=Boolean(viewer.isAdmin);publishedData.disabled=geographyLoading;publishedData.onclick=()=>{state.adminRoute='';state.area='data';state.section='nps';state.view='nps';render();};}
     const secondary=$('secondary-nav');
-    if(viewer.isAdmin&&(state.adminRoute||state.area==='data')){
-      const route=state.adminRoute||'data';secondary.hidden=false;
-      secondary.innerHTML=ADMIN_VIEWS.filter(([id])=>!isMobile()||id!=='import').map(([id,name])=>`<button type="button" class="${id===route?'active':''}" aria-pressed="${id===route}" data-admin-route="${id}">${esc(name)}</button>`).join('');
+    if(viewer.isAdmin&&!viewer.causalMethodLocked&&state.adminRoute){
+      secondary.hidden=false;secondary.innerHTML=ADMIN_VIEWS.map(([id,name])=>`<button type="button" class="${id===state.adminRoute?'active':''}" aria-pressed="${id===state.adminRoute}" data-admin-route="${id}">${esc(name)}</button>`).join('');
       secondary.querySelectorAll('[data-admin-route]').forEach(button=>button.onclick=()=>openAdmin(button.dataset.adminRoute));
     }else{secondary.hidden=true;secondary.innerHTML='';}
   }
@@ -521,12 +716,11 @@
     const renderStarted=performance.now();
     disposeTopicFilters.forEach(dispose=>dispose());disposeTopicFilters=[];pendingTopicFilters=[];
     purgeCharts();
-    if(state.adminRoute&&!viewer.isAdmin)state.adminRoute='';
-    if(isMobile()&&state.adminRoute==='import'){state.adminRoute='';state.area='data';state.section='nps';state.view='nps';lastAdminRoute='data';}
+    if(state.adminRoute&&(!viewer.isAdmin||viewer.causalMethodLocked))state.adminRoute='';
     if(state.adminRoute){
       setScreenTitle('admin','Administración');$('screen-description').textContent=VIEW_COPY.admin;
       renderNavigation();renderScreenFilters();renderGeographies();
-      $('content').innerHTML=state.adminRoute==='newsletter'?newsletter():state.adminRoute==='import'?publicationImport():settings(state.settingsView);
+      $('content').innerHTML=state.adminRoute==='health'?health():state.adminRoute==='subscribers'?newsletter():state.adminRoute==='business'?settings(state.settingsView):state.adminRoute==='logs'?logs():adminUsage(state.adminRoute);
       wireContentActions();history.replaceState(null,'',`#admin/${state.adminRoute}/${state.settingsView}`);queueActivity('view','render','ok',performance.now()-renderStarted);state.started=performance.now();return;
     }
     const area=areas.find(item=>item.id===state.area)||areas[0];
@@ -534,18 +728,16 @@
     state.section=section[0];
     const availableViews=detailViews(state.section);
     if(!availableViews.some(item=>item[0]===state.view))state.view=availableViews[0]?.[0]||state.section;
-    setScreenTitle(state.area==='data'?'admin':state.section,state.area==='data'&&viewer.isAdmin?'Administración':state.area==='data'?'Datos publicados':section[1]);
-    $('screen-description').textContent=VIEW_COPY[state.area==='data'?(viewer.isAdmin?'admin':'data'):state.section]||'';
+    setScreenTitle(state.section,section[1]);
+    $('screen-description').textContent=VIEW_COPY[state.section]||'';
     renderNavigation();renderScreenFilters();renderGeographies();
     let html='';
     if(state.area==='insights'&&state.section==='summary')html=summary(state.view);
     else if(state.area==='insights'&&state.section==='nps-analysis')html=npsAnalysis(state.view);
-    else if(state.area==='insights')html=linkingView(state.view);
-    else html=contentTabs(area.sections,state.section,'data-kind','Dataset publicado')+data(state.section);
+    else html=linkingView(state.view);
     $('content').innerHTML=(geographyError?`<section class="panel" role="alert"><p class="error">${esc(geographyError)}</p></section>`:'')+html;
     mountPendingCharts();
     wireContentActions();
-    document.querySelectorAll('[data-data-kind]').forEach(button=>button.onclick=()=>{state.section=button.dataset.dataKind;state.view=state.section;render();});
     pendingTopicFilters.forEach(({id,key,topics,value})=>{const root=$(id);if(root)disposeTopicFilters.push(window.NpsUI.mountFilters(root,{fields:[{key:'topic',label:'Tópico NPS',options:[{value:'',label:'Todos'},...filterOptions(topics)],clear:''}],values:{topic:value},initial:{topic:''},commit:next=>{state[key]=next.topic;render();}}));});
     const scenarioHash=state.area==='insights'&&state.section==='linking'&&state.view==='scenarios'?`/${state.scenarioIndex+1}`:'';
     history.replaceState(null,'',`#${state.area}/${state.section}/${state.view}${scenarioHash}`);
@@ -553,7 +745,11 @@
   }
   if(viewer.isAdmin)document.body.classList.add('is-admin');else document.body.classList.remove('is-admin');
   const hash = location.hash.slice(1).split('/');
-  if(hash[0]==='admin' && viewer.isAdmin && ['newsletter','import','settings'].includes(hash[1])){state.adminRoute=hash[1];lastAdminRoute=hash[1];state.settingsView=['evolution','telemetry','adoption','publication'].includes(hash[2])?hash[2]:'evolution';}
+  if(hash[0]==='admin'&&viewer.isAdmin&&!viewer.causalMethodLocked){
+    const legacy={import:'health',newsletter:'subscribers',settings:hash[2]==='adoption'?'usage':hash[2]==='telemetry'?'logs':'business'};
+    const route=legacy[hash[1]]||hash[1];if(ADMIN_VIEWS.some(([id])=>id===route)){state.adminRoute=route;lastAdminRoute=route;}
+    if(settingsViews.some(([id])=>id===hash[2]))state.settingsView=hash[2];
+  }
   const hashArea = areas.find(area => area.id === hash[0]);
   if (hashArea && hashArea.sections.some(section => section[0] === hash[1])) { state.area = hash[0]; state.section = hash[1]; state.view = hash[2] || detailViews(state.section)[0]?.[0] || state.section; state.scenarioIndex=Math.max(0,Number(hash[3]||1)-1); }
   const monthLabels = {'01':'Enero','02':'Febrero','03':'Marzo','04':'Abril','05':'Mayo','06':'Junio','07':'Julio','08':'Agosto','09':'Septiembre','10':'Octubre','11':'Noviembre','12':'Diciembre'};
@@ -561,10 +757,7 @@
   updateReportLink(viewer.reportUrl);
   window.addEventListener('error',() => queueActivity('client_error','client_error','error'));
   window.addEventListener('pagehide',flushActivity);
-  mobileViewport?.addEventListener('change',()=>{
-    if(isMobile()&&state.adminRoute==='import'){openAdmin('data');return;}
-    renderNavigation();
-  });
+  mobileViewport?.addEventListener('change',()=>{if(state.adminRoute==='health')render();else renderNavigation();});
   async function start(){
     if(viewer.shellDeferred){
       const shellStarted=performance.now();
@@ -579,7 +772,7 @@
     }
     if(!viewer.shellDeferred)applyPublication(publication);
     updatePublicationChrome();
-    queueActivity('app_enter','', 'ok', Math.max(0,Math.round(performance.now())));
+    queueActivity('app_enter',/iPad|Tablet/i.test(navigator.userAgent)?'TABLET':/Mobi|Android/i.test(navigator.userAgent)?'MOBILE':'DESKTOP', 'ok', Math.max(0,Math.round(performance.now())));
     render();
   }
   await start();

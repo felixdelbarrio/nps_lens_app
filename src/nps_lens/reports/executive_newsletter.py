@@ -204,7 +204,7 @@ def build_executive_newsletter(
         "brand": BRAND["name"],
         "initiative": BRAND["initiative"],
         "initiative_name": BRAND["initiative_name"],
-        "product": "NPS Lens",
+        "product": BRAND["product"],
         "promise": "La voz del cliente conectada con la operación",
         "period": _period_label(period_start, period_end),
         "headline": headline,

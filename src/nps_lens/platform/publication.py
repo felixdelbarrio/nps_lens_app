@@ -21,46 +21,26 @@ from nps_lens.domain.privacy import redact_public_payload
 
 MAX_PUBLICATION_BYTES = 30 * 1024 * 1024
 MAX_PUBLICATION_JSON_BYTES = 20 * 1024 * 1024
-PUBLICATION_SCHEMA_VERSION = "5.0"
-DATA_PAGE_SIZE = 500
-DATA_VISIBLE_COLUMNS = 14
-# Keep evidence provenance visible even when raw exports have hundreds of columns.
-DATA_PRIORITY_COLUMNS = {
-    "nps": (
-        "ID",
-        "Fecha",
-        "NPS",
-        "NPS Group",
-        "Canal",
-        "Palanca",
-        "Subpalanca",
-        "Comment",
-        "match_status",
-        "_identity_source",
-        "_source_id",
-    ),
-    "helix": (
-        "Incident Number",
-        "Record ID",
-        "incident_occurred_at",
-        "incident_occurred_at_source",
-        "incident_registered_at",
-        "_source_sheet",
-        "Causal Match Eligible",
-        "Causal Exclusion Reason",
-        "summary",
-        "Description",
-        "BBVA_SourceServiceN1",
-        "BBVA_SourceServiceN2",
-    ),
-}
+PUBLICATION_SCHEMA_VERSION = "5.1"
 
 
-def _visible_columns(kind: str, columns: list[str]) -> list[str]:
-    priority = [column for column in DATA_PRIORITY_COLUMNS[kind] if column in columns]
-    return (priority + [column for column in columns if column not in priority])[
-        :DATA_VISIBLE_COLUMNS
-    ]
+def web_projection(payload: dict[str, object]) -> dict[str, object]:
+    """Keep the published analytic screens; never export the local dataset tables."""
+    result = dict(payload)
+    result.pop("snapshots", None)
+    screens = result.get("screens")
+    if isinstance(screens, dict):
+        result["screens"] = {
+            key: value
+            for key, value in screens.items()
+            if key in {"dashboard", "comments", "linking"}
+        }
+    manifest = result.get("manifest")
+    if isinstance(manifest, dict):
+        result["manifest"] = {
+            key: value for key, value in manifest.items() if key not in {"data_rows", "truncated"}
+        }
+    return result
 
 
 @dataclass(frozen=True)
@@ -68,68 +48,7 @@ class PublicationArtifact:
     file_name: str
     content: bytes
     size_bytes: int
-    included_nps_rows: int
-    included_helix_rows: int
     saved_path: str = ""
-
-
-def _dataset_page(
-    rows: list[dict[str, object]],
-    columns: list[str],
-    *,
-    page_size: int,
-    total_rows: int,
-) -> dict[str, object]:
-    visible = columns[:DATA_VISIBLE_COLUMNS]
-    return {
-        "total_rows": total_rows,
-        "rows": [{column: row.get(column) for column in visible} for row in rows[:page_size]],
-    }
-
-
-def build_static_data_snapshot(
-    nps: dict[str, object],
-    helix: dict[str, object],
-    *,
-    page_size: int = DATA_PAGE_SIZE,
-) -> dict[str, object]:
-    """Materializa localmente las páginas inmutables que consumirá la WebApp."""
-
-    def source(value: dict[str, object]) -> tuple[list[str], list[dict[str, object]], int]:
-        columns = [str(column) for column in value.get("columns", [])]
-        rows = [row for row in value.get("rows", []) if isinstance(row, dict)]
-        total_rows = int(value.get("total_rows", len(rows)) or 0)
-        return columns, rows, max(total_rows, len(rows))
-
-    nps_columns, nps_rows, nps_total = source(nps)
-    helix_columns, helix_rows, helix_total = source(helix)
-    nps_visible_columns = _visible_columns("nps", nps_columns)
-    helix_visible_columns = _visible_columns("helix", helix_columns)
-    return {
-        "schema_version": PUBLICATION_SCHEMA_VERSION,
-        "datasets": {
-            "nps": {
-                "columns": nps_visible_columns,
-                "total_rows": nps_total,
-                "page": _dataset_page(
-                    nps_rows,
-                    nps_visible_columns,
-                    page_size=page_size,
-                    total_rows=nps_total,
-                ),
-            },
-            "helix": {
-                "columns": helix_visible_columns,
-                "total_rows": helix_total,
-                "page": _dataset_page(
-                    helix_rows,
-                    helix_visible_columns,
-                    page_size=page_size,
-                    total_rows=helix_total,
-                ),
-            },
-        },
-    }
 
 
 def _newsletter(publication: dict[str, object], report_name: str) -> bytes:
@@ -185,7 +104,7 @@ td,th,p,h1,h2,div,a{{overflow-wrap:anywhere;word-break:normal}}img{{max-width:10
 <tr><td class="email-hero" bgcolor="{EMAIL_HERO_COLOR}" style="{EMAIL_HERO_STYLE}padding:34px 38px">
 {EMAIL_HERO_TEXT_OPEN}
 {EMAIL_CORPORATE_HEADING}
-<h1 class="email-title" style="margin:22px 0 5px;font:700 42px Georgia,serif">{esc(model.get("product") or "NPS Lens")}</h1>
+<h1 class="email-title" style="margin:22px 0 5px;font:700 42px Georgia,serif">{esc(model.get("product") or "EDC NPS Lens")}</h1>
 <div>{esc(model.get("promise") or "La voz del cliente conectada con la operación")}</div>{EMAIL_HERO_TEXT_CLOSE}</td></tr>
 <tr><td class="email-body" style="padding:32px 38px 20px"><div style="font-size:11px;letter-spacing:.7px;text-transform:uppercase;color:#004481">{esc(owner)} · {esc(model.get("period") or "Periodo actualizado")}</div>
 <h2 class="email-headline" style="margin:10px 0 0;font:700 31px Georgia,serif;line-height:1.12;color:#070e46">{esc(model.get("headline") or "La señal del cliente, conectada con la operación")}</h2>
@@ -197,7 +116,7 @@ td,th,p,h1,h2,div,a{{overflow-wrap:anywhere;word-break:normal}}img{{max-width:10
 <table role="presentation" width="100%">{signals_html}</table>
 <p class="email-actions" style="margin-top:30px;padding-top:22px;border-top:1px solid #d3d8e0">
 <a href="{report_href}" title="Abrir presentación ejecutiva" style="display:inline-block;background:#001391;color:#fff;text-decoration:none;padding:14px 20px;font-weight:700">Ver análisis completo</a>
-<a href="WEBAPP_URL" style="display:inline-block;background:#004481;color:#fff;text-decoration:none;padding:14px 20px;font-weight:700">Explorar NPS Lens</a></p>{EMAIL_SIGNATURE}</td></tr>
+<a href="WEBAPP_URL" style="display:inline-block;background:#004481;color:#fff;text-decoration:none;padding:14px 20px;font-weight:700">Explorar EDC NPS Lens</a></p>{EMAIL_SIGNATURE}</td></tr>
 </table></td></tr></table></body></html>""".encode(
         "utf-8"
     )
@@ -242,30 +161,15 @@ def build_publication_archive(
     publication = redact_public_payload(_strict_json_value(publication))
     if not isinstance(publication, dict):
         raise TypeError("La publicación debe ser un objeto JSON.")
-    snapshots = publication.get("snapshots", {})
-    data = snapshots.get("data", {}) if isinstance(snapshots, dict) else {}
-    datasets = data.get("datasets", {}) if isinstance(data, dict) else {}
-    if data.get("schema_version") != PUBLICATION_SCHEMA_VERSION or not all(
-        isinstance(datasets.get(kind), dict) for kind in ("nps", "helix")
-    ):
-        raise ValueError("La publicación debe incluir el snapshot estático local de NPS y Helix.")
-    publication["snapshots"] = {"data": data}
-    nps, helix = datasets["nps"], datasets["helix"]
-    nps_total, helix_total = int(nps.get("total_rows", 0)), int(helix.get("total_rows", 0))
-    nps_included = len((nps.get("page", {}) or {}).get("rows", []))
-    helix_included = len((helix.get("page", {}) or {}).get("rows", []))
+    # The publication boundary is an allowlist, not a local dataset export.
+    publication = web_projection(publication)
+    publication["schema_version"] = PUBLICATION_SCHEMA_VERSION
+    screens = publication.get("screens")
+    if not isinstance(screens, dict) or not {"dashboard", "comments", "linking"} <= screens.keys():
+        raise ValueError("La publicación debe incluir las tres pantallas analíticas.")
     manifest = publication.setdefault("manifest", {})
     if isinstance(manifest, dict):
-        manifest.update(
-            {
-                "size_budget_bytes": int(max_bytes),
-                "data_rows": {
-                    "nps": {"total": nps_total, "included": nps_included},
-                    "helix": {"total": helix_total, "included": helix_included},
-                },
-                "truncated": nps_included < nps_total or helix_included < helix_total,
-            }
-        )
+        manifest["size_budget_bytes"] = int(max_bytes)
     publication_json_bytes = len(
         json.dumps(
             publication,
@@ -300,8 +204,6 @@ def build_publication_archive(
         file_name=file_name,
         content=content,
         size_bytes=len(content),
-        included_nps_rows=nps_included,
-        included_helix_rows=helix_included,
     )
 
 

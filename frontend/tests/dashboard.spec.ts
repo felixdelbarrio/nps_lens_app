@@ -70,40 +70,57 @@ async function exportedPath(page: import("@playwright/test").Page, title: string
 test("uploads a schema-drift file and shows cumulative results", async ({ page }) => {
   test.setTimeout(600000);
 
+  // This scenario starts in desktop mode; later it explicitly exercises mobile.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const businessCatalog = page.getByRole("combobox", { name: "Catálogo", exact: true });
+  const logRecord = page.getByRole("combobox", { name: "Registro", exact: true });
+  const classificationFramework = page.getByRole("combobox", {
+    name: "Marco de clasificación",
+    exact: true
+  });
+  const selectBusinessCatalog = async (value: string) => {
+    await expect(businessCatalog).toBeVisible({ timeout: 30000 });
+    await businessCatalog.selectOption(value, { timeout: 30000 });
+    await expect(businessCatalog).toHaveValue(value);
+  };
+
   await page.goto("/");
   await expect(
     page.getByRole("heading", {
-      name: /NPS Lens/i
+      name: /EDC NPS Lens/i
     })
   ).toBeVisible();
+  await page.getByRole("button", { name: "Administración", exact: true }).click();
+  await page.getByRole("tab", { name: "Configuración de negocio", exact: true }).click();
+  await selectBusinessCatalog("ingest");
   await expect(page.getByTestId("upload-input")).toBeVisible();
-
-  await page.getByRole("tab", { name: "Ingesta" }).click();
   await page.getByTestId("upload-input").setInputFiles(marchFixture);
   await page.getByRole("button", { name: "Importar / actualizar NPS" }).click();
+  await expect(page.getByRole("tab", { name: "Logs", selected: true })).toBeVisible({ timeout: 180000 });
+  await expect(logRecord).toHaveValue("traceability");
   await expect(page.getByTestId("uploads-table")).toContainText(marchFixtureSuffix, {
     timeout: 180000
   });
-  await page.getByRole("button", { name: "Ver issues" }).click();
+  await page.getByTestId("uploads-table").getByRole("row", { name: marchFixtureSuffix }).getByRole("button", { name: "Ver issues", exact: true }).click();
   await expect(page.getByTestId("selected-upload-name")).toContainText(marchFixtureSuffix);
   await expect(page.getByTestId("selected-issues-list")).toContainText("extra_columns_detected");
 
-    await page.getByRole("button", { name: /Abrir configuración global/i }).click();
-  await page.getByRole("tab", { name: "Ajustes avanzados" }).click();
+  await page.getByRole("tab", { name: "Configuración de negocio", exact: true }).click();
+  await selectBusinessCatalog("advanced");
   const [reprocessed] = await Promise.all([
     page.waitForResponse(response => response.url().includes("/api/reprocess") && response.request().method() === "POST"),
     page.getByTestId("reprocess-button").click(),
   ]);
   expect(reprocessed.ok()).toBeTruthy();
   await expect(page.getByTestId("reprocess-button")).toHaveText("Reprocesar agregados", {timeout: 15000});
-  await page.getByRole("button", { name: /Cerrar configuración/i }).click();
 
   await page.getByRole("tab", { name: "Datos" }).click();
   await expect(page.getByTestId("data-table")).toContainText("Browser");
   await expect(page.getByTestId("error-banner")).toHaveCount(0);
 
-  await page.getByRole("tab", { name: "Taxonomy Studio" }).click();
-  await expect(page.getByLabel("Marco de clasificación")).toHaveValue("SOURCE");
+  await page.getByRole("tab", { name: "Configuración de negocio", exact: true }).click();
+  await selectBusinessCatalog("taxonomy");
+  await expect(classificationFramework).toHaveValue("SOURCE");
   await expect(page.getByText("Normalización · tabla de equivalencias")).toHaveCount(0);
   const semantic = page.locator("article").filter({has:page.getByRole("heading", {name:"Crear similitud semántica",exact:true})});
   await expect(semantic).toBeVisible();
@@ -120,11 +137,14 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await expect(semantic.getByText(/Criterios semánticos importados/)).toBeVisible();
   await expect(semantic.getByText("0 pendientes")).toBeVisible();
 
-  await page.getByText("Explorar Taxonomía Original", {exact:true}).click();
-  await expect(page.locator(".taxonomy-table")).toBeVisible();
+  const originalTaxonomy = page.locator("article").filter({
+    has: page.getByRole("heading", { name: "Taxonomía Original", exact: true })
+  });
+  await originalTaxonomy.getByText("Explorar Taxonomía Original", {exact:true}).click();
+  await expect(originalTaxonomy.locator(".taxonomy-table")).toBeVisible();
   await page.screenshot({path:"test-results/taxonomy-original.png",fullPage:true});
   const originalDownload = page.waitForEvent("download");
-  await page.getByRole("link", {name:"Descargar taxonomía en Excel"}).click();
+  await originalTaxonomy.getByRole("link", {name:"Descargar taxonomía en Excel", exact:true}).click();
   expect((await originalDownload).suggestedFilename()).toBe("taxonomia-source.xlsx");
 
   await page.getByRole("tab",{name:"Análisis con LLM"}).click();
@@ -149,13 +169,13 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await proposal.getByText("Ver taxonomía", {exact:true}).click();
   await expect(proposal.getByText("Criterio:", {exact:false}).first()).toBeVisible();
   await page.getByRole("button", { name: "Aceptar taxonomía DISCOVERED" }).click();
-  await expect(page.getByLabel("Marco de clasificación")).toHaveValue("SOURCE");
-  await page.getByLabel("Marco de clasificación").selectOption("DISCOVERED");
+  await expect(classificationFramework).toHaveValue("SOURCE");
+  await classificationFramework.selectOption("DISCOVERED", { timeout: 30000 });
   await expect(page.getByRole("combobox", { name: "Clasificación de comentarios", exact: true })).toHaveValue("llm", {timeout: 30000});
   await expect(page.getByRole("combobox", { name: "Clasificación de comentarios", exact: true }).locator('option[value="rules"]')).toHaveCount(0);
   await page.getByText("Explorar Descubierta por LLM", {exact:true}).click();
   await expect(page.getByText("Clasifica comentarios con esta taxonomía para ver volumen, NPS y ejemplos.")).toBeVisible();
-  await expect(page.getByLabel("Marco de clasificación")).toHaveValue("DISCOVERED");
+  await expect(classificationFramework).toHaveValue("DISCOVERED");
 
   let exportCount = 0;
   page.on("request", request => {
@@ -197,12 +217,13 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await page.getByText("Ver comparación", {exact:true}).click();
   await expect(page.locator(".taxonomy-comparison .taxonomy-table")).toBeVisible();
   await page.screenshot({path:"test-results/taxonomy-comparison.png",fullPage:true});
-  await page.getByLabel("Marco de clasificación").selectOption("DISCOVERED");
-  await expect(page.getByLabel("Marco de clasificación")).toHaveValue("DISCOVERED");
+  await classificationFramework.selectOption("DISCOVERED", { timeout: 30000 });
+  await expect(classificationFramework).toHaveValue("DISCOVERED");
   await expect(page.getByTestId("error-banner")).toHaveCount(0);
-    await page.getByRole("button", {name:"Comentarios", exact: true }).click();
+  await page.getByRole("button", {name:"Comentarios", exact: true }).click();
   await expect(page.getByRole("combobox", { name: "Clasificación de comentarios", exact: true })).toHaveCount(0);
   await expect(page.getByLabel("Método de vinculación")).toHaveCount(0);
+  await expect(page.getByRole("switch", { name: "Vinculación con LLM", exact: true })).toHaveCount(0);
   await expect(page.getByTestId("error-banner")).toHaveCount(0);
   await page.reload();
   await expect(page.getByRole("button", {name:"Evolución NPS", exact:true })).toBeVisible();
@@ -213,12 +234,14 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await expect(evidenceTab).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("switch", {name:"Vinculación con LLM"})).toBeDisabled({timeout:45000});
   await page.getByRole("button", { name: "Administración", exact: true }).click();
-  await page.getByRole("tab", { name: "Ingesta", exact: true }).click();
+  await page.getByRole("tab", { name: "Configuración de negocio", exact: true }).click();
+  await selectBusinessCatalog("ingest");
   await expect(page.getByTestId("upload-input")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole("tab", { name: "Ingesta", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("option", { name: "Ingesta", exact: true })).toHaveCount(0);
   await expect(page.getByTestId("upload-input")).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "Datos", selected: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Configuración de negocio", selected: true })).toBeVisible();
+  await expect(businessCatalog).toHaveValue("appearance");
   await expect(page.locator(".main-nav")).toHaveCSS("position", "fixed");
   await page.getByRole("button", { name: "Comentarios", exact: true }).click();
   await expect(page.getByRole("tab", { name: "Qué dicen los clientes", exact: true })).toBeVisible();
@@ -226,5 +249,8 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(page.locator(".main-nav")).toHaveCSS("position", "sticky");
   await page.getByRole("button", { name: "Administración", exact: true }).click();
-  await expect(page.getByRole("tab", { name: "Ingesta", exact: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Configuración de negocio", exact: true }).click();
+  await expect(page.getByRole("option", { name: "Ingesta", exact: true })).toHaveCount(1);
+  await selectBusinessCatalog("ingest");
+  await expect(page.getByTestId("upload-input")).toBeVisible();
 });

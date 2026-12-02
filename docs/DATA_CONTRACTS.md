@@ -60,7 +60,7 @@ La lectura del histórico recalcula el grupo desde `NPS`. Las nuevas publicacion
 - `cumulative_to_current`: alcance histórico hasta el corte activo, con volumen, score medio y recuentos de grupos. `classic_nps` es `null`: no se publica NPS histórico acumulado.
 - `internal_period_evolution`: primer día observado y cierre acumulado del mes, exclusivamente para narrativa diaria; no genera deltas.
 - `period_aggregates`: NPS independiente por mes natural; meses sin muestra mantienen `null`. El gráfico diario de NPS y peso detractor acumula numeradores y denominadores desde el día 1 y reinicia al cambiar de mes; la distribución y volumen diarios conservan sus snapshots.
-- `metric_basis: calendar_month_v1` identifica la semántica mensual en `screens.dashboard`. Se mantiene el esquema 5.0 y las claves internas `classic_nps`/`NPS` por compatibilidad. La WebApp no recalcula indicadores. Las ediciones antiguas deben regenerarse e importarse para ver las nuevas métricas.
+- `metric_basis: calendar_month_v1` identifica la semántica mensual en `screens.dashboard`. El esquema de publicación 5.1 mantiene las claves internas `classic_nps`/`NPS` por compatibilidad. La WebApp no recalcula indicadores. Las ediciones antiguas deben regenerarse e importarse para ver las nuevas métricas.
 - Brechas NPS compara cada tópico del mes activo con el NPS global del mes inmediatamente anterior, todos los grupos; el canal selecciona tópicos observados.
 
 El NPS se calcula como `100 * (promotores - detractores) / respuestas válidas`, con promotores `9-10`, pasivos `7-8` y detractores `0-6`. El NPS mensual no es una media de NPS diarios. Los conteos de grupos se calculan en el backend sobre la misma población válida.
@@ -163,3 +163,7 @@ classDiagram
 - Se eliminan las diferencias de nota y tasa foco entre incidencia alta/baja, sus cálculos y el KPI asociado, también en los informes.
 
 La WebApp actualizada requiere publicaciones 4.0: reiniciar el backend local, generar una nueva edición e importar el ZIP para reflejar estos cambios. No se convierten ni reescriben las publicaciones anteriores.
+
+### Contrato WebApp 5.1
+
+La edición ZIP de publicación contiene `publication.json`, los dos PPTX y la newsletter. El JSON admite únicamente `screens.dashboard`, `screens.comments` y `screens.linking`, sin `screens.data`, `snapshots.data` ni metadatos de filas de las bases locales. Las ediciones 5.0 publicadas se proyectan al leerlas, pero no se admiten nuevas importaciones 5.0. El registro `edition_file_id` conserva su nombre: en 5.1 referencia el shell web; en 5.0 puede apuntar al antiguo fichero de datos. No cambian los endpoints locales de datos ni los contratos de métricas NPS.

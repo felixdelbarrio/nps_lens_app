@@ -7,34 +7,34 @@
   <meta name="robots" content="noindex,nofollow">
   <meta name="theme-color" content="#001391">
   <link rel="icon" type="image/png" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAACXBIWXMAAAsTAAALEwEAmpwYAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAFhSURBVHgB7ZcxS8NAHMVfVOhkcdBJB8GlOJlFuikI4lg/QLXOCtZRl+oibp2crZ/AzoKgm7i5FBwEBwVBh9JCoVPbd+HCDZfmcinNcg+OXJM/7e/3GlLqoVAfIMPMIOM4AAfgAFIBlHbWUCmtI03mkCL18y1xbDRbsI11AzRfXc6LVT3wYRsrgIV8DrWTYviae56bGsBp2RfmIdB8DtWyXQuJAfjBlf3gxmt3+vj66QRQh75VC4kBasfF0P7s5gVXt69ib9tCIgDVnuaNh5ZYagvqVzNxANrLSHPm6OJRHNmCOjNRAJ29zPPbt1gMZ7Y3V0zf1hwgyl53LkkLRgA0kvY0Ve1l1BY4b9qCEcDd9W6419nrrpm2EAsgH7kMzaWlLjYtxAKoj9xx9roZtbmozGJx7zLqIg02Ckvirr8f/eI1nz4RF856XrBvd/t4//jD738vct5z/wuQcRyAA8gcYAiJfHqVaiNx7QAAAABJRU5ErkJggg==">
-  <title>NPS Lens · BBVA</title>
+  <title>EDC NPS Lens · BBVA</title>
   <?!= include('BrandIdentity') ?>
   <?!= include('DesignSystem') ?>
 </head>
 <body class="<?= adminBodyClass ?>" data-access-role="<?= accessRole ?>" data-app-version="<?= appVersion ?>">
   <div id="shell" class="app-shell">
     <header class="topbar">
-      <div class="brand"><span class="bbva-logo" role="img" aria-label="BBVA Banca de Empresas e Instituciones"></span><h1 class="brand-product">NPS Lens</h1></div>
+      <div class="brand"><span class="bbva-logo" role="img" aria-label="BBVA Banca de Empresas e Instituciones"></span><h1 class="brand-product"><?= BRAND.product ?></h1></div>
       <div class="bia-brand"><span class="bia-logo" role="img" aria-label="<?= BRAND.initiative ?>"></span><span><?= BRAND.initiative_credit ?><br><?= BRAND.initiative_name ?></span></div>
     </header>
     <nav id="primary-nav" class="main-nav" aria-label="Secciones"></nav>
     <main class="workspace">
       <section class="section-head">
         <div><span class="section-kicker">Banca de Empresas e Instituciones</span><h2 id="screen-title">Evolución NPS</h2><p id="screen-description"></p></div>
-        <div class="report-slot"><a id="report-link" class="button report-action" hidden target="_blank" rel="noopener noreferrer"><span aria-hidden="true">↓</span><span>Abrir presentación</span></a></div>
         <div class="data-freshness"><span class="muted">Información actualizada:</span><strong id="edition-date">—</strong></div>
         <div id="screen-filters" class="radar-filters"></div>
       </section>
       <div id="screen-markets" class="geography-tabs" role="group" aria-label="Geografías" hidden></div>
-      <div id="secondary-nav" class="content-tabs" aria-label="Administración y datos" hidden></div>
+      <div id="secondary-nav" class="content-tabs" aria-label="Administración" hidden></div>
       <section id="content" class="content" aria-live="polite"></section>
     </main>
-    <footer class="footer"><strong>NPS Lens · BBVA</strong><span>Digital Client Experience · Banca de Empresas e Instituciones</span><button type="button" data-published-data hidden>Datos publicados</button><span><?= BRAND.initiative_credit ?> <?= BRAND.initiative_name ?></span></footer>
+    <footer class="footer"><strong>EDC NPS Lens · BBVA</strong><span>Digital Client Experience · Banca de Empresas e Instituciones</span><span><?= BRAND.initiative_credit ?> <?= BRAND.initiative_name ?></span></footer>
   </div>
   <script id="publication-data" type="application/json"><?!= publicationJson ?></script>
   <script id="viewer-data" type="application/json"><?!= viewerJson ?></script>
   <script src="https://cdn.plot.ly/plotly-cartesian-2.35.2.min.js" defer></script>
   <?!= include('FilterControls') ?>
+  <?!= include('Workbook') ?>
   <?!= include('App') ?>
 </body>
 </html>

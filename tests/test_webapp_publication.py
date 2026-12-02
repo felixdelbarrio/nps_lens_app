@@ -40,7 +40,7 @@ def test_apps_script_uses_archive_import_without_manual_drive_ids() -> None:
     publication_source = Path("webapp/apps-script/10_Publication.gs").read_text(encoding="utf-8")
     app_source = Path("webapp/apps-script/App.html").read_text(encoding="utf-8")
 
-    assert "function importPublicationArchive(form)" in publication_source
+    assert "function _importPublicationArchive_(form)" in publication_source
     assert "setPublishedEditionFiles" not in publication_source
     assert "edition-file" not in app_source
     assert "report-file" not in app_source
@@ -59,22 +59,22 @@ def test_apps_script_converts_report_and_supports_admin_operations() -> None:
 
     assert "application/vnd.google-apps.presentation" in publication
     assert "SlidesApp" not in publication
-    assert "function getActivityReport(request)" in activity
+    assert "function getActivityReport(request, adminContext)" in activity
     assert "user_email" in activity
     assert "initialAdmin" in config
     assert "_assertAdmin_(viewer)" in administration
-    assert "function diagnoseNpsLensAccess()" in administration
+    assert "function diagnoseNpsLensAccess_()" in administration
     assert "ScriptApp.requireAllScopes" in administration
     assert "configuredAdmins || viewer.email" in administration
-    assert "SpreadsheetApp.create('NPS Lens · Administración')" in administration
+    assert "SpreadsheetApp.create('EDC NPS Lens · Administración')" in administration
     assert "console.log(JSON.stringify(result))" in administration
-    assert "function testNewsletter()" in newsletter
+    assert "function testNewsletter(scopeKey, adminContext)" in newsletter
     assert "saveNewsletterRecipient" in newsletter
     assert "filter(item => item.active)" in newsletter
     assert "newsletterFrom: 'nps-lens.group@bbva.com'" in config
-    assert "newsletterSenderName: 'NPS Lens'" in config
+    assert "newsletterSenderName: 'EDC NPS Lens'" in config
     assert "Gmail.Users.Settings.SendAs.list('me')" in newsletter
-    assert "Gmail.Users.Messages.send({raw}, 'me')" in newsletter
+    assert re.search(r"Gmail\.Users\.Messages\.send\(\s*\{raw\}\s*,\s*'me'\s*\)", newsletter)
     assert "MailApp.sendEmail" not in newsletter
     assert [
         service["serviceId"] for service in manifest["dependencies"]["enabledAdvancedServices"]
@@ -99,7 +99,7 @@ def test_telemetry_driven_optimizations_avoid_redundant_drive_and_sheet_reads() 
     assert "Utilities.newBlob(bytes, 'application/gzip', 'snapshot.json.gz')" in publication
     assert "Utilities.ungzip(Utilities.newBlob(bytes))" not in publication
     assert "function _datasetSnapshot_" not in publication
-    assert "edition.snapshots.data" in publication
+    assert "edition.snapshots.data" not in publication
     assert "_validateArchive_" in publication
     assert "'v' + NPS_LENS.version" in activity
     assert "event.occurredAt" in activity
@@ -133,11 +133,11 @@ def test_telemetry_driven_optimizations_avoid_redundant_drive_and_sheet_reads() 
     assert "DecompressionStream" in app
     assert "snapshot_load" in app
     assert "viewer.causalMethodLocked ? [] : _publicationCatalog_(true)" in webapp
-    assert "delete edition.snapshots" in publication
+    assert "_webShellProjection_" in publication
     assert "NPS_LENS_SHELL_" in publication
-    assert "function getPublishedDataset(" in webapp
+    assert "function getPublishedDataset(" not in webapp
     assert "offset, limit" not in webapp
-    assert "source.deferred" in app
+    assert "getPublishedDataset" not in app
     assert "rpc('getPublicationCatalog')" not in app
     assert "rpc('getAdministration')" not in app
     assert "Promise.all([rpc('getNewsletter" not in app
@@ -167,7 +167,7 @@ def test_evolution_visibility_save_updates_webapp_without_reloading_apps_script_
     assert "publication.scope?.key||viewer.scopeKey||''" in app
     assert "applyEvolutionNpsVisibility(value)" in app
     assert "button.disabled=false" in app
-    assert "function saveEvolutionNpsSettings(visible, scopeKey)" in administration
+    assert "function saveEvolutionNpsSettings(visible, scopeKey, adminContext)" in administration
     save_body = administration.split("function saveEvolutionNpsSettings", 1)[1].split(
         "function getAdministration", 1
     )[0]
@@ -179,7 +179,7 @@ def test_evolution_visibility_save_updates_webapp_without_reloading_apps_script_
 
 def test_publication_import_preserves_global_evolution_visibility() -> None:
     publication = Path("webapp/apps-script/10_Publication.gs").read_text(encoding="utf-8")
-    start = publication.index("function importPublicationArchive")
+    start = publication.index("function _importPublicationArchive_")
     end = publication.index("function _reportUrl_", start)
     import_body = publication[start:end]
 
@@ -260,7 +260,9 @@ def test_newsletter_is_short_and_uses_the_evolution_toggle_for_its_headline() ->
     assert "La voz del cliente" in newsletter
     assert "insight.signals_title" in newsletter
     assert "insight.signals_basis" in newsletter
-    assert newsletter.index("Ver análisis completo</a>") < newsletter.index("Explorar NPS Lens</a>")
+    assert newsletter.index("Ver análisis completo</a>") < newsletter.index(
+        "Explorar EDC NPS Lens</a>"
+    )
     assert "background:#001391;color:#fff" in newsletter
     assert "background:#004481;color:#fff" in newsletter
 
@@ -283,7 +285,7 @@ def test_presentation_links_point_directly_to_google_slides() -> None:
 def test_admin_cleanup_trashes_every_publication_artifact_and_invalidates_caches() -> None:
     setup = Path("webapp/apps-script/90_Setup.gs").read_text(encoding="utf-8")
 
-    assert "function clearNpsLensCachesAndReports()" in setup
+    assert "function clearNpsLensCachesAndReports_()" in setup
     assert "_assertAdmin_(viewer)" in setup
     assert "item.snapshotFileId" in setup
     assert "item.pptxFileId" in setup
