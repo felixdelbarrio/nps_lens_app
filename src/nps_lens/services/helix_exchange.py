@@ -7,7 +7,7 @@ import uuid
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Iterator, cast
 
 import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field
@@ -252,6 +252,95 @@ class HelixExchange:
     def category_scope(mode: str, fingerprint: str) -> str:
         return digest([mode, fingerprint, HELIX_INSTRUCTIONS_VERSION])
 
+    @staticmethod
+    def _link_scope(
+        category_scope: str, classification_signature: str, days: int, comments: list[dict[str, Any]]
+    ) -> str:
+        return digest(
+            [
+                category_scope,
+                classification_signature,
+                "llm",
+                "contextual-retrieval/1",
+                days,
+                LINK_TOP_K_PER_INCIDENT,
+                HELIX_SCHEMA,
+                HELIX_INSTRUCTIONS_VERSION,
+                comments,
+            ]
+        )
+
+    def _period_classification(
+        self, mode: str, signature: str
+    ) -> tuple[dict[str, Any], str] | None:
+        """The analytical artifact is scoped; its parent LLM ZIP may cover all history.
+
+        Keep the effective assignments, input identity, engine and prompt/model versions.
+        Manual revisions are intentional invalidations even when their labels are equal.
+        Unknown/non-LLM artifacts retain their original strict identity.
+        """
+        artifact = self.taxonomy.artifact(signature) or {}
+        if artifact.get("engine") != "llm" or not artifact.get("input_signature"):
+            return None
+        parent = self.taxonomy.artifact(artifact.get("taxonomy_signature", "")) or {}
+        config = parent.get("config", {})
+        if config.get("method") != "chatgpt_zip":
+            return None
+        payload = {key: value for key, value in artifact.items() if key != "signature"}
+        if digest(payload) != signature:
+            return None
+        return payload, str(config.get("manual_revision", "")) if mode == "COMPLETED" else ""
+
+    def _compatible_legacy_scopes(
+        self, context: UploadContext, inputs: dict[str, Any], mode: str, db: Any
+    ) -> Iterator[str]:
+        """Recover only exact v1 scopes proven by immutable analytical artifacts.
+
+        No incident, quote or partial candidate match is sufficient to prove that a
+        whole period was evaluated. This also preserves explicit empty decisions.
+        Frozen import jobs deliberately use their original scope, not this projection.
+        """
+        if "period_classification" not in inputs or inputs["period_classification"] is None:
+            return
+        payload, manual_revision = inputs["period_classification"]
+        signature = inputs["frame"].attrs["classification_signature"]
+        category_scope = inputs["classification_scopes"][mode]
+        days = inputs["analysis_horizon"]["max_days_apart"]
+        comments = inputs["comments"]
+        direct_scope = self._link_scope(category_scope, signature, days, comments)
+        yield direct_scope
+        stored_scopes = {
+            row[0]
+            for row in db.execute(
+                "SELECT DISTINCT scope FROM helix_incident_links WHERE context=?",
+                (context_key(context),),
+            )
+        } - {direct_scope, inputs["scopes"][mode]}
+        if not stored_scopes:
+            return
+        # Only the parent pointer may differ. Reconstruct the original signature
+        # in its original field order; compare its digest, never just the labels.
+        # Select metadata only, not the potentially large historical JSON payloads.
+        for old_signature, old_parent in db.execute(
+            "SELECT signature, json_extract(payload, '$.taxonomy_signature') "
+            "FROM taxonomy_artifacts WHERE context=? AND mode=? "
+            "AND json_extract(payload, '$.input_signature')=? "
+            "AND json_extract(payload, '$.engine')='llm' ORDER BY rowid DESC",
+            (context_key(context), mode, payload["input_signature"]),
+        ):
+            if old_signature == signature or not isinstance(old_parent, str):
+                continue
+            if digest({**payload, "taxonomy_signature": old_parent}) != old_signature:
+                continue
+            if mode == "COMPLETED":
+                # Manual revisions have an explicit replacement contract.
+                parent = self.taxonomy.artifact(old_parent) or {}
+                if parent.get("config", {}).get("manual_revision", "") != manual_revision:
+                    continue
+            legacy_scope = self._link_scope(category_scope, old_signature, days, comments)
+            if legacy_scope in stored_scopes:
+                yield legacy_scope
+
     def inputs(
         self,
         context: UploadContext,
@@ -349,19 +438,20 @@ class HelixExchange:
         classification_scopes = {
             mode: self.category_scope(mode, taxonomy_fingerprint(catalogs[mode]))
         }
-        scopes = {
-            mode: digest(
+        signature = frame.attrs["classification_signature"]
+        period_classification = self._period_classification(mode, signature)
+        if period_classification is not None:
+            payload, manual_revision = period_classification
+            signature = digest(
                 [
-                    classification_scopes[mode],
-                    frame.attrs["classification_signature"],
-                    "llm",
-                    "contextual-retrieval/1",
-                    horizon.max_days_apart,
-                    LINK_TOP_K_PER_INCIDENT,
-                    HELIX_SCHEMA,
-                    HELIX_INSTRUCTIONS_VERSION,
-                    comments,
+                    "period-classification/1",
+                    {key: value for key, value in payload.items() if key != "taxonomy_signature"},
+                    manual_revision,
                 ]
+            )
+        scopes = {
+            mode: self._link_scope(
+                classification_scopes[mode], signature, horizon.max_days_apart, comments
             )
         }
         return {
@@ -373,6 +463,7 @@ class HelixExchange:
             "modes": list(resolved),
             "taxonomies": catalogs,
             "scopes": scopes,
+            "period_classification": period_classification,
             "classification_scopes": classification_scopes,
             "incidents": rows,
             "comments": comments,
@@ -399,28 +490,60 @@ class HelixExchange:
                         result[mode][key] = item
         return result
 
-    def current(self, context: UploadContext, inputs: dict[str, Any]) -> dict[str, dict[str, Any]]:
-        categories = self.classifications(context, inputs)
+    def _load_links(
+        self,
+        db: Any,
+        context: UploadContext,
+        scope: str,
+        incidents: dict[str, Any],
+        categories: dict[str, Any],
+        current: dict[str, Any],
+    ) -> None:
+        for key, fingerprint, payload in db.execute(
+            "SELECT incident, fingerprint, payload FROM helix_incident_links "
+            "WHERE context=? AND scope=?",
+            (context_key(context), scope),
+        ):
+            if key not in categories or key in current:
+                continue
+            category = categories[key]
+            if fingerprint != digest([category, incidents[key]]):
+                continue
+            linking = strict_json(payload.encode())
+            if linking.get("linking_version") == HELIX_INSTRUCTIONS_VERSION:
+                current[key] = {**category, **linking}
+
+    def current(
+        self,
+        context: UploadContext,
+        inputs: dict[str, Any],
+        *,
+        categories: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        categories = self.classifications(context, inputs) if categories is None else categories
         incidents = {row["id"]: row for row in inputs["incidents"]}
         current: dict[str, dict[str, Any]] = {}
         with self.repository._connect() as db:
             for mode, scope in inputs["scopes"].items():
-                current[mode] = {}
-                for key, fingerprint, payload in db.execute(
-                    "SELECT incident, fingerprint, payload FROM helix_incident_links WHERE context=? AND scope=?",
-                    (context_key(context), scope),
-                ):
-                    linking = strict_json(payload.encode())
-                    if linking.get("linking_version") != HELIX_INSTRUCTIONS_VERSION:
-                        continue
-                    category = categories[mode].get(key)
-                    if category is not None and fingerprint == digest([category, incidents[key]]):
-                        current[mode][key] = {**category, **linking}
+                found: dict[str, Any] = {}
+                current[mode] = found
+                if not categories[mode]:
+                    continue
+                # The canonical scope always wins over a historical evaluation.
+                self._load_links(db, context, scope, incidents, categories[mode], found)
+                if len(found) < len(categories[mode]):
+                    for legacy_scope in self._compatible_legacy_scopes(context, inputs, mode, db):
+                        if legacy_scope != scope:
+                            self._load_links(
+                                db, context, legacy_scope, incidents, categories[mode], found
+                            )
+                        if len(found) == len(categories[mode]):
+                            break
         return current
 
     def status(self, context: UploadContext, inputs: dict[str, Any]) -> dict[str, Any]:
         classifications = self.classifications(context, inputs)
-        current = self.current(context, inputs)
+        current = self.current(context, inputs, categories=classifications)
         total = len(inputs["incidents"])
         counts = {
             mode: {"received": len(rows), "pending": total - len(rows)}
@@ -434,6 +557,14 @@ class HelixExchange:
         classified = sum(
             count for (lever, _), count in categories.items() if lever != FALLBACK_LEVER
         )
+        pending_by_month: dict[str, dict[str, int]] = {}
+        for incident in inputs["incidents"]:
+            key = incident["id"]
+            if key in current[mode]:
+                continue
+            month = incident["date"][:7]
+            pending = pending_by_month.setdefault(month, {"classification": 0, "linking": 0})
+            pending["linking" if key in rows else "classification"] += 1
         return {
             "analysis_horizon": inputs["analysis_horizon"],
             "mode": mode,
@@ -450,6 +581,10 @@ class HelixExchange:
             ],
             "taxonomies": counts,
             "pending": sum(item["pending"] for item in counts.values()),
+            "link_received": len(current[mode]),
+            "pending_by_month": [
+                {"month": month, **counts} for month, counts in sorted(pending_by_month.items())
+            ],
             "link_pending": sum(
                 len(set(classifications[mode]) - set(current[mode])) for mode in inputs["modes"]
             ),
@@ -465,8 +600,8 @@ class HelixExchange:
     ) -> dict[str, Any]:
         for mode in inputs["modes"]:
             self.taxonomy.guard_export(context, mode)
-        known = self.current(context, inputs)
         categories = self.classifications(context, inputs)
+        known = self.current(context, inputs, categories=categories)
         pending = []
         for row in inputs["incidents"]:
             modes = [
@@ -722,8 +857,8 @@ class HelixExchange:
                     },
                     "links": [link.model_dump() for link in row.links],
                 }
-        existing = self.current(context, frozen_inputs)
         categories = self.classifications(context, frozen_inputs)
+        existing = self.current(context, frozen_inputs, categories=categories)
         decisions: dict[tuple[str, str], tuple[Any, ...]] = {}
         for mode in frozen_inputs["modes"]:
             candidates = {
@@ -807,9 +942,10 @@ class HelixExchange:
         incidents: pd.DataFrame,
         *,
         max_days_apart: int = LINK_MAX_DAYS_APART,
+        current: dict[str, Any] | None = None,
     ) -> pd.DataFrame:
         mode = inputs["modes"][0]
-        current = self.current(context, inputs)[mode]
+        current = self.current(context, inputs)[mode] if current is None else current
         incident_ids = set(incidents["Incident Number"].astype(str))
         if not incident_ids or not incident_ids.issubset(current):
             raise ValueError(

@@ -361,3 +361,54 @@ def test_helix_classification_and_linking_share_ids_and_retain_categories(helix,
             "INC-0",
             "INC-1",
         }
+
+
+def test_august_llm_dashboard_stays_ready_after_later_classification(helix, monkeypatch):
+    handler, ctx, frame, incidents, client = helix
+    frame.drop(frame.index[3:], inplace=True)
+    frame["Fecha"] = pd.to_datetime(["2026-08-10", "2026-08-20", "2026-09-10"])
+    incidents = incidents.iloc[:3].copy()
+    incidents["Submit Date"] = pd.to_datetime(["2026-08-01", "2026-07-20", "2026-09-01"])
+    august = {**SEPTEMBER, "pop_month": "08", "score_channel": "Todos"}
+    comments = TaxonomyExchange(handler.taxonomy, handler.downloads)
+    comments.import_response(ctx, designer_zip(comments, ctx), "designer")
+    handler.taxonomy.configure(ctx, {"accept_proposal": True})
+    handler.taxonomy.configure(ctx, {"active": "DISCOVERED"})
+    import_comments(
+        comments, ctx, exported(comments.export(ctx, "classifier", **august)["saved_paths"])
+    )
+    inputs = handler.inputs(ctx, incidents, "DISCOVERED", **august)
+    request = exported(handler.export(ctx, inputs)["saved_paths"])
+    handler.import_response(
+        ctx, inputs, zipped(helix_response(request, inputs["comments"][0]["id"]))
+    )
+
+    dashboard = client.app.state.dashboard_service
+    monkeypatch.setattr(dashboard, "_load_helix_df", lambda context: incidents)
+    params = {"service_origin": ctx.service_origin, **august}
+    enabled = client.put("/api/taxonomy/helix/engine", params={**params, "engine": "llm"})
+    assert enabled.status_code == 200, enabled.text
+    assert enabled.json()["link_received"] == 2
+    before = client.get("/api/dashboard/linking", params=params)
+    assert before.status_code == 200, before.text
+    assert before.json()["diagnostics"]["evaluation_state"] == "MATCHED"
+
+    import_comments(
+        comments, ctx, exported(comments.export(ctx, "classifier", **SEPTEMBER)["saved_paths"])
+    )
+    dashboard.clear_caches()
+    status = client.get("/api/taxonomy/helix/engine", params=params).json()
+    assert status["linking_ready"] and status["link_received"] == status["total"] == 2
+    administration = client.get("/api/taxonomy/helix", params=params).json()
+    assert administration["ready"]
+    assert administration["pending"] == administration["link_pending"] == 0
+    after = client.get("/api/dashboard/linking", params=params)
+    assert after.status_code == 200, after.text
+    assert after.json()["diagnostics"]["evaluation_state"] == "MATCHED"
+    assert (
+        after.json()["diagnostics"]["evidence_pairs"]
+        == before.json()["diagnostics"]["evidence_pairs"]
+    )
+    assert not client.get(
+        "/api/taxonomy/helix/engine", params={**params, "pop_month": "09"}
+    ).json()["linking_ready"]

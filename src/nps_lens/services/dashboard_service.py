@@ -525,8 +525,9 @@ class DashboardService:
         selected_engine = (
             "llm" if kind == "comments" and mode == "DISCOVERED" else state.get(preference, "rules")
         )
-        total = received = 0
+        total = received = link_received = link_pending = 0
         linking_ready = False
+        helix_horizon: dict[str, Any] | None = None
         base_available = kind == "helix"
         reason = ""
         ready = False
@@ -570,8 +571,12 @@ class DashboardService:
                             context.service_origin, {}
                         ).get(self._resolve_score_channel(frame, score_channel), []),
                     )
-                    total = len(inputs["incidents"])
-                    received = len(handler.classifications(context, inputs)[mode])
+                    coverage = handler.status(context, inputs)
+                    total = coverage["total"]
+                    received = coverage["received"]
+                    link_received = coverage["link_received"]
+                    link_pending = coverage["link_pending"]
+                    helix_horizon = coverage["analysis_horizon"]
                     if total and received == total:
                         if (
                             not inputs["comments"]
@@ -580,7 +585,7 @@ class DashboardService:
                             reason = (
                                 "Completa la clasificación de los comentarios de la lente activa."
                             )
-                        elif len(handler.current(context, inputs)[mode]) != total:
+                        elif not coverage["ready"]:
                             reason = "Evalúa los vínculos pendientes desde Clasifica incidencias."
                         else:
                             linking_ready = True
@@ -603,6 +608,15 @@ class DashboardService:
             "total": total,
             "received": received,
             "pending": total - received,
+            **(
+                {
+                    "link_received": link_received,
+                    "link_pending": link_pending,
+                    "analysis_horizon": helix_horizon,
+                }
+                if kind == "helix"
+                else {}
+            ),
             "reason": reason
             or (
                 ""
@@ -1305,7 +1319,9 @@ class DashboardService:
             score_channel=score_channel,
             max_days_apart=max_days_apart,
         )
-        llm_pending = llm_status["selected_engine"] == "llm" and not llm_status.get("ready", False)
+        llm_pending = llm_status["selected_engine"] == "llm" and not llm_status.get(
+            "linking_ready", False
+        )
         handler = (
             HelixExchange(self.taxonomy, Path("."))
             if llm_status["selected_engine"] == "llm" and not llm_pending
@@ -1407,7 +1423,12 @@ class DashboardService:
                 )
                 if not llm_links_pending:
                     imported_links = handler.links(
-                        context, inputs, focus_df, helix_slice, max_days_apart=max_days_apart
+                        context,
+                        inputs,
+                        focus_df,
+                        helix_slice,
+                        max_days_apart=max_days_apart,
+                        current=current,
                     )
             base: dict[str, object] = {
                 "ready": False,

@@ -119,3 +119,17 @@ it("allows reevaluating links when the previous evaluation has no pending incide
   await userEvent.click(button);
   await waitFor(() => expect(fetcher).toHaveBeenCalledWith(expect.stringMatching(/\/helix\/export\?.*reevaluate=true/), expect.objectContaining({method:"POST"})));
 });
+
+it("distinguishes the selected comment period from Helix lookback and pending decisions", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/instructions")) return Response.json({versions:{helix:"1"},helix:"Clasifica incidencias"});
+    return Response.json({mode:"DISCOVERED",total:3,received:2,classified:2,unassigned:0,multiple:0,coverage:2/3,pending:1,link_pending:1,link_received:1,analysis_horizon:{link_comment_start:"2026-08-01",link_comment_end:"2026-08-31",helix_start:"2026-05-03",helix_end:"2026-08-31"},pending_by_month:[{month:"2026-05",classification:1,linking:0},{month:"2026-08",classification:0,linking:1}]});
+  }));
+  render(<SWRConfig value={{provider: () => new Map()}}><HelixClassifier context={{service_origin:"Bank",pop_year:"2026",pop_month:"08"}} mode="DISCOVERED" url="" disabled={false} onChange={async () => {}} /></SWRConfig>);
+  expect(await screen.findByText(/Ventana Helix: 2026-05-03 a 2026-08-31/)).toBeInTheDocument();
+  expect(screen.getByText(/incidencias con evaluación LLM vigente en el periodo seleccionado/)).toBeInTheDocument();
+  await userEvent.click(screen.getByText("Pendientes por mes de la incidencia Helix"));
+  expect(screen.getByText("2026-05")).toBeInTheDocument();
+  expect(screen.getByText("2026-08")).toBeInTheDocument();
+  expect(screen.getByRole("button",{name:"Descargar todos los ZIP de incidencias pendientes"})).toBeEnabled();
+});
