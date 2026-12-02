@@ -112,6 +112,16 @@ const DATA_TABS = [
 const SAMPLE_SIZES = [50, 100, 200, 500, 1000];
 const LINKING_NPS_GROUP = "Todos";
 type OperationalState = "operativo" | "sincronizando" | "generando";
+type OperationScope = {
+  serviceOrigin: string;
+  popYear: string;
+  popMonth: string;
+  scoreChannel: string;
+  npsGroup: string;
+};
+const INITIAL_SCOPE: OperationScope = {
+  serviceOrigin: "", popYear: "Todos", popMonth: "Todos", scoreChannel: "Todos", npsGroup: "Detractores"
+};
 
 function renderStrongMarkdown(text: string): ReactNode[] {
   const parts: ReactNode[] = [];
@@ -216,14 +226,11 @@ function formatKpiValue(
 }
 
 export function App() {
-  const [serviceOrigin, setServiceOrigin] = useState("");
+  const [insightScope, setInsightScope] = useState<OperationScope>(INITIAL_SCOPE);
+  const [adminScope, setAdminScope] = useState<OperationScope | null>(null);
   const [geographicOwners, setGeographicOwners] = useState<string[]>([]);
   const serviceOriginN1 = "";
   const serviceOriginN2 = "";
-  const [popYear, setPopYear] = useState("Todos");
-  const [popMonth, setPopMonth] = useState("Todos");
-  const [npsGroup, setNpsGroup] = useState("Detractores");
-  const [scoreChannel, setScoreChannel] = useState("Todos");
   const themeMode = "light" as const; // Market Pulse presentation; API keeps its explicit report theme contract.
   const [downloadsPath, setDownloadsPath] = useState("");
   const [helixBaseUrl, setHelixBaseUrl] = useState("");
@@ -237,6 +244,19 @@ export function App() {
   const [minSimilarity, setMinSimilarity] = useState(0.15);
   const [maxDaysApart, setMaxDaysApart] = useState(90);
   const [mainArea, setMainArea] = useState("insights");
+  const inInsights = mainArea === "insights";
+  // Administrative operations use an explicit company, not the Insights navigation.
+  // Until the first administrative selection, inherit the current analysis scope.
+  const activeScope = inInsights ? insightScope : adminScope ?? insightScope;
+  const { serviceOrigin, popYear, popMonth, scoreChannel, npsGroup } = activeScope;
+  function updateScope(changes: Partial<OperationScope>) {
+    if (inInsights) setInsightScope(current => ({ ...current, ...changes }));
+    else setAdminScope(current => ({ ...(current ?? insightScope), ...changes }));
+  }
+  const setPopYear = (value: string) => updateScope({ popYear: value });
+  const setPopMonth = (value: string) => updateScope({ popMonth: value });
+  const setScoreChannel = (value: string) => updateScope({ scoreChannel: value });
+  const setNpsGroup = (value: string) => updateScope({ npsGroup: value });
   const [mobile, setMobile] = useState(() => typeof window.matchMedia === "function" && window.matchMedia("(max-width:780px)").matches);
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
@@ -253,6 +273,7 @@ export function App() {
   const lastBusinessArea = useRef("business");
   useEffect(() => { if (["business", "ingest", "taxonomy"].includes(mainArea)) lastBusinessArea.current = mainArea; }, [mainArea]);
   const initialFilters = useRef<FilterValues | null>(null);
+  const initialAdminFilters = useRef<FilterValues | null>(null);
   const [insightTab, setInsightTab] = useState("summary");
   const [summaryTab, setSummaryTab] = useState("period-aggregates");
   const [npsTab, setNpsTab] = useState("topics");
@@ -313,15 +334,13 @@ export function App() {
     const latestMonth = getLatestAvailableMonth(
       config.available_months_by_year[latestYear] || config.available_months_by_year.Todos || []
     );
-    setServiceOrigin(config.default_service_origin);
-    setPopYear(latestYear);
-    setPopMonth(latestMonth);
-    setScoreChannel(
-      chooseDefaultOption(config.score_channels || ["Todos"], "Todos", config.preferences.score_channel)
-    );
-    setNpsGroup(
-      chooseDefaultOption(config.nps_groups || ["Todos"], "Detractores", config.preferences.nps_group_choice)
-    );
+    setInsightScope({
+      serviceOrigin: config.default_service_origin,
+      popYear: latestYear,
+      popMonth: latestMonth,
+      scoreChannel: chooseDefaultOption(config.score_channels || ["Todos"], "Todos", config.preferences.score_channel),
+      npsGroup: chooseDefaultOption(config.nps_groups || ["Todos"], "Detractores", config.preferences.nps_group_choice)
+    });
     setDownloadsPath(config.preferences.downloads_path || "");
     setHelixBaseUrl(config.preferences.helix_base_url || "");
     setReportDimensionAnalysis(config.preferences.report_dimension_analysis || "palanca");
@@ -543,7 +562,7 @@ export function App() {
       setActiveUploadId(null);
       return;
     }
-    setActiveUploadId((current) => current || uploads[0]?.upload_id || null);
+    setActiveUploadId(current => uploads.some(upload => upload.upload_id === current) ? current : uploads[0]?.upload_id || null);
   }, [uploads]);
 
   useEffect(() => {
@@ -607,13 +626,13 @@ export function App() {
 
   const preferencesPayload = useMemo<PreferencesPayload>(
     () => ({
-      service_origin: serviceOrigin,
+      service_origin: insightScope.serviceOrigin,
       service_origin_n1: serviceOriginN1,
       service_origin_n2: serviceOriginN2,
-      pop_year: popYear,
-      pop_month: popMonth,
-      nps_group_choice: npsGroup,
-      score_channel: scoreChannel,
+      pop_year: insightScope.popYear,
+      pop_month: insightScope.popMonth,
+      nps_group_choice: insightScope.npsGroup,
+      score_channel: insightScope.scoreChannel,
       theme_mode: themeMode,
       downloads_path: downloadsPath,
       helix_base_url: helixBaseUrl,
@@ -632,11 +651,11 @@ export function App() {
       downloadsPath,
       helixBaseUrl,
       reportDimensionAnalysis,
-      npsGroup,
-      popMonth,
-      popYear,
-      scoreChannel,
-      serviceOrigin,
+      insightScope.npsGroup,
+      insightScope.popMonth,
+      insightScope.popYear,
+      insightScope.scoreChannel,
+      insightScope.serviceOrigin,
       serviceOriginN1,
       serviceOriginN2,
       themeMode,
@@ -645,7 +664,7 @@ export function App() {
   );
 
   useEffect(() => {
-    if (!didHydrate.current || !serviceOrigin) {
+    if (!didHydrate.current || !insightScope.serviceOrigin) {
       return undefined;
     }
     const timeoutId = window.setTimeout(() => {
@@ -654,7 +673,7 @@ export function App() {
       });
     }, 300);
     return () => window.clearTimeout(timeoutId);
-  }, [preferencesPayload, serviceOrigin, serviceOriginN1]);
+  }, [preferencesPayload, insightScope.serviceOrigin, serviceOriginN1]);
 
   async function handleNpsUpload(payload: UploadSelectionPayload) {
     setIsMutating(true);
@@ -800,8 +819,23 @@ export function App() {
     setError(null);
     try {
       const nextConfig = await updateServiceOrigins(payload);
-      await mutateConfig(nextConfig, { revalidate: false });
-      await Promise.all([mutateDashboard(), mutateLinking(), mutateDataset()]);
+      const fallbackOwner = nextConfig.service_origins.includes(nextConfig.default_service_origin)
+        ? nextConfig.default_service_origin : nextConfig.service_origins[0];
+      if (fallbackOwner) {
+        setInsightScope(current => nextConfig.service_origins.includes(current.serviceOrigin)
+          ? current : { ...current, serviceOrigin: fallbackOwner });
+        setAdminScope(current => !current || nextConfig.service_origins.includes(current.serviceOrigin)
+          ? current : { ...current, serviceOrigin: fallbackOwner });
+      }
+      setGeographicOwners(nextConfig.service_origins);
+      if (!nextConfig.service_origins.includes(serviceOrigin)) {
+        // The new scope will fetch its own data. Never populate the old owner's cache.
+        clearCompanyFeedback();
+      } else {
+        // The hierarchy response describes the default company, not necessarily this one.
+        await mutateConfig();
+        await Promise.all([mutateDashboard(), mutateLinking(), mutateDataset()]);
+      }
     } catch (caughtError) {
       setError(caughtError instanceof Error ? caughtError.message : "Error desconocido");
     } finally {
@@ -881,14 +915,37 @@ export function App() {
       updated_at: null,
       status: "missing"
     };
-  const selectedUpload = uploads.find((upload) => upload.upload_id === activeUploadId) || latestNpsUpload;
+  const selectedUpload = uploads.find((upload) => upload.upload_id === activeUploadId)
+    || (latestNpsUpload?.service_origin === serviceOrigin ? latestNpsUpload : null);
+
+  const publicationAdmin = mainArea === "ingest" && ingestTab === "publication";
+  const classificationAdmin = mainArea === "taxonomy" || (mainArea === "business" && settingsTab === "advanced");
+  const adminNeedsCompany = mainArea === "data" || mainArea === "taxonomy" || mainArea === "ingest"
+    || (mainArea === "logs" && logRecord !== "telemetry")
+    || (mainArea === "business" && ["column-aliases", "advanced", "equivalences", "snapshots"].includes(settingsTab));
+  const adminNeedsPeriod = mainArea === "data" || classificationAdmin || publicationAdmin;
+
+  function clearCompanyFeedback() {
+    setError(null);
+    setTableOffset(0);
+    setActiveUploadId(null);
+    setLatestNpsUpload(null);
+    setLatestHelixUpload(null);
+  }
+
+  function selectCompany(owner: string) {
+    if (owner === serviceOrigin) return;
+    clearCompanyFeedback();
+    updateScope({ serviceOrigin: owner });
+  }
 
   function renderFilters() {
     const linkingView = mainArea === "insights" && insightTab === "linking";
     const commentsView = mainArea === "insights" && insightTab === "nps-analysis";
     const cohortsView = mainArea === "insights" && insightTab === "summary" && summaryTab === "cohorts";
     const gapsView = commentsView && npsTab === "gaps";
-    const analysisView = commentsView || linkingView || mainArea === "data";
+    const analysisView = commentsView || linkingView || mainArea === "data" || classificationAdmin;
+    const groupView = (analysisView && !linkingView && !gapsView && !classificationAdmin) || publicationAdmin;
     const years = config?.available_years || ["Todos"];
     const byYear = Object.fromEntries(Object.entries(config?.available_months_by_year || {}).map(([year, months])=>[year,filterOptions(months,formatMonthOptionLabel)]));
     const fields: FilterField[] = [
@@ -897,15 +954,16 @@ export function App() {
     ];
     const values: FilterValues = {year:popYear,month:popMonth,channel:scoreChannel,group:npsGroup,method:touchpointSource,dimension:gapDimension,row:cohortRow,column:cohortCol};
     if (analysisView) fields.push({key:"channel",label:"Canal",options:filterOptions(config?.score_channels || ["Todos"]),clear:"Todos",always:true,testId:"score-channel-select"});
-    if ((analysisView && !linkingView && !gapsView)) fields.push({key:"group",label:"Grupo Score",options:filterOptions(config?.nps_groups || ["Todos"]),clear:"Todos",always:true,testId:"score-group-select"});
+    if (groupView) fields.push({key:"group",label:"Grupo Score",options:filterOptions(config?.nps_groups || ["Todos"]),clear:"Todos",always:true,testId:"score-group-select"});
     if (linkingView) fields.push({key:"method",label:"Método de agrupación",options:causalMethodOptions,always:true});
     if (gapsView) fields.push({key:"dimension",label:"Dimensión",options:filterOptions(dashboard?.controls.dimensions || [gapDimension]),always:true});
     if (cohortsView) fields.push({key:"row",label:"Filas",options:filterOptions(dashboard?.controls.cohort_rows || [cohortRow]),always:true},{key:"column",label:"Columnas",options:filterOptions(dashboard?.controls.cohort_columns || [cohortCol]),always:true});
-    if (config && serviceOrigin && !initialFilters.current) initialFilters.current = {...values};
-    return <FilterPanel testId="analysis-filters" fields={fields} values={values} initial={initialFilters.current || values} disabled={actionsDisabled || !serviceOrigin} commit={next=>{
-      setPopYear(next.year); setPopMonth(next.month);
-      if (analysisView) setScoreChannel(next.channel);
-      if (analysisView && !linkingView && !gapsView) setNpsGroup(next.group);
+    const initial = inInsights ? initialFilters : initialAdminFilters;
+    if (config && serviceOrigin && !initial.current) initial.current = {...values};
+    return <FilterPanel testId="analysis-filters" fields={fields} values={values} initial={initial.current || values} disabled={actionsDisabled || !serviceOrigin} commit={next=>{
+      updateScope({ popYear: next.year, popMonth: next.month,
+        ...(analysisView ? {scoreChannel: next.channel} : {}),
+        ...(groupView ? {npsGroup: next.group} : {}) });
       if (linkingView) setTouchpointSource(next.method);
       if (gapsView) setGapDimension(next.dimension);
       if (cohortsView) {setCohortRow(next.row);setCohortCol(next.column);}
@@ -1575,21 +1633,27 @@ export function App() {
           <div className="bia-brand"><img src={biaLogo} alt={BRAND.initiative}/><span>{BRAND.initiative_credit}<br/>{BRAND.initiative_name}</span></div>
         </header>
         <PrimaryNav disabled={actionsDisabled} items={canAdmin ? PRIMARY_VIEWS : PUBLIC_VIEWS} value={mainArea === "insights" ? insightTab : "admin"} onChange={value=>startTransition(()=>{
-          if(value === "admin") setMainArea(mobile && lastAdminArea.current === "ingest" ? "business" : lastAdminArea.current);
-          else {if(mainArea!=="insights")lastAdminArea.current=mainArea;setMainArea("insights");setInsightTab(value);}
+          if(value === "admin") {
+            if (inInsights && adminScope && adminScope.serviceOrigin !== insightScope.serviceOrigin) clearCompanyFeedback();
+            setMainArea(mobile && lastAdminArea.current === "ingest" ? "business" : lastAdminArea.current);
+          } else {
+            if (!inInsights) {
+              lastAdminArea.current = mainArea;
+              if (serviceOrigin !== insightScope.serviceOrigin) clearCompanyFeedback();
+            }
+            setMainArea("insights");setInsightTab(value);
+          }
         })}/>
         <main className="workspace">
           <section className="section-head">
             <div><span className="section-kicker">Banca de Empresas e Instituciones</span><h2><span className="icon" aria-hidden="true" dangerouslySetInnerHTML={{__html:icons[screenId]||""}}/>{PRIMARY_VIEWS.find(item=>item.id===screenId)?.label}</h2><p>{VIEW_COPY[screenId]}</p></div>
-            <div className="report-slot">
+            {inInsights ? <div className="report-slot">
               <button aria-label="Generar reporte en PowerPoint" className="button report-action" data-testid="generate-report-button" disabled={actionsDisabled} onClick={()=>void handleDownloadReport()} type="button"><Icon name="presentation"/><span>Descargar informe</span></button>
-            </div>
+            </div> : null}
             <div className="data-freshness"><span className={`status-chip${operationalState!=="operativo"?" is-busy":""}`} aria-busy={operationalState!=="operativo"} data-testid="operational-state">{operationalState.toUpperCase()}</span><span className="muted" data-testid="status-copy">{statusCopy}</span></div>
-            {renderFilters()}
+            {inInsights ? renderFilters() : null}
           </section>
-          <GeographyTabs owners={geographicOwners} selected={serviceOrigin} disabled={actionsDisabled} onSelect={owner=>{
-            setError(null);setTableOffset(0);setActiveUploadId(null);setLatestNpsUpload(null);setLatestHelixUpload(null);setServiceOrigin(owner);
-          }}/>
+          {inInsights ? <GeographyTabs owners={geographicOwners} selected={serviceOrigin} disabled={actionsDisabled} onSelect={selectCompany}/> : null}
           <section className="workspace-stack">
           {error ? (
             <section className="error-banner" data-testid="error-banner">
@@ -1609,6 +1673,17 @@ export function App() {
                 <select id="admin-business-section" value={activeCatalog} disabled={actionsDisabled} onChange={event=>selectBusinessCatalog(event.target.value)}>
                   {BUSINESS_CATALOGS.filter(item=>!mobile || item.id!=="ingest").map(item=><option key={item.id} value={item.id}>{item.label}</option>)}
                 </select></label> : <label className="field">Registro<select id="admin-log-section" value={logRecord} disabled={actionsDisabled} onChange={event=>setLogRecord(event.target.value as typeof logRecord)}>{LOG_RECORDS.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>}
+            </section>
+          ) : null}
+
+          {!inInsights && canAdmin && adminNeedsCompany ? (
+            <section className="panel admin-catalog-selector" aria-label="Ámbito de la operación">
+              <label className="field">Compañía
+                <select value={serviceOrigin} disabled={actionsDisabled || !serviceOrigin} onChange={event=>selectCompany(event.target.value)}>
+                  {geographicOwners.map(owner=><option key={owner} value={owner}>{owner}</option>)}
+                </select>
+              </label>
+              {adminNeedsPeriod ? renderFilters() : null}
             </section>
           ) : null}
 

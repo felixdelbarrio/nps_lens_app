@@ -398,7 +398,9 @@ class TaxonomyService:
             # fingerprint and canonical text reuse after a new ingestion.
             resolved = original_labels(frame)
             resolved["Canal"] = registry.normalize_series("nps.Canal", resolved["Canal"])
-            return TaxonomyExchange(self, Path(".")).apply(context, resolved, selected)
+            return cast(
+                pd.DataFrame, TaxonomyExchange(self, Path(".")).apply(context, resolved, selected)
+            )
         return self.resolver.resolve(frame, selected, registry, item)
 
     def catalog(

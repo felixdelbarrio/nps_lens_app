@@ -592,6 +592,64 @@ describe("App", () => {
     });
   });
 
+  it("keeps Administration transversal and scopes company operations independently of Insights", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.mocked(globalThis.fetch);
+    const fallback = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/dashboard/context") {
+        const month = url.searchParams.get("service_origin") === "BBVA Argentina" ? "08" : "03";
+        return new Response(JSON.stringify({
+          ...contextPayload,
+          service_origins: ["BBVA México", "BBVA Argentina"],
+          available_months_by_year: { Todos: ["Todos", month], "2026": ["Todos", month] }
+        }));
+      }
+      if (url.pathname === "/api/uploads") {
+        return new Response(JSON.stringify(url.searchParams.get("service_origin") === "BBVA Argentina" ? [] : currentUploads));
+      }
+      return fallback(input, init);
+    });
+    renderApp();
+    await waitForInitialDashboard();
+    await clickReady(user, "button", "Administración");
+    expect(screen.queryByRole("button", { name: /^México$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Argentina$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Compañía", exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("analysis-filters")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("generate-report-button")).not.toBeInTheDocument();
+    await clickReady(user, "tab", "Logs");
+    expect(screen.queryByRole("combobox", { name: "Compañía", exact: true })).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Registro"), "history");
+    expect(screen.getByRole("combobox", { name: "Compañía", exact: true })).toHaveValue("BBVA México");
+    expect(screen.queryByTestId("analysis-filters")).not.toBeInTheDocument();
+    await clickReady(user, "tab", "Datos");
+    const company = screen.getByRole("combobox", { name: "Compañía", exact: true });
+    await waitFor(() => expect(company).toBeEnabled());
+    await user.selectOptions(company, "BBVA Argentina");
+    await waitFor(() => {
+      expect(company).toHaveValue("BBVA Argentina");
+      expect(filterControl("Mes")).toHaveValue("08");
+      expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
+      expect(fetchMock.mock.calls.some(([input]) => {
+        const url = new URL(String(input), "http://localhost");
+        return url.pathname === "/api/dashboard/data/nps" &&
+          url.searchParams.get("service_origin") === "BBVA Argentina" && url.searchParams.get("pop_month") === "08";
+      })).toBe(true);
+    });
+    expect(screen.queryByRole("button", { name: /^Argentina$/ })).not.toBeInTheDocument();
+    await clickReady(user, "button", "Evolución NPS");
+    await waitForInitialDashboard();
+    expect(screen.getByRole("button", { name: /^México$/, pressed: true })).toBeEnabled();
+    expect(screen.queryByRole("combobox", { name: "Compañía", exact: true })).not.toBeInTheDocument();
+    await clickReady(user, "button", "Administración");
+    await waitFor(() => {
+      expect(screen.getByRole("combobox", { name: "Compañía", exact: true })).toHaveValue("BBVA Argentina");
+      expect(filterControl("Mes")).toHaveValue("08");
+    });
+  });
+
   it("renders restored navigation, filters, traceability and uploads", async () => {
     const user = userEvent.setup();
     const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;

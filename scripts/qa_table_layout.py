@@ -4,15 +4,15 @@ Run: python scripts/qa_table_layout.py (requires Playwright/Chromium, like
 qa_webapp_responsive.py). No remote requests or real customer records.
 """
 
-from copy import deepcopy
 import json
 import os
 import shutil
+from copy import deepcopy
 
 from playwright.sync_api import sync_playwright
 from qa_webapp_responsive import FIXTURE, LONG_TEXT, assert_no_overflow, result, template
 
-INCIDENT_ID = "INC000104912804"
+INCIDENT_ID = "INC000100000001"
 EMAIL = "usuario.sintetico.con.nombre.muy.largo@example.invalid"
 STAMP = "2026-11-30T12:00:00Z"
 
@@ -22,42 +22,115 @@ def fixture():
     comments = publication["screens"]["comments"]
     topic = comments["topics"]["Web"]["Detractores"]
     topic["scope"]["count_label"] = "Comentarios · detractores"
-    topic["rows"] = [{"n": 64, "top_terms": ["Continuidad y rendimiento"], "examples": [LONG_TEXT * 3]}]
+    topic["rows"] = [
+        {"n": 64, "top_terms": ["Continuidad y rendimiento"], "examples": [LONG_TEXT * 3]},
+    ]
     evidence = publication["screens"]["linking"]["situation"]["evidence"]
-    evidence["columns"] = ["NPS Topic", "Incident ID", "Incident Summary", "Detractor Comment", "Confianza semántica"]
-    evidence["rows"] = [{
-        "NPS Topic": "Acceso y autenticación > Validación de dispositivo fallida",
-        "Incident ID": INCIDENT_ID,
-        "Incident ID__href": "https://example.invalid/incident/" + INCIDENT_ID,
-        "Incident Summary": LONG_TEXT * 3,
-        "Detractor Comment": "Texto sintético de prueba sin datos de clientes.",
-        "Confianza semántica": "n/d",
-    }]
+    evidence["columns"] = [
+        "NPS Topic",
+        "Incident ID",
+        "Incident Summary",
+        "Detractor Comment",
+        "Confianza semántica",
+    ]
+    evidence["rows"] = [
+        {
+            "NPS Topic": "Acceso y autenticación > Validación de dispositivo fallida",
+            "Incident ID": INCIDENT_ID,
+            "Incident ID__href": "https://example.invalid/incident/" + INCIDENT_ID,
+            "Incident Summary": LONG_TEXT * 3,
+            "Detractor Comment": "Texto sintético de prueba sin datos de clientes.",
+            "Confianza semántica": "n/d",
+        }
+    ]
     return publication
 
 
 def admin_responses():
-    user = {"email": EMAIL, "activeDays": 7, "sessions": 126, "views": 400, "errors": 3,
-            "lastSeenAt": STAMP, "firstSeenAt": "2026-11-01T10:00:00Z",
-            "recentSessions": 12, "recentEvents": 32, "events": 120}
+    user = {
+        "email": EMAIL,
+        "activeDays": 7,
+        "sessions": 126,
+        "views": 400,
+        "errors": 3,
+        "lastSeenAt": STAMP,
+        "firstSeenAt": "2026-11-01T10:00:00Z",
+        "recentSessions": 12,
+        "recentEvents": 32,
+        "events": 120,
+    }
     return {
-        "getAdminConsole": {"version": "qa", "contract": "5.1", "publications": 1,
-            "audiences": 1, "reports": 1, "access": {"ready": True},
-            "latest": [{"owner": "BBVA España", "period": "Noviembre 2026", "generatedAt": STAMP,
-                        "importedAt": STAMP, "method": "Journeys rotos"}]},
-        "getUsageAnalytics": {"generatedAt": STAMP, "kpis": {}, "weekOverWeek": {},
-            "tracking": {"rowsAnalyzed": 120}, "adoptionUsers": [user],
-            "mostActive": [user], "leastActive": [user], "dailyTrend": [], "adoptionTrend": []},
-        "getNewsletterAudit": {"ready": True, "rows": [{"at": STAMP, "user": EMAIL,
-            "mode": "test", "owner": "BBVA España", "requested": 120, "accepted": 119, "status": "PARTIAL"}]},
-        "getNewsletterWorkspace": {"scope": {"scopeKey": "qa", "ownerSupportCompany": "BBVA España"},
-            "subject": "QA", "recipients": [{"email": EMAIL, "active": True}], "activeCount": 1,
-            "sender": {"ready": True, "name": "QA", "effective": "qa@example.invalid"}},
-        "getActivityReport": {"generatedAt": STAMP, "summary": {"performanceVersion": "qa", "performanceEvents": 20,
-            "historicalEvents": 5, "errors": 2, "serverP95Ms": 12, "renderP95Ms": 34},
+        "getAdminConsole": {
+            "version": "qa",
+            "contract": "5.1",
+            "publications": 1,
+            "audiences": 1,
+            "reports": 1,
+            "access": {"ready": True},
+            "latest": [
+                {
+                    "owner": "BBVA España",
+                    "period": "Noviembre 2026",
+                    "generatedAt": STAMP,
+                    "importedAt": STAMP,
+                    "method": "Journeys rotos",
+                }
+            ],
+        },
+        "getUsageAnalytics": {
+            "generatedAt": STAMP,
+            "kpis": {},
+            "weekOverWeek": {},
+            "tracking": {"rowsAnalyzed": 120},
+            "adoptionUsers": [user],
+            "mostActive": [user],
+            "leastActive": [user],
+            "dailyTrend": [],
+            "adoptionTrend": [],
+        },
+        "getNewsletterAudit": {
+            "ready": True,
+            "rows": [
+                {
+                    "at": STAMP,
+                    "user": EMAIL,
+                    "mode": "test",
+                    "owner": "BBVA España",
+                    "requested": 120,
+                    "accepted": 119,
+                    "status": "PARTIAL",
+                }
+            ],
+        },
+        "getNewsletterWorkspace": {
+            "scope": {"scopeKey": "qa", "ownerSupportCompany": "BBVA España"},
+            "subject": "QA",
+            "recipients": [{"email": EMAIL, "active": True}],
+            "activeCount": 1,
+            "sender": {"ready": True, "name": "QA", "effective": "qa@example.invalid"},
+        },
+        "getActivityReport": {
+            "generatedAt": STAMP,
+            "summary": {
+                "performanceVersion": "qa",
+                "performanceEvents": 20,
+                "historicalEvents": 5,
+                "errors": 2,
+                "serverP95Ms": 12,
+                "renderP95Ms": 34,
+            },
             "slowCalls": [{"operation": "getPublishedShell", "durationMs": 125}],
-            "screens": [{"view": "Comentarios", "count": 30}], "actions": [{"action": "Filtros", "count": 12}],
-            "events": [{"timestamp": STAMP, "user": EMAIL, "action": "getPublishedShell", "durationMs": 125}]},
+            "screens": [{"view": "Comentarios", "count": 30}],
+            "actions": [{"action": "Filtros", "count": 12}],
+            "events": [
+                {
+                    "timestamp": STAMP,
+                    "user": EMAIL,
+                    "action": "getPublishedShell",
+                    "durationMs": 125,
+                }
+            ],
+        },
         "getEvolutionNpsSettings": {"visible": True},
         "getPublicationSettings": {"id": "qa", "url": ""},
     }
@@ -65,10 +138,17 @@ def admin_responses():
 
 def open_app(page, *, admin=False):
     page.goto("about:blank")
-    viewer = {"isAdmin": admin, "local": not admin, "evolutionNpsVisible": True,
-              "scopeKey": "qa", "reportUrl": "", "publicationCatalog": [],
-              "adminContext": "qa", "selectedScopeKey": "qa",
-              "newsletterCatalog": [{"scopeKey": "qa", "label": "QA"}]}
+    viewer = {
+        "isAdmin": admin,
+        "local": not admin,
+        "evolutionNpsVisible": True,
+        "scopeKey": "qa",
+        "reportUrl": "",
+        "publicationCatalog": [],
+        "adminContext": "qa",
+        "selectedScopeKey": "qa",
+        "newsletterCatalog": [{"scopeKey": "qa", "label": "QA"}],
+    }
     html = result(template(), fixture(), viewer)
     if admin:
         # Stub the authenticated RPC boundary, not the production renderer.
@@ -85,18 +165,22 @@ def open_app(page, *, admin=False):
 
 def check_table(table, width):
     table.wait_for(state="visible")
+    font_size = table.locator("tbody td").first.evaluate(
+        "e=>parseFloat(getComputedStyle(e).fontSize)",
+    )
+    assert font_size >= 15
     if width <= 780:
         assert table.locator("tbody td .record-label").first.is_visible()
         assert table.locator("tbody td").first.evaluate("e=>getComputedStyle(e).display") == "block"
         assert table.evaluate("e=>e.scrollWidth<=e.clientWidth+2")
-        assert table.locator("tbody td").first.evaluate("e=>parseFloat(getComputedStyle(e).fontSize)") >= 15
     else:
-        headers = table.locator("thead th").evaluate_all("""es=>es.map(e=>({
+        headers = table.locator("thead th").evaluate_all(
+            """es=>es.map(e=>({
           width:e.getBoundingClientRect().width,height:e.getBoundingClientRect().height,
-          kind:e.dataset.columnKind,text:e.innerText}))""")
+          kind:e.dataset.columnKind,text:e.innerText}))""",
+        )
         assert min(header["width"] for header in headers) >= 111, headers
         assert max(header["height"] for header in headers) <= 120, headers
-        assert table.locator("tbody td").first.evaluate("e=>parseFloat(getComputedStyle(e).fontSize)") >= 15
         assert table.evaluate("e=>getComputedStyle(e).tableLayout==='fixed'")
 
 
@@ -126,7 +210,10 @@ def check_reader(page, width):
 def check_admin(page, width):
     page.set_viewport_size({"width": width, "height": 900})
     open_app(page, admin=True)
+    assert page.locator("#screen-markets").is_visible()
     page.locator("#admin-nav").click()
+    assert page.locator("#screen-markets").is_hidden()
+    assert page.locator("#screen-filters").is_hidden()
     for route, selector, count in (
         ("health", "#health-body .record-table", 1),
         ("usage", "#admin-adoption-rows .record-table", 1),
@@ -134,6 +221,8 @@ def check_admin(page, width):
         ("logs", "#log-history .record-table", 1),
     ):
         page.locator(f'[data-admin-route="{route}"]').click()
+        assert page.locator("#screen-markets").is_hidden()
+        assert page.locator("#screen-filters").is_hidden()
         tables = page.locator(selector)
         tables.first.wait_for(state="visible")
         assert tables.count() == count
@@ -153,7 +242,13 @@ def check_admin(page, width):
     page.locator(".recipient-row").first.wait_for(state="visible")
     assert EMAIL in page.locator(".recipient-row").first.inner_text()
     assert_no_overflow(page, width, "subscribers")
-    print(f"PASS admin {width}px: publications, adoption, users, logs, telemetry and subscriptions", flush=True)
+    page.locator('[data-view="nps-analysis"]').click()
+    assert page.locator("#screen-markets").is_visible()
+    assert page.locator("#screen-filters").is_visible()
+    print(
+        f"PASS admin {width}px: publications, adoption, users, logs, telemetry and subscriptions",
+        flush=True,
+    )
 
 
 def main():
