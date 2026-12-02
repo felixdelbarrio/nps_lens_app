@@ -574,7 +574,7 @@ describe("App", () => {
       expect(filterControl("Mes")).toHaveValue("08");
       expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
     });
-    await clickReady(user, "button", "Generar reporte en PowerPoint");
+    await clickReady(user, "button", "Informes: Generar reporte en PowerPoint");
     await waitFor(() => expect(fetchMock.mock.calls.some(([input]) => {
       const url = new URL(String(input), "http://localhost");
       return url.pathname === "/api/dashboard/report/pptx" &&
@@ -618,7 +618,9 @@ describe("App", () => {
     expect(screen.queryByRole("button", { name: /^Argentina$/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox", { name: "Compañía", exact: true })).not.toBeInTheDocument();
     expect(screen.queryByTestId("analysis-filters")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("generate-report-button")).not.toBeInTheDocument();
+    expect(screen.getByTestId("generate-report-button")).toBeInTheDocument();
+    expect(screen.getByTestId("generate-report-button").nextElementSibling).toBe(screen.getByRole("button", { name: "Administración" }));
+    expect(screen.getByTestId("generate-report-button").closest("nav")).toHaveClass("main-nav");
     await clickReady(user, "tab", "Logs");
     expect(screen.queryByRole("combobox", { name: "Compañía", exact: true })).not.toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("Registro"), "history");
@@ -639,6 +641,16 @@ describe("App", () => {
       })).toBe(true);
     });
     expect(screen.queryByRole("button", { name: /^Argentina$/ })).not.toBeInTheDocument();
+    await clickReady(user, "button", "Informes: Generar reporte en PowerPoint");
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([input]) => {
+        const url = new URL(String(input), "http://localhost");
+        return url.pathname === "/api/dashboard/report/pptx" &&
+          url.searchParams.get("service_origin") === "BBVA México" && url.searchParams.get("pop_month") === "03";
+      })).toBe(true);
+      expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
+    });
+    expect(screen.getByRole("button", { name: "Administración" })).toHaveAttribute("aria-current", "page");
     await clickReady(user, "button", "Evolución NPS");
     await waitForInitialDashboard();
     expect(screen.getByRole("button", { name: /^México$/, pressed: true })).toBeEnabled();

@@ -136,14 +136,14 @@ def admin_responses():
     }
 
 
-def open_app(page, *, admin=False):
+def open_app(page, *, admin=False, report_url=""):
     page.goto("about:blank")
     viewer = {
         "isAdmin": admin,
         "local": not admin,
         "evolutionNpsVisible": True,
         "scopeKey": "qa",
-        "reportUrl": "",
+        "reportUrl": report_url,
         "publicationCatalog": [],
         "adminContext": "qa",
         "selectedScopeKey": "qa",
@@ -162,6 +162,45 @@ def open_app(page, *, admin=False):
     page.set_content(html, wait_until="domcontentloaded")
     page.wait_for_selector("#primary-nav button", state="visible")
 
+
+
+REPORT_URL = "https://docs.google.com/presentation/d/qa_report/edit"
+
+
+def check_report_navigation(page, width):
+    page.set_viewport_size({"width": width, "height": 900})
+    open_app(page, admin=True, report_url=REPORT_URL)
+    report = page.locator("#report-link")
+    admin = page.locator("#admin-nav")
+    assert report.is_visible()
+    assert report.inner_text() == "Informes"
+    assert report.get_attribute("href") == REPORT_URL
+    assert report.get_attribute("target") == "_blank"
+    assert report.get_attribute("rel") == "noopener noreferrer"
+    assert report.evaluate("e=>e.nextElementSibling.id==='admin-nav'")
+    assert admin.evaluate("e=>parseFloat(getComputedStyle(e).marginInlineStart)") == 0
+    assert report.evaluate("e=>e.getBoundingClientRect().height>=44")
+    if width > 780:
+        nav_right = page.locator("#primary-nav").evaluate(
+            "e=>e.getBoundingClientRect().right-parseFloat(getComputedStyle(e).paddingRight)"
+        )
+        assert abs(nav_right - admin.bounding_box()["x"] - admin.bounding_box()["width"]) <= 2
+    admin.click()
+    assert report.is_visible()
+    assert report.get_attribute("href") == REPORT_URL
+    assert page.locator("#screen-markets").is_hidden()
+    assert page.locator("#screen-filters").is_hidden()
+    assert_no_overflow(page, width, "admin reports navigation")
+    open_app(page, admin=True)
+    assert report.is_hidden()
+    assert report.get_attribute("href") is None
+    if width > 780:
+        assert admin.evaluate("e=>parseFloat(getComputedStyle(e).marginInlineStart)") > 0
+    open_app(page, report_url=REPORT_URL)
+    assert report.is_visible()
+    assert admin.count() == 0
+    assert_no_overflow(page, width, "reader reports navigation")
+    print(f"PASS report navigation {width}px", flush=True)
 
 def check_table(table, width):
     table.wait_for(state="visible")
@@ -267,6 +306,8 @@ def main():
                 check_reader(page, width)
             for width in (1440, 1024, 390, 320):
                 check_admin(page, width)
+            for width in (1440, 390, 320):
+                check_report_navigation(page, width)
             assert not errors, errors
         finally:
             browser.close()

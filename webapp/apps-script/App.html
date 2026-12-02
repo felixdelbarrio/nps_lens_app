@@ -30,7 +30,7 @@
     if(!reportLink)return;
     if(reportUrl)reportLink.href=reportUrl;
     else reportLink.removeAttribute('href');
-    reportLink.hidden=!reportUrl;
+    reportLink.hidden=!reportUrl||geographyLoading;
   }
   const summaryViews = [['period-aggregates','Evolución'],['daily','NPS vs detractores'],['volume-mix','Cómo y cuándo lo dicen'],['cohorts','Comparativas cruzadas']];
   const npsViews = [['topics','Qué dicen los clientes'],['gaps','Brechas NPS']];
@@ -717,8 +717,8 @@
   function setScreenTitle(id,title){const node=$('screen-title');node.replaceChildren();if(window.NpsUI.icons[id]){const icon=document.createElement('span');icon.className='icon';icon.setAttribute('aria-hidden','true');icon.innerHTML=window.NpsUI.icons[id];node.append(icon);}node.append(document.createTextNode(title));}
   function renderNavigation() {
     const active=state.adminRoute?'admin':state.section;
-    const items=[...insightSections,['report','Informe'],...(viewer.isAdmin&&!viewer.causalMethodLocked?[['admin','Administración']]:[])];
-    $('primary-nav').innerHTML=items.map(([id,name])=>id==='report'?`<a id="report-link" class="nav-button" aria-label="Informe" target="_blank" rel="noopener noreferrer" hidden><span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 3h16v13H4zM12 16v5m-4 0h8M8 12l3-3 3 2 3-4"/></svg></span><span class="nav-label">Informe</span></a>`:`<button type="button" class="nav-button${id===active?' active':''}" ${id===active?'aria-current="page"':''} ${id==='admin'?'id="admin-nav"':''} aria-label="${esc(name)}" data-view="${esc(id)}"><span class="icon" aria-hidden="true">${window.NpsUI.icons[id]||''}</span><span class="nav-label">${esc(name)}</span>${id==='admin'||id==='linking'?`<span class="nav-label-compact" aria-hidden="true">${id==='admin'?'Admin.':'Helix ↔ VoC'}</span>`:''}</button>`).join('');
+    const items=[...insightSections,['report','Informes'],...(viewer.isAdmin&&!viewer.causalMethodLocked?[['admin','Administración']]:[])];
+    $('primary-nav').innerHTML=items.map(([id,name])=>id==='report'?`<a id="report-link" class="nav-button nav-utility-start" aria-label="Informes" title="Abrir presentación publicada" target="_blank" rel="noopener noreferrer" hidden><span class="icon" aria-hidden="true">${window.NpsUI.icons.report}</span><span class="nav-label">Informes</span></a>`:`<button type="button" class="nav-button${id===active?' active':''}" ${id===active?'aria-current="page"':''} ${id==='admin'?'id="admin-nav"':''} aria-label="${esc(name)}" data-view="${esc(id)}"><span class="icon" aria-hidden="true">${window.NpsUI.icons[id]||''}</span><span class="nav-label">${esc(name)}</span>${id==='admin'||id==='linking'?`<span class="nav-label-compact" aria-hidden="true">${id==='admin'?'Admin.':'Helix ↔ VoC'}</span>`:''}</button>`).join('');
     updateReportLink(viewer.reportUrl);$('report-link').onclick=()=>queueActivity('presentation_open');
     $('primary-nav').querySelectorAll('[data-view]').forEach(button=>{button.disabled=geographyLoading;button.onclick=()=>button.dataset.view==='admin'?openAdmin(lastAdminRoute):openPublic(button.dataset.view);});
     const secondary=$('secondary-nav');

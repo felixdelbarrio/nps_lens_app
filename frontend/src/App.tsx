@@ -52,7 +52,6 @@ import { SettingsSheet, SETTINGS_TABS } from "./components/SettingsSheet";
 import type { SettingsTab } from "./components/SettingsSheet";
 import { UploadsTable } from "./components/UploadsTable";
 import { HelixUploadsTable } from "./components/HelixUploadsTable";
-import { Icon } from "./components/Icon";
 import {
   formatDelta,
   formatMetric,
@@ -849,13 +848,13 @@ export function App() {
     setError(null);
     try {
       const savedPath = await downloadExecutiveReport({
-        service_origin: serviceOrigin,
+        service_origin: insightScope.serviceOrigin,
         service_origin_n1: serviceOriginN1,
         service_origin_n2: serviceOriginN2,
-        pop_year: popYear,
-        pop_month: popMonth,
+        pop_year: insightScope.popYear,
+        pop_month: insightScope.popMonth,
         nps_group: LINKING_NPS_GROUP,
-        score_channel: scoreChannel,
+        score_channel: insightScope.scoreChannel,
         min_similarity: minSimilarity,
         max_days_apart: maxDaysApart,
         touchpoint_source: touchpointSource,
@@ -1632,7 +1631,7 @@ export function App() {
           <div className="brand"><img className="bbva-logo" src="/assets/brand/bbva-bei.png" alt={BRAND.name}/><h1 className="brand-product">{BRAND.product}</h1></div>
           <div className="bia-brand"><img src={biaLogo} alt={BRAND.initiative}/><span>{BRAND.initiative_credit}<br/>{BRAND.initiative_name}</span></div>
         </header>
-        <PrimaryNav disabled={actionsDisabled} items={canAdmin ? PRIMARY_VIEWS : PUBLIC_VIEWS} value={mainArea === "insights" ? insightTab : "admin"} onChange={value=>startTransition(()=>{
+        <PrimaryNav disabled={actionsDisabled} items={canAdmin ? PRIMARY_VIEWS : PUBLIC_VIEWS} value={mainArea === "insights" ? insightTab : "admin"} onReport={()=>void handleDownloadReport()} onChange={value=>startTransition(()=>{
           if(value === "admin") {
             if (inInsights && adminScope && adminScope.serviceOrigin !== insightScope.serviceOrigin) clearCompanyFeedback();
             setMainArea(mobile && lastAdminArea.current === "ingest" ? "business" : lastAdminArea.current);
@@ -1647,9 +1646,6 @@ export function App() {
         <main className="workspace">
           <section className="section-head">
             <div><span className="section-kicker">Banca de Empresas e Instituciones</span><h2><span className="icon" aria-hidden="true" dangerouslySetInnerHTML={{__html:icons[screenId]||""}}/>{PRIMARY_VIEWS.find(item=>item.id===screenId)?.label}</h2><p>{VIEW_COPY[screenId]}</p></div>
-            {inInsights ? <div className="report-slot">
-              <button aria-label="Generar reporte en PowerPoint" className="button report-action" data-testid="generate-report-button" disabled={actionsDisabled} onClick={()=>void handleDownloadReport()} type="button"><Icon name="presentation"/><span>Descargar informe</span></button>
-            </div> : null}
             <div className="data-freshness"><span className={`status-chip${operationalState!=="operativo"?" is-busy":""}`} aria-busy={operationalState!=="operativo"} data-testid="operational-state">{operationalState.toUpperCase()}</span><span className="muted" data-testid="status-copy">{statusCopy}</span></div>
             {inInsights ? renderFilters() : null}
           </section>

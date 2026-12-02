@@ -108,7 +108,13 @@ def test_admin_navigation_and_activity_are_centralized() -> None:
     assert "Enviar prueba" in app
     assert "recordActivityEvents" in app
     assert "recordTelemetry" not in app
-    assert ".report-action" in design
+    assert ".main-nav .nav-utility-start" in design
+    assert 'class="nav-button nav-utility-start"' in app
+    assert ".report-slot" not in design
+    primary_nav = (ROOT / "frontend" / "src" / "components" / "PrimaryNav.tsx").read_text(
+        encoding="utf-8"
+    )
+    assert 'className="nav-button nav-utility-start"' in primary_nav
     assert (
         ".settings-page{display:flex;flex-direction:column;"
         "gap:var(--space-3);min-width:0;width:100%}" in design
