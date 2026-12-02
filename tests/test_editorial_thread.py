@@ -102,7 +102,9 @@ def test_newsletter_never_attributes_another_topics_evidence_to_the_primary_sign
 
 def test_webapp_table_respects_published_column_order_even_with_sorted_json_keys():
     source = Path("webapp/apps-script/App.html").read_text()
-    function = source[source.index("  function table(") : source.index("  function metric(")]
+    function = source[source.index("  function tableFrame(") : source.index("  function metric(")]
+    shared = Path("webapp/apps-script/FilterControls.html").read_text()
+    shared = shared.removeprefix("<script>\n").removesuffix("</script>\n")
     columns = [
         "Detractor Comment",
         "Incident ID",
@@ -119,6 +121,8 @@ def test_webapp_table_respects_published_column_order_even_with_sorted_json_keys
     }
     script = (
         "const assert=require('node:assert/strict'); const rows=v=>Array.isArray(v)?v:[]; const esc=v=>String(v??''); const label=v=>v; const format=v=>v; const evidenceText=v=>v;"
+        + "\nconst window = {};\n"
+        + shared
         + function
     )
     script += f"const html=table([{json.dumps(row, sort_keys=True)}],100,{json.dumps(columns)});"

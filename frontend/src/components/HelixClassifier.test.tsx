@@ -46,6 +46,25 @@ it.each([false,true])("enables the linking toggle only when linking_ready=%s", a
     expect(screen.getByText(/Completa comentarios e incidencias/)).toBeInTheDocument();
   }
 });
+it("allows returning to rules when the selected LLM has pending evaluations", async () => {
+  let engine = "llm";
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") engine = new URL(url, "http://localhost").searchParams.get("engine")!;
+    return Response.json({selected_engine:engine,ready:false,linking_ready:false,reason:"Evaluación LLM pendiente",active:"DISCOVERED",received:1,total:2});
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const onChange = vi.fn(async () => {});
+  render(<SWRConfig value={{provider: () => new Map()}}><ClassificationEngineControl kind="helix" context={{service_origin:"Bank"}} disabled={false} onChange={onChange} /></SWRConfig>);
+  await screen.findByText(/Evaluación LLM pendiente/);
+  const toggle = screen.getByRole("switch", {name:"Vinculación con LLM"});
+  expect(toggle).toBeChecked();
+  expect(toggle).toBeEnabled();
+  await userEvent.click(toggle);
+  await waitFor(() => expect(toggle).not.toBeChecked());
+  expect(toggle).toBeDisabled();
+  expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("engine=rules"), expect.objectContaining({method:"PUT"}));
+  await waitFor(() => expect(onChange).toHaveBeenCalled());
+});
 it("exports pending link evaluations from the incident classifier", async () => {
   const fetcher = vi.fn(async (url: string) => {
     if (url.includes("/instructions")) return Response.json({versions:{helix:"2"},helix:"Reglas Helix"});
@@ -99,4 +118,18 @@ it("allows reevaluating links when the previous evaluation has no pending incide
   expect(button).toBeEnabled();
   await userEvent.click(button);
   await waitFor(() => expect(fetcher).toHaveBeenCalledWith(expect.stringMatching(/\/helix\/export\?.*reevaluate=true/), expect.objectContaining({method:"POST"})));
+});
+
+it("distinguishes the selected comment period from Helix lookback and pending decisions", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/instructions")) return Response.json({versions:{helix:"1"},helix:"Clasifica incidencias"});
+    return Response.json({mode:"DISCOVERED",total:3,received:2,classified:2,unassigned:0,multiple:0,coverage:2/3,pending:1,link_pending:1,link_received:1,analysis_horizon:{link_comment_start:"2026-08-01",link_comment_end:"2026-08-31",helix_start:"2026-05-03",helix_end:"2026-08-31"},pending_by_month:[{month:"2026-05",classification:1,linking:0},{month:"2026-08",classification:0,linking:1}]});
+  }));
+  render(<SWRConfig value={{provider: () => new Map()}}><HelixClassifier context={{service_origin:"Bank",pop_year:"2026",pop_month:"08"}} mode="DISCOVERED" url="" disabled={false} onChange={async () => {}} /></SWRConfig>);
+  expect(await screen.findByText(/Ventana Helix: 2026-05-03 a 2026-08-31/)).toBeInTheDocument();
+  expect(screen.getByText(/incidencias con evaluación LLM vigente en el periodo seleccionado/)).toBeInTheDocument();
+  await userEvent.click(screen.getByText("Pendientes por mes de la incidencia Helix"));
+  expect(screen.getByText("2026-05")).toBeInTheDocument();
+  expect(screen.getByText("2026-08")).toBeInTheDocument();
+  expect(screen.getByRole("button",{name:"Descargar todos los ZIP de incidencias pendientes"})).toBeEnabled();
 });

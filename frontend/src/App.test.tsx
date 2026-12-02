@@ -574,7 +574,7 @@ describe("App", () => {
       expect(filterControl("Mes")).toHaveValue("08");
       expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
     });
-    await clickReady(user, "button", "Generar reporte en PowerPoint");
+    await clickReady(user, "button", "Informes: Generar reporte en PowerPoint");
     await waitFor(() => expect(fetchMock.mock.calls.some(([input]) => {
       const url = new URL(String(input), "http://localhost");
       return url.pathname === "/api/dashboard/report/pptx" &&
@@ -589,6 +589,76 @@ describe("App", () => {
       expect(filterControl("Mes")).toHaveValue("Todos");
       expect(screen.getByTestId("analysis-filters")).toHaveTextContent("Mes: Todos");
       expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
+    });
+  });
+
+  it("keeps Administration transversal and scopes company operations independently of Insights", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.mocked(globalThis.fetch);
+    const fallback = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (input, init) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/dashboard/context") {
+        const month = url.searchParams.get("service_origin") === "BBVA Argentina" ? "08" : "03";
+        return new Response(JSON.stringify({
+          ...contextPayload,
+          service_origins: ["BBVA México", "BBVA Argentina"],
+          available_months_by_year: { Todos: ["Todos", month], "2026": ["Todos", month] }
+        }));
+      }
+      if (url.pathname === "/api/uploads") {
+        return new Response(JSON.stringify(url.searchParams.get("service_origin") === "BBVA Argentina" ? [] : currentUploads));
+      }
+      return fallback(input, init);
+    });
+    renderApp();
+    await waitForInitialDashboard();
+    await clickReady(user, "button", "Administración");
+    expect(screen.queryByRole("button", { name: /^México$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Argentina$/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: /^Compañía$/ })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("analysis-filters")).not.toBeInTheDocument();
+    expect(screen.getByTestId("generate-report-button")).toBeInTheDocument();
+    expect(screen.getByTestId("generate-report-button").nextElementSibling).toBe(screen.getByRole("button", { name: "Administración" }));
+    expect(screen.getByTestId("generate-report-button").closest("nav")).toHaveClass("main-nav");
+    await clickReady(user, "tab", "Logs");
+    expect(screen.queryByRole("combobox", { name: /^Compañía$/ })).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Registro"), "history");
+    expect(screen.getByRole("combobox", { name: /^Compañía$/ })).toHaveValue("BBVA México");
+    expect(screen.queryByTestId("analysis-filters")).not.toBeInTheDocument();
+    await clickReady(user, "tab", "Datos");
+    const company = screen.getByRole("combobox", { name: /^Compañía$/ });
+    await waitFor(() => expect(company).toBeEnabled());
+    await user.selectOptions(company, "BBVA Argentina");
+    await waitFor(() => {
+      expect(company).toHaveValue("BBVA Argentina");
+      expect(filterControl("Mes")).toHaveValue("08");
+      expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
+      expect(fetchMock.mock.calls.some(([input]) => {
+        const url = new URL(String(input), "http://localhost");
+        return url.pathname === "/api/dashboard/data/nps" &&
+          url.searchParams.get("service_origin") === "BBVA Argentina" && url.searchParams.get("pop_month") === "08";
+      })).toBe(true);
+    });
+    expect(screen.queryByRole("button", { name: /^Argentina$/ })).not.toBeInTheDocument();
+    await clickReady(user, "button", "Informes: Generar reporte en PowerPoint");
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([input]) => {
+        const url = new URL(String(input), "http://localhost");
+        return url.pathname === "/api/dashboard/report/pptx" &&
+          url.searchParams.get("service_origin") === "BBVA México" && url.searchParams.get("pop_month") === "03";
+      })).toBe(true);
+      expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
+    });
+    expect(screen.getByRole("button", { name: "Administración" })).toHaveAttribute("aria-current", "page");
+    await clickReady(user, "button", "Evolución NPS");
+    await waitForInitialDashboard();
+    expect(screen.getByRole("button", { name: /^México$/, pressed: true })).toBeEnabled();
+    expect(screen.queryByRole("combobox", { name: /^Compañía$/ })).not.toBeInTheDocument();
+    await clickReady(user, "button", "Administración");
+    await waitFor(() => {
+      expect(screen.getByRole("combobox", { name: /^Compañía$/ })).toHaveValue("BBVA Argentina");
+      expect(filterControl("Mes")).toHaveValue("08");
     });
   });
 

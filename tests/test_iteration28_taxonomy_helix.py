@@ -59,6 +59,23 @@ def test_comment_classification_survives_non_semantic_record_updates(exchange):
 
     assert handler.progress(context)["pending"] == 0
     assert handler.export(context, stage="classifier")["saved_paths"] == []
+    resolved = handler.taxonomy.resolve(context, mode="DISCOVERED")
+    assert resolved.loc[0, "Palanca"] == "Atención"
+    assert resolved.loc[0, "Subpalanca"] == "Resolución"
+
+    # The canonical equivalence accepted by progress must also reach analytics.
+    frame.loc[0, "Comment"] = "  " + frame.loc[0, "Comment"].upper() + "  "
+    assert handler.progress(context)["pending"] == 0
+    resolved = handler.taxonomy.resolve(context, mode="DISCOVERED")
+    assert resolved.loc[0, "Palanca"] == "Atención"
+    assert resolved.loc[0, "Subpalanca"] == "Resolución"
+
+    # A genuinely different narrative still requires a new classification.
+    frame.loc[0, "Comment"] = "Una nueva narrativa sin equivalencia"
+    resolved = handler.taxonomy.resolve(context, mode="DISCOVERED")
+    assert resolved.loc[0, "Palanca"] == ""
+    assert resolved.loc[0, "Subpalanca"] == ""
+    assert handler.progress(context)["pending"] == 1
 
 
 def test_manual_origin_priority_renames_deletes_and_empty_categories(exchange):
@@ -157,6 +174,27 @@ def helix_response(request, nps_id, entity="Resolución"):
             if name.startswith("incidents/")
         },
     }
+
+
+def test_helix_august_reuses_discovered_comments_after_reingestion(helix):
+    handler, ctx, frame, incidents, client = helix
+    frame["Fecha"] = pd.Timestamp("2026-08-15")
+    incidents = incidents.iloc[:3].copy()
+    incidents["Submit Date"] = pd.Timestamp("2026-08-15")
+    comments = TaxonomyExchange(handler.taxonomy, handler.downloads)
+    discover(comments, ctx)
+    frame.loc[0, "_business_key"] = "reingested-august-comment"
+    scope = {"pop_year": "2026", "pop_month": "08"}
+    assert comments.progress(ctx, **scope)["pending"] == 0
+    inputs = handler.inputs(ctx, incidents, "DISCOVERED", **scope)
+    assert not inputs["frame"].attrs["classification_pending"]
+    assert len(inputs["incidents"]) == 3
+    assert handler.status(ctx, inputs)["pending"] == 3
+    dashboard = client.app.state.dashboard_service
+    resolved = dashboard._load_nps_df(ctx)
+    assert not resolved.attrs["classification_pending"]
+    assert resolved["Palanca"].eq("Atención").all()
+    assert resolved["Subpalanca"].eq("Resolución").all()
 
 
 def test_helix_partial_pending_atomic_and_stale(helix):

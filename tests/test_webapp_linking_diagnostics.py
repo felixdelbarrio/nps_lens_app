@@ -8,9 +8,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_linking_diagnostics_render_empty_results_and_escape_scope() -> None:
     source = (ROOT / "webapp/apps-script/App.html").read_text()
+    shared = (ROOT / "webapp/apps-script/FilterControls.html").read_text()
+    shared = shared.removeprefix("<script>\n").removesuffix("</script>\n")
     helpers = source.split("  const rows =", 1)[1].split("  const summaryViews", 1)[0]
     functions = []
     for name in [
+        "tableFrame",
         "table",
         "evidenceText",
         "linkingDiagnostics",
@@ -24,7 +27,9 @@ def test_linking_diagnostics_render_empty_results_and_escape_scope() -> None:
         [
             "node",
             "-e",
-            "const rows ="
+            "const window = {};\n"
+            + shared
+            + "\nconst rows ="
             + helpers
             + "\n".join(functions)
             + r"""
@@ -66,11 +71,11 @@ let disposeScreenFilters = () => {};
 const initialCommentFilters = null;
 const geographyLoading = false;
 let filterConfig;
-const window = {NpsUI:{mountFilters(root,config){
+window.NpsUI.mountFilters = (root,config) => {
   assert.equal(root,filterRoot);
   filterConfig=config;
   return () => {};
-}}};
+};
 function assertLinkingScope(){
   renderScreenFilters();
   assert.equal(filterRoot.hidden,false);

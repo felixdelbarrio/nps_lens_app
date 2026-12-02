@@ -198,6 +198,19 @@ class TaxonomyService:
         current = self.artifact(signatures.get(mode, "")) or {}
         if fingerprint is not None:
             if (
+                mode == "DISCOVERED"
+                and "taxonomy_fingerprint" not in current
+                and current.get("taxonomy")
+                and current.get("config", {}).get("instructions_version")
+                == COMMENT_CLASSIFIER_INSTRUCTIONS_VERSION
+            ):
+                # Older artifacts preserve their semantic catalog. Derive its identity
+                # without changing the stored artifact or accepting a different catalog.
+                current = {
+                    **current,
+                    "taxonomy_fingerprint": taxonomy_fingerprint(current["taxonomy"]),
+                }
+            if (
                 current.get("taxonomy_fingerprint") == fingerprint
                 and current.get("config", {}).get("instructions_version")
                 == COMMENT_CLASSIFIER_INSTRUCTIONS_VERSION
@@ -298,7 +311,7 @@ class TaxonomyService:
         registry = self.registry(context)
         available = self.available(context, frame, registry)
         state = self.state(context)
-        resolved = self._resolve_available(frame, mode, registry, available, state)
+        resolved = self._resolve_available(context, frame, mode, registry, available, state)
         selected = resolved.attrs["taxonomy_mode"]
         engine = "llm" if selected == "DISCOVERED" else "rules"
         if (
@@ -316,7 +329,9 @@ class TaxonomyService:
             )
             return resolved
         parent = (
-            self.classification_artifact(context, selected)
+            self.classification_artifact(
+                context, selected, fingerprint=taxonomy_fingerprint(self.catalog(context, selected))
+            )
             if engine == "llm"
             else available[selected]
         )
@@ -351,6 +366,7 @@ class TaxonomyService:
 
     def _resolve_available(
         self,
+        context: UploadContext,
         frame: pd.DataFrame,
         mode: Optional[str],
         registry: EquivalenceRegistry,
@@ -373,12 +389,19 @@ class TaxonomyService:
                 out["Canal"] = frame["_business_key"].map(lookup)
             out.attrs["taxonomy_mode"] = selected
             return out
-        resolved = self.resolver.resolve(frame, selected, registry, item)
-        if selected == "DISCOVERED" and item and item.get("comment_hashes"):
-            hashes = frame["Comment"].fillna("").map(lambda value: digest(str(value)))
-            valid = frame["_business_key"].map(item["comment_hashes"]) == hashes
-            resolved.loc[~valid, ["Palanca", "Subpalanca"]] = ""
-        return resolved
+        if selected == "DISCOVERED":
+            if not (state.get("discovered_taxonomy") or (item or {}).get("taxonomy")):
+                raise ValueError("La taxonomía descubierta no contiene un catálogo válido.")
+            from nps_lens.services.taxonomy_exchange import TaxonomyExchange
+
+            # Use the same validated assignments as progress/export, including exact
+            # fingerprint and canonical text reuse after a new ingestion.
+            resolved = original_labels(frame)
+            resolved["Canal"] = registry.normalize_series("nps.Canal", resolved["Canal"])
+            return cast(
+                pd.DataFrame, TaxonomyExchange(self, Path(".")).apply(context, resolved, selected)
+            )
+        return self.resolver.resolve(frame, selected, registry, item)
 
     def catalog(
         self, context: UploadContext, mode: str, *, normalized: bool = True, semantic: bool = True
@@ -734,7 +757,7 @@ class TaxonomyService:
                     {"mode": mode, "available": False, "stale": mode in state.get("artifacts", {})}
                 )
                 continue
-            resolved = self._resolve_available(frame, mode, registry, available, state)
+            resolved = self._resolve_available(context, frame, mode, registry, available, state)
             classified = labels(resolved, "Palanca").str.strip().ne("") & labels(
                 resolved, "Subpalanca"
             ).str.strip().ne("")

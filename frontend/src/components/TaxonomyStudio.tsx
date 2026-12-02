@@ -1,3 +1,4 @@
+import { TableCell, TableFrame, type TableColumn } from "./TableFrame";
 import { formatVolume, formatPercentage, formatMetric } from "../utils/numberFormat";
 import { useState } from "react";
 import useSWR, { useSWRConfig } from "swr";
@@ -8,6 +9,8 @@ import { NavigationTabs } from "./NavigationTabs";
 import { HelixClassifier } from "./HelixClassifier";
 import { TaxonomyProject } from "./TaxonomyProject";
 import { TaxonomyDownload } from "./TaxonomyDownload";
+const COMPARE_COLUMNS: readonly TableColumn[] = [["Origen", "category"], ["Destino", "category"], ["Volumen", "metric"], ["% del origen", "metric"]];
+const EXPLORE_COLUMNS: readonly TableColumn[] = [["Palanca", "category"], ["Subpalanca", "category"], ["Volumen", "metric"], ["% respuestas", "metric"], ["NPS", "metric"], ["P / N / D", "text"], ["Ejemplos", "narrative"]];
 const jsonRequest = (method: string, body: unknown) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 type Props = { classificationContext?: TaxonomyContext; context: TaxonomyContext; onChange: () => Promise<void>; disabled?: boolean };
 type Exploration = { rows: Array<Record<string, string | number | string[]>>; total: number; comparable?: number; groups?: number; audit?: { multi_parent_sublevers: string[]; generic_labels: string[]; note: string }; note?: string };
@@ -89,7 +92,22 @@ function TaxonomyExplorer({ context, mode, left, right }: { context: TaxonomyCon
       {compare ? <p>Comparables {exploration.comparable}/{exploration.total}</p> : null}
       {exploration.audit ? <p>Subpalancas bajo varias Palancas: {exploration.audit.multi_parent_sublevers.join(", ") || "ninguna"}. Categorías genéricas: {exploration.audit.generic_labels.join(", ") || "ninguna"}.</p> : null}
       <p className="field-hint">{compare ? "Distribución de respuestas entre las categorías de ambas taxonomías." : "P / N / D: promotores, neutros y detractores."}</p>
-      {exploration.rows.length ? <><div className="table-scroll taxonomy-table-shell"><table className="data-table taxonomy-table"><thead><tr>{(compare ? ["Origen", "Destino", "Volumen", "% del origen"] : ["Palanca", "Subpalanca", "Volumen", "% respuestas", "NPS", "P / N / D", "Ejemplos"]).map((label, index) => <th scope="col" className={index >= 2 && index < (compare ? 4 : 6) ? "numeric" : undefined} key={label}>{label}</th>)}</tr></thead><tbody>{exploration.rows.map((row, i) => <tr key={i}>{compare ? <><td>{row.from_lever} &gt; {row.from_sublever}</td><td>{row.to_lever} &gt; {row.to_sublever}</td><td className="numeric">{formatVolume(row.volume)}</td><td className="numeric">{formatPercentage(row.share)}</td></> : <><td>{row.Palanca}</td><td>{row.Subpalanca}{row.criterion ? <details className="taxonomy-criterion"><summary>Criterio semántico</summary><p>{row.criterion}</p></details> : null}</td><td className="numeric">{formatVolume(row.volume)}</td><td className="numeric">{formatPercentage(row.share)}</td><td className="numeric">{formatMetric(row.nps)}</td><td className="numeric">{formatVolume(row.promoters)} / {formatVolume(row.neutrals)} / {formatVolume(row.detractors)}</td><td>{Array.isArray(row.examples) && row.examples.length ? <details><summary>{row.examples.length} ejemplos</summary>{row.examples.map((text, index) => <p key={index}>{text}</p>)}</details> : "—"}</td></>}</tr>)}</tbody></table></div>
+      {exploration.rows.length ? <><TableFrame columns={compare ? COMPARE_COLUMNS : EXPLORE_COLUMNS} label={compare ? "Comparación de taxonomías" : "Exploración de taxonomía"} cards={!compare} className="taxonomy-table" shellClassName="taxonomy-table-shell">
+        <tbody role="rowgroup">{exploration.rows.map((row, i) => <tr role="row" key={i}>{compare ? <>
+          <TableCell column={COMPARE_COLUMNS[0]} cards={false}>{row.from_lever} &gt; {row.from_sublever}</TableCell>
+          <TableCell column={COMPARE_COLUMNS[1]} cards={false}>{row.to_lever} &gt; {row.to_sublever}</TableCell>
+          <TableCell column={COMPARE_COLUMNS[2]} cards={false}>{formatVolume(row.volume)}</TableCell>
+          <TableCell column={COMPARE_COLUMNS[3]} cards={false}>{formatPercentage(row.share)}</TableCell>
+        </> : <>
+          <TableCell column={EXPLORE_COLUMNS[0]}>{row.Palanca}</TableCell>
+          <TableCell column={EXPLORE_COLUMNS[1]}>{row.Subpalanca}{row.criterion ? <details className="taxonomy-criterion"><summary>Criterio semántico</summary><p>{row.criterion}</p></details> : null}</TableCell>
+          <TableCell column={EXPLORE_COLUMNS[2]}>{formatVolume(row.volume)}</TableCell>
+          <TableCell column={EXPLORE_COLUMNS[3]}>{formatPercentage(row.share)}</TableCell>
+          <TableCell column={EXPLORE_COLUMNS[4]}>{formatMetric(row.nps)}</TableCell>
+          <TableCell column={EXPLORE_COLUMNS[5]} className="numeric">{formatVolume(row.promoters)} / {formatVolume(row.neutrals)} / {formatVolume(row.detractors)}</TableCell>
+          <TableCell column={EXPLORE_COLUMNS[6]}>{Array.isArray(row.examples) && row.examples.length ? <details><summary>{row.examples.length} ejemplos</summary>{row.examples.map((text, index) => <p key={index}>{text}</p>)}</details> : "—"}</TableCell>
+        </>}</tr>)}</tbody>
+      </TableFrame>
       <div className="inline-actions"><button disabled={isLoading || offset === 0} onClick={() => setOffset(Math.max(0, offset - 100))}>Anterior</button><span>{offset + 1}–{offset + exploration.rows.length} de {compare ? exploration.groups : exploration.total}</span><button disabled={isLoading || offset + 100 >= (compare ? exploration.groups! : exploration.total)} onClick={() => setOffset(offset + 100)}>Siguiente</button></div></> : null}
     </div> : null}
   </details>

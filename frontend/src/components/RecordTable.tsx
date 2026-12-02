@@ -1,3 +1,5 @@
+import { recordTableKinds } from "../design/tables.js";
+import { TableCell, TableFrame, type TableColumn } from "./TableFrame";
 import { EvidenceText } from "./EvidenceText";
 import { formatDisplayValue } from "../utils/numberFormat";
 
@@ -6,9 +8,11 @@ type RecordTableProps = {
   emptyMessage: string;
   testId?: string;
   columns?: string[];
+  cards?: boolean;
+  label?: string;
 };
 
-export function RecordTable({ rows, emptyMessage, testId, columns: providedColumns }: RecordTableProps) {
+export function RecordTable({ rows, emptyMessage, testId, columns: providedColumns, cards = true, label = "Tabla de resultados" }: RecordTableProps) {
   if (!rows.length) {
     return <p className="empty-state">{emptyMessage}</p>;
   }
@@ -16,6 +20,9 @@ export function RecordTable({ rows, emptyMessage, testId, columns: providedColum
   const columns = (providedColumns?.length ? providedColumns : Object.keys(rows[0] || {})).filter(
     (column) => !column.endsWith("__href") && !column.endsWith("__hyperlink") && !column.endsWith("__segments")
   );
+
+  const kinds = recordTableKinds(columns, rows);
+  const tableColumns: TableColumn[] = columns.map((column, index) => [column, kinds[index]]);
 
   function renderCell(row: Record<string, unknown>, column: string, rowIndex: number) {
     const hrefCandidate = row[`${column}__href`] ?? row[`${column}__hyperlink`];
@@ -38,25 +45,16 @@ export function RecordTable({ rows, emptyMessage, testId, columns: providedColum
   }
 
   return (
-    <div className="table-scroll record-table-shell">
-      <table className="data-table record-table" role="table" data-testid={testId}>
-        <thead role="rowgroup">
-          <tr role="row">
-            {columns.map((column) => (
-              <th scope="col" role="columnheader" key={column}>{column}</th>
+    <TableFrame columns={tableColumns} label={label} cards={cards} testId={testId}>
+      <tbody role="rowgroup">
+        {rows.map((row, rowIndex) => (
+          <tr role="row" key={`record-row-${rowIndex}`}>
+            {columns.map((column, index) => (
+              <TableCell column={tableColumns[index]} cards={cards} key={`${rowIndex}-${column}`}>{renderCell(row, column, rowIndex)}</TableCell>
             ))}
           </tr>
-        </thead>
-        <tbody role="rowgroup">
-          {rows.map((row, rowIndex) => (
-            <tr role="row" key={`record-row-${rowIndex}`}>
-              {columns.map((column) => (
-                <td role="cell" key={`${rowIndex}-${column}`}><span className="record-label" aria-hidden="true">{column}</span>{renderCell(row, column, rowIndex)}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+        ))}
+      </tbody>
+    </TableFrame>
   );
 }
