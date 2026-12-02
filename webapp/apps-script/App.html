@@ -31,7 +31,7 @@
     else reportLink.removeAttribute('href');
     reportLink.hidden=!reportUrl;
   }
-  const summaryViews = [['period-aggregates','Agregados por periodo'],['daily','NPS clásico vs detractores'],['volume-mix','Cómo y cuándo lo dicen'],['cohorts','Comparativas cruzadas']];
+  const summaryViews = [['period-aggregates','Evolución'],['daily','NPS vs detractores'],['volume-mix','Cómo y cuándo lo dicen'],['cohorts','Comparativas cruzadas']];
   const npsViews = [['topics','Qué dicen los clientes'],['gaps','Brechas NPS']];
   const fallbackLinkingViews = [['situation','Situación del periodo'],['entity-summary','Resumen de evidencia'],['scenarios','Análisis de escenarios de evidencia']];
   const settingsViews = [['evolution','Evolución NPS'],['telemetry','Telemetría'],['adoption','Adopción'],['publication','Publicación']];
@@ -213,11 +213,14 @@
   function contentTabs(items, active=state.view, dataAttribute='detail', ariaLabel='Detalle de pantalla') {
     return items.length ? `<nav class="content-tabs" aria-label="${esc(ariaLabel)}">${items.map(([id,name]) => `<button class="tab ${id === active ? 'active' : ''}" data-${dataAttribute}="${esc(id)}">${esc(name)}</button>`).join('')}</nav>` : '';
   }
-  function kpiCards(block, fallback, withDeltas) {
+  function kpiCards(block, fallback, withDeltas, analysisScope=false) {
     const kpis = block?.kpis || fallback || {};
     const display = block?.display || {};
     const deltas=(withDeltas??block?.show_deltas)?block?.deltas||{}:{};
-    return `<div class="metric-grid metric-grid-5">${[['Comentarios','comments'],['Score medio','nps_average'],['NPS clásico','classic_nps'],['Detractores','detractor_rate'],['Promotores','promoter_rate']].map(([name,key]) => metric(name,display[key] ?? kpis[key],deltas[key])).join('')}</div>`;
+    const fields = analysisScope
+      ? [['Comentarios','comments'],['Score medio','nps_average'],['Detractores','detractor_count'],['Promotores','promoter_count']]
+      : [['NPS','classic_nps'],['Comentarios','comments'],['Score medio','nps_average'],['Detractores','detractor_rate'],['Promotores','promoter_rate']];
+    return `<div class="metric-grid ${analysisScope?'metric-grid-4':'metric-grid-5 monthly-evolution-kpis'}">${fields.map(([name,key]) => metric(name,display[key] ?? kpis[key],deltas[key])).join('')}</div>`;
   }
   function noteList(items, empty='') { const values=rows(items); return values.length?`<article class="note-card"><ul class="plain-list">${values.map(item=>`<li>${richText(item)}</li>`).join('')}</ul></article>`:(empty?`<article class="note-card"><p class="muted">${esc(empty)}</p></article>`:''); }
   function heading(eyebrow,title,copy,controls='') { return `<div class="panel-head panel-head-inline"><div>${eyebrow?`<p class="eyebrow">${esc(eyebrow)}</p>`:''}<h3>${esc(title)}</h3>${copy?`<p class="muted">${esc(copy)}</p>`:''}</div>${controls}</div>`; }
@@ -226,14 +229,15 @@
   function summary(view) {
     const overview = dashboard.overview || {};
     const cumulative=dashboard.scope?.cumulative;
-    const overviewHeader=hero(cumulative?.label||'Datos acumulados',cumulative?.note,{eyebrow:'Ámbito de análisis',body:kpiCards(cumulative,dashboard.kpis,false)});
-    const tabs = overviewHeader+contentTabs(summaryViews);
+    const overviewHeader=hero(cumulative?.label||'Datos acumulados',cumulative?.note,{eyebrow:'Ámbito de análisis',body:kpiCards(cumulative,{},false,true)});
+    const monthlyReady=dashboard.metric_basis==='calendar_month_v1';
+    const tabs = (monthlyReady?overviewHeader:'')+contentTabs(summaryViews);
+    if(!monthlyReady&&['period-aggregates','daily'].includes(view))return tabs+`<section class="panel"><p class="muted">Esta edición utiliza la metodología anterior. Regenera y publica el periodo desde NPS Lens para consultar el NPS mensual.</p></section>`;
     if (view === 'period-aggregates') {
-      const historical=dashboard.scope?.historical;
       const period = dashboard.scope?.period;
-      return tabs+`<section class="panel stack-panel">${historical?heading('',historical.label,historical.note)+kpiCards(historical,dashboard.kpis,false):''}${heading('',period?.label||dashboard.context_label||'Periodo seleccionado',period?.note||'')}${kpiCards(period,dashboard.kpis)}${figure(overview.period_aggregates_figure,'period-chart')}</section>`;
+      return tabs+`<section class="panel stack-panel">${heading('',period?.label||dashboard.context_label||'Periodo seleccionado',period?.note||'')}${period?.base_label?`<p class="muted monthly-comparison-note">Variaciones respecto a ${esc(period.base_label)}.</p>`:''}${kpiCards(period,dashboard.kpis)}${heading('','NPS mensual','Cada punto corresponde al NPS de su propio mes.')}${figure(overview.period_aggregates_figure,'period-chart')}</section>`;
     }
-    if (view === 'daily') return tabs+`<section class="panel stack-panel">${figure(overview.daily_kpis_figure,'daily-kpis')}${figure(overview.daily_mix_figure,'daily-mix')}${noteList(overview.daily_explanation_bullets)}</section>`;
+    if (view === 'daily') return tabs+`<section class="panel stack-panel">${heading('','NPS acumulado del mes','Cada día incorpora las respuestas desde el inicio del mes.')}${figure(overview.daily_kpis_figure,'daily-kpis')}${figure(overview.daily_mix_figure,'daily-mix')}${noteList(overview.daily_explanation_bullets)}</section>`;
     if (view === 'volume-mix') return tabs+`<section class="panel">${figure(overview.daily_volume_mix_figure,'volume-chart')}</section>`;
     const cohorts=dashboard.cohorts||{}; return tabs+`<section class="panel stack-panel">${heading('Cohortes','Bolsas de fricción','',`<div class="inline-actions">${readonlyField('Canal','Web')}${readonlyField('Filas',cohorts.row_dimension)}${readonlyField('Columnas',cohorts.column_dimension)}</div>`)}${figure(cohorts.figure,'cohort-chart')}</section>`;
   }
@@ -242,10 +246,11 @@
     const topic=comments.topics?.[state.scoreChannel]?.[state.npsGroup]||{};
     const topicScope=topic.scope||{},countLabel=topicScope.count_label||'Comentarios';
     if (view === 'topics') { const topicRows=rows(topic.rows).map(row=>({[countLabel]:row.n,'Tópico > problema':rows(row.top_terms).join(', '),Ejemplos:rows(row.examples).join(' · ')})); return tabs+`<section class="panel stack-panel">${heading('Problemas observados',topicScope.title||'Qué dicen los clientes',topicScope.subtitle)}${figure(topic.figure,'topics-chart')}${table(topicRows,250,[countLabel,'Tópico > problema','Ejemplos'])}${noteList(topic.insights)}</section>`; }
+    if(dashboard.metric_basis!=='calendar_month_v1')return tabs+'<section class="panel"><p class="muted">Regenera y publica esta edición para consultar brechas frente al mes anterior.</p></section>';
     const gaps=comments.gaps?.[state.scoreChannel]?.[state.gapDimension]||{}, gapLabel=gaps.gap_column_label||'Brecha vs Base', periodLabel=compactPeriodLabel(dashboard.context_label);
-    const gapRows=rows(gaps.table).map(row=>({Valor:row.value,'Peso en la muestra':row.sample_share==null?'—':format(row.sample_share*100)+'%',[`Total opiniones [${periodLabel}]`]:row.n,[`Opiniones detractoras [${periodLabel}]`]:row.detractors,[`% promotor [${periodLabel}]`]:row.promoter_rate==null?'—':format(row.promoter_rate*100)+'%',[`% detractor [${periodLabel}]`]:row.detractor_rate==null?'—':format(row.detractor_rate*100)+'%',[`NPS Clásico [${periodLabel}]`]:row.nps,[gapLabel]:row.gap_vs_base}));
+    const gapRows=rows(gaps.table).map(row=>({Valor:row.value,'Peso en la muestra':row.sample_share==null?'—':format(row.sample_share*100)+'%',[`Total opiniones [${periodLabel}]`]:row.n,[`Opiniones detractoras [${periodLabel}]`]:row.detractors,[`% promotor [${periodLabel}]`]:row.promoter_rate==null?'—':format(row.promoter_rate*100)+'%',[`% detractor [${periodLabel}]`]:row.detractor_rate==null?'—':format(row.detractor_rate*100)+'%',[`NPS [${periodLabel}]`]:row.nps,[gapLabel]:row.gap_vs_base}));
     const range=gaps.base_range?.start&&gaps.base_range?.end?` (${esc(format(gaps.base_range.start))} - ${esc(format(gaps.base_range.end))})`:'';
-    return tabs+`<section class="panel stack-panel">${heading('Brechas',gaps.title||'Brechas NPS',gaps.subtitle)}<p class="metric-note">NPS clásico global de la base histórica: <strong>${esc(format(gaps.base_nps))}</strong>${range}</p>${figure(gaps.figure,'gaps-chart')}${table(gapRows,250,['Valor','Peso en la muestra',`Total opiniones [${periodLabel}]`,`Opiniones detractoras [${periodLabel}]`,`% promotor [${periodLabel}]`,`% detractor [${periodLabel}]`,`NPS Clásico [${periodLabel}]`,gapLabel])}</section>`;
+    return tabs+`<section class="panel stack-panel">${heading('Brechas',gaps.title||'Brechas NPS',gaps.subtitle)}<p class="metric-note">NPS global del mes anterior: <strong>${esc(format(gaps.base_nps))}</strong>${range}</p>${figure(gaps.figure,'gaps-chart')}${table(gapRows,250,['Valor','Peso en la muestra',`Total opiniones [${periodLabel}]`,`Opiniones detractoras [${periodLabel}]`,`% promotor [${periodLabel}]`,`% detractor [${periodLabel}]`,`NPS [${periodLabel}]`,gapLabel])}</section>`;
   }
   function evidenceText(text, segments) {
     return Array.isArray(segments) && segments.length ? segments.map(segment => segment.bold ? `<strong>${esc(segment.text)}</strong>` : esc(segment.text)).join('') : esc(text);

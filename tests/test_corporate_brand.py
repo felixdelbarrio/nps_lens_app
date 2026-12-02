@@ -95,7 +95,8 @@ def test_branding_signs_every_slide_with_unique_numbering_and_reuses_artwork(bra
     explanation = next(shape for shape in history.shapes if shape.name == "Historical explanation")
     assert explanation.top + explanation.height <= Inches(4.90)
     assert len(explanation.text_frame.paragraphs) == 3
-    assert "NPS clásico de la base histórica" in explanation.text
+    assert "NPS del mes anterior (Diciembre 2025)" in explanation.text
+    assert "NPS clásico" not in explanation.text
 
 
 def test_newsletter_and_browser_assets_share_the_signature_and_font(tmp_path):

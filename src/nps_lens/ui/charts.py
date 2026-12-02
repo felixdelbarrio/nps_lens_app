@@ -9,6 +9,7 @@ import pandas as pd
 
 from nps_lens.analytics.causal_evidence import engine_quality, link_confidence_label
 from nps_lens.core.nps_math import daily_metrics as shared_daily_metrics
+from nps_lens.core.nps_math import month_to_date_metrics
 from nps_lens.design.tokens import (
     DesignTokens,
     nps_score_color,
@@ -210,95 +211,61 @@ def _compact_axis_label(
     return "<br>".join(lines[: int(max_lines)])
 
 
-def chart_nps_trend(df: pd.DataFrame, theme: Theme, freq: str = "W"):
-    """NPS trend over time (business-friendly)."""
-    tmp = df.dropna(subset=["Fecha", "NPS"]).copy()
-    if tmp.empty:
-        return None
+def chart_nps_trend(df: pd.DataFrame, theme: Theme, freq: str = "M"):
+    """Compatibility entry point; NPS trends are always calendar-month aggregates."""
+    del freq
+    from nps_lens.services.analytics.kpis_service import build_period_aggregates
+    from nps_lens.ui.population import POP_ALL
 
-    th = chart_theme(theme)
-    import plotly.graph_objects as go  # lazy import for faster cold-start
-
-    tmp["period"] = tmp["Fecha"].dt.to_period(freq).dt.start_time
-    agg = tmp.groupby("period", as_index=False).agg(n=("NPS", "size"), nps=("NPS", "mean"))
-    marker_colors = _nps_score_colors(theme, agg["nps"])
-    fig = go.Figure()
-    fig.add_trace(
-        go.Scatter(
-            x=agg["period"],
-            y=agg["nps"],
-            mode="lines+markers",
-            line=dict(width=3, color=th.accent),
-            marker=dict(
-                size=8,
-                color=marker_colors,
-                line=dict(color=th.paper_bg, width=1),
-            ),
-            customdata=agg["n"],
-            hovertemplate="Periodo=%{x}<br>NPS=%{y:.2f}<br>Muestras=%{customdata}<extra></extra>",
-        )
-    )
-    fig.update_layout(
-        yaxis_title="Score medio (0-10)",
-        xaxis_title="Periodo",
-        showlegend=False,
-    )
-    _layout_common(fig, th, height=320)
-    return apply_plotly_template(fig, theme)
+    return chart_period_aggregates(build_period_aggregates(df, POP_ALL, POP_ALL), theme)
 
 
 def chart_period_aggregates(periods: list[dict[str, object]], theme: Theme):
-    """Score trend using backend-computed period aggregates."""
+    """NPS of each natural month, never a running historical balance or mean score."""
     if not periods:
         return None
-
     agg = pd.DataFrame(periods)
-    if agg.empty or "nps_average" not in agg.columns:
+    if agg.empty or "classic_nps" not in agg.columns:
         return None
-    agg["nps_average"] = pd.to_numeric(agg["nps_average"], errors="coerce")
-    agg["classic_nps"] = pd.to_numeric(agg.get("classic_nps"), errors="coerce")
-    agg["samples"] = pd.to_numeric(agg.get("samples"), errors="coerce").fillna(0).astype(int)
-    agg["comments"] = pd.to_numeric(agg.get("comments"), errors="coerce").fillna(0).astype(int)
-    agg = agg.loc[agg["nps_average"].notna()].copy()
-    if agg.empty:
+    agg["classic_nps"] = pd.to_numeric(agg["classic_nps"], errors="coerce")
+    if not agg["classic_nps"].notna().any():
         return None
-
     th = chart_theme(theme)
+    detractor, _, promoter = _status_colors(theme)
     import plotly.graph_objects as go
 
-    marker_colors = _nps_score_colors(theme, agg["nps_average"])
+    colors = [
+        promoter if value > 0 else detractor if value < 0 else th.accent
+        for value in agg["classic_nps"]
+    ]
     customdata: list[list[Any]] = agg[
-        ["samples", "comments", "classic_nps", "start_date", "end_date"]
+        ["samples", "comments", "nps_average", "start_date", "end_date"]
     ].values.tolist()
-    fig = go.Figure()
-    fig.add_trace(
+    fig = go.Figure(
         go.Scatter(
             x=agg["label"],
-            y=agg["nps_average"],
+            y=[None if pd.isna(value) else float(value) for value in agg["classic_nps"]],
             mode="lines+markers",
+            name="NPS mensual",
+            connectgaps=False,
             line=dict(width=3, color=th.accent),
-            marker=dict(
-                size=8,
-                color=marker_colors,
-                line=dict(color=th.paper_bg, width=1),
-            ),
+            marker=dict(size=9, color=colors, line=dict(color=th.paper_bg, width=1)),
             customdata=customdata,
             hovertemplate=(
-                "Periodo=%{x}<br>"
-                "Score medio=%{y:.2f}<br>"
-                "NPS clásico=%{customdata[2]:.2f}<br>"
-                "Muestras=%{customdata[0]:.0f}<br>"
-                "Comentarios=%{customdata[1]:.0f}<br>"
+                "Mes=%{x}<br>NPS=%{y:.2f} pts<br>Muestras=%{customdata[0]:.0f}<br>"
+                "Comentarios=%{customdata[1]:.0f}<br>Score medio=%{customdata[2]:.2f}<br>"
                 "%{customdata[3]} → %{customdata[4]}<extra></extra>"
             ),
         )
     )
     fig.update_layout(
-        yaxis_title="Score medio (0-10)",
-        xaxis_title="Periodo",
+        yaxis_title="NPS (puntos)",
+        xaxis_title="Mes",
         showlegend=False,
+        hovermode="x unified",
     )
-    _layout_common(fig, th, height=320)
+    _layout_common(fig, th, height=340)
+    fig.update_yaxes(range=[-100, 100], zeroline=True, zerolinecolor=th.grid, zerolinewidth=2)
     return apply_plotly_template(fig, theme)
 
 
@@ -424,21 +391,11 @@ def chart_daily_kpis(
     days: int = 60,
     metrics: pd.DataFrame | None = None,
 ):
-    """Daily time-series for detractor rate and classic NPS.
-
-    Complements the ladder heatmap: the heatmap shows distribution, this chart shows
-    % detractors and classic NPS (promoters - detractors) per day.
-    """
-    if metrics is not None and not metrics.empty:
-        required = {"day", "n", "classic_nps", "det_pct"}
-        if not required.issubset(set(metrics.columns)):
-            return None
-        agg = metrics[["day", "n", "classic_nps", "det_pct"]].copy()
-        agg = agg.sort_values("day")
-    else:
-        agg = shared_daily_metrics(df, days=int(days))
-        if agg.empty:
-            return None
+    """Daily points show the NPS and detractor rate accumulated within each month."""
+    daily = metrics if metrics is not None else shared_daily_metrics(df, days=None)
+    if daily.empty:
+        return None
+    agg = month_to_date_metrics(daily, days=days)
 
     th = chart_theme(theme)
     import plotly.graph_objects as go  # lazy import
@@ -450,9 +407,11 @@ def chart_daily_kpis(
             x=agg["day"],
             y=agg["classic_nps"],
             mode="lines+markers",
-            name="NPS clásico",
+            name="NPS acumulado del mes",
             hovertemplate=(
-                "Día=%{x|%Y-%m-%d}<br>" "NPS clásico=%{y:.2f}<br>" "n=%{customdata}<extra></extra>"
+                "Día=%{x|%Y-%m-%d}<br>"
+                "NPS del mes=%{y:.2f}<br>"
+                "Muestras acumuladas=%{customdata}<extra></extra>"
             ),
             customdata=agg["n"],
         ),
@@ -463,21 +422,21 @@ def chart_daily_kpis(
             x=agg["day"],
             y=agg["det_pct"],
             mode="lines",
-            name="% detractores",
+            name="% detractores acumulado",
             hovertemplate=(
                 "Día=%{x|%Y-%m-%d}<br>"
                 "% detractores=%{y:.2f}%<br>"
-                "n=%{customdata}<extra></extra>"
+                "Muestras acumuladas=%{customdata}<extra></extra>"
             ),
             customdata=agg["n"],
         ),
         secondary_y=True,
     )
 
-    fig.update_traces(selector=dict(name="NPS clásico"), line=dict(width=3))
-    fig.update_traces(selector=dict(name="% detractores"), line=dict(width=2, dash="dot"))
-    fig.update_traces(selector=dict(name="NPS clásico"), line_color=th.accent)
-    fig.update_traces(selector=dict(name="% detractores"), line_color=th.text)
+    fig.update_traces(selector=dict(name="NPS acumulado del mes"), line=dict(width=3))
+    fig.update_traces(selector=dict(name="% detractores acumulado"), line=dict(width=2, dash="dot"))
+    fig.update_traces(selector=dict(name="NPS acumulado del mes"), line_color=th.accent)
+    fig.update_traces(selector=dict(name="% detractores acumulado"), line_color=th.text)
 
     _layout_common(fig, th, height=300)
     fig.update_layout(
@@ -487,8 +446,8 @@ def chart_daily_kpis(
         margin=dict(l=10, r=10, t=92, b=18),
     )
     fig.update_xaxes(title_text="Día")
-    fig.update_yaxes(title_text="NPS clásico (pp)", secondary_y=False, rangemode="tozero")
-    fig.update_yaxes(title_text="% detractores", secondary_y=True, ticksuffix="%")
+    fig.update_yaxes(title_text="NPS del mes (puntos)", secondary_y=False, rangemode="tozero")
+    fig.update_yaxes(title_text="% detractores del mes", secondary_y=True, ticksuffix="%")
     _apply_day_ticks(
         fig,
         [pd.Timestamp(d) for d in agg["day"].tolist()],
@@ -508,16 +467,11 @@ def chart_daily_nps_committee_stack(
 ):
     """Committee view with NPS/detractors and full group distribution stacked vertically."""
 
-    if metrics is not None and not metrics.empty:
-        required = {"day", "n", "classic_nps", "det_pct", "pas_pct", "pro_pct"}
-        if not required.issubset(set(metrics.columns)):
-            return None
-        agg = metrics[["day", "n", "classic_nps", "det_pct", "pas_pct", "pro_pct"]].copy()
-        agg = agg.sort_values("day")
-    else:
-        agg = shared_daily_metrics(df, days=int(days))
-        if agg.empty:
-            return None
+    daily = metrics if metrics is not None else shared_daily_metrics(df, days=None)
+    if daily.empty:
+        return None
+    agg = month_to_date_metrics(daily, days=days)
+    daily_mix = daily.loc[daily["day"].isin(agg["day"])].sort_values("day")
 
     th = chart_theme(theme)
     detr_c, pas_c, pro_c = _status_colors(theme)
@@ -536,10 +490,10 @@ def chart_daily_nps_committee_stack(
             x=agg["day"],
             y=agg["classic_nps"],
             mode="lines+markers",
-            name="NPS clásico",
+            name="NPS acumulado del mes",
             line=dict(color=th.accent, width=3),
             marker=dict(size=7, color=th.accent),
-            hovertemplate="Día=%{x|%Y-%m-%d}<br>NPS clásico=%{y:.2f}<br>n=%{customdata}<extra></extra>",
+            hovertemplate="Día=%{x|%Y-%m-%d}<br>NPS del mes=%{y:.2f}<br>Muestras acumuladas=%{customdata}<extra></extra>",
             customdata=agg["n"],
         ),
         row=1,
@@ -551,10 +505,10 @@ def chart_daily_nps_committee_stack(
             x=agg["day"],
             y=agg["det_pct"],
             mode="lines+markers",
-            name="% detractores",
+            name="% detractores acumulado",
             line=dict(color=detr_c, width=2.4, dash="dot"),
             marker=dict(size=5, color=detr_c),
-            hovertemplate="Día=%{x|%Y-%m-%d}<br>% detractores=%{y:.2f}%<br>n=%{customdata}<extra></extra>",
+            hovertemplate="Día=%{x|%Y-%m-%d}<br>% detractores=%{y:.2f}%<br>Muestras acumuladas=%{customdata}<extra></extra>",
             customdata=agg["n"],
         ),
         row=1,
@@ -563,42 +517,42 @@ def chart_daily_nps_committee_stack(
     )
     fig.add_trace(
         go.Scatter(
-            x=agg["day"],
-            y=agg["pro_pct"],
+            x=daily_mix["day"],
+            y=daily_mix["pro_pct"],
             mode="lines+markers",
             name="% promotores",
             line=dict(color=pro_c, width=2.8),
             marker=dict(size=6, color=pro_c),
             hovertemplate="Día=%{x|%Y-%m-%d}<br>% promotores=%{y:.2f}%<br>n=%{customdata}<extra></extra>",
-            customdata=agg["n"],
+            customdata=daily_mix["n"],
         ),
         row=2,
         col=1,
     )
     fig.add_trace(
         go.Scatter(
-            x=agg["day"],
-            y=agg["pas_pct"],
+            x=daily_mix["day"],
+            y=daily_mix["pas_pct"],
             mode="lines+markers",
             name="% pasivos",
             line=dict(color=pas_c, width=2.4),
             marker=dict(size=5, color=pas_c),
             hovertemplate="Día=%{x|%Y-%m-%d}<br>% pasivos=%{y:.2f}%<br>n=%{customdata}<extra></extra>",
-            customdata=agg["n"],
+            customdata=daily_mix["n"],
         ),
         row=2,
         col=1,
     )
     fig.add_trace(
         go.Scatter(
-            x=agg["day"],
-            y=agg["det_pct"],
+            x=daily_mix["day"],
+            y=daily_mix["det_pct"],
             mode="lines+markers",
             name="% detractores",
             line=dict(color=detr_c, width=2.4, dash="dot"),
             marker=dict(size=5, color=detr_c),
             hovertemplate="Día=%{x|%Y-%m-%d}<br>% detractores=%{y:.2f}%<br>n=%{customdata}<extra></extra>",
-            customdata=agg["n"],
+            customdata=daily_mix["n"],
             showlegend=False,
         ),
         row=2,
@@ -612,8 +566,12 @@ def chart_daily_nps_committee_stack(
         legend=dict(orientation="h", x=0, y=1.12, title_text=""),
         margin=dict(l=54, r=78, t=82, b=62),
     )
-    fig.update_yaxes(title_text="NPS clásico", row=1, col=1, secondary_y=False, rangemode="tozero")
-    fig.update_yaxes(title_text="% detractores", row=1, col=1, secondary_y=True, ticksuffix="%")
+    fig.update_yaxes(
+        title_text="NPS del mes (puntos)", row=1, col=1, secondary_y=False, rangemode="tozero"
+    )
+    fig.update_yaxes(
+        title_text="% detractores del mes", row=1, col=1, secondary_y=True, ticksuffix="%"
+    )
     fig.update_yaxes(title_text="% diario", row=2, col=1, ticksuffix="%", range=[0, 100])
     fig.update_xaxes(title_text="", row=1, col=1)
     fig.update_xaxes(title_text="Día", row=2, col=1)
@@ -820,7 +778,7 @@ def chart_driver_bar(
         hovertemplate=(
             "%{y}<br>"
             "n: %{customdata[0]}<br>"
-            "NPS Clásico: %{customdata[1]:.2f}<br>"
+            "NPS: %{customdata[1]:.2f}<br>"
             f"{gap_label}: %{{customdata[2]:.2f}}<br>"
             "Esta palanca presenta un NPS %{customdata[3]:.2f} puntos "
             "%{customdata[4]}.<extra></extra>"

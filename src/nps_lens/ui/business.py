@@ -3,7 +3,7 @@ from __future__ import annotations
 import calendar
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Optional
+from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
@@ -15,6 +15,27 @@ from nps_lens.ui.population import POP_ALL
 class PeriodWindow:
     start: date
     end: date
+
+
+def _anchor_month(
+    dates: pd.Series[Any], pop_year: str, pop_month: str
+) -> tuple[Optional[int], Optional[int]]:
+    year = str(pop_year or POP_ALL).strip()
+    month = str(pop_month or POP_ALL).strip()
+    try:
+        if year != POP_ALL and month != POP_ALL and 1 <= int(month) <= 12:
+            return int(year), int(month)
+        selected = dates.dropna()
+        if year != POP_ALL:
+            selected = selected.loc[selected.dt.year.eq(int(year))]
+        if month != POP_ALL:
+            selected = selected.loc[selected.dt.month.eq(int(month))]
+        if not selected.empty:
+            anchor = selected.max()
+            return int(anchor.year), int(anchor.month)
+    except ValueError:
+        pass
+    return None, None
 
 
 def selected_month_label(
@@ -39,22 +60,12 @@ def selected_month_label(
         12: "Diciembre",
     }
 
-    anchor_year: Optional[int] = None
-    anchor_month: Optional[int] = None
-    if str(pop_year or "").strip() != POP_ALL and str(pop_month or "").strip() != POP_ALL:
-        try:
-            anchor_year = int(str(pop_year).strip())
-            anchor_month = int(str(pop_month).strip())
-        except Exception:
-            anchor_year = None
-            anchor_month = None
-
-    if (anchor_year is None or anchor_month is None) and df is not None and "Fecha" in df.columns:
-        dts = pd.to_datetime(df["Fecha"], errors="coerce").dropna()
-        if not dts.empty:
-            max_d = dts.max().date()
-            anchor_year = int(max_d.year)
-            anchor_month = int(max_d.month)
+    dates = (
+        pd.to_datetime(df["Fecha"], errors="coerce")
+        if df is not None and "Fecha" in df.columns
+        else pd.Series(dtype="datetime64[ns]")
+    )
+    anchor_year, anchor_month = _anchor_month(dates, pop_year, pop_month)
 
     if anchor_year is None or anchor_month is None or not (1 <= anchor_month <= 12):
         return "periodo seleccionado"
@@ -73,7 +84,7 @@ def default_windows(
 
     - current: selected natural month in context; if no explicit month is selected,
       the latest month available in the dataframe
-    - baseline: all historical data available before that current month
+    - baseline: previous calendar month, without skipping months
     """
     del days
     if "Fecha" not in df.columns:
@@ -83,20 +94,9 @@ def default_windows(
     if dts.empty:
         return None, None
 
-    anchor_year: Optional[int] = None
-    anchor_month: Optional[int] = None
-    if str(pop_year or "").strip() != POP_ALL and str(pop_month or "").strip() != POP_ALL:
-        try:
-            anchor_year = int(str(pop_year).strip())
-            anchor_month = int(str(pop_month).strip())
-        except Exception:
-            anchor_year = None
-            anchor_month = None
-
-    if anchor_year is None or anchor_month is None or not (1 <= anchor_month <= 12):
-        max_d = dts.max().date()
-        anchor_year = int(max_d.year)
-        anchor_month = int(max_d.month)
+    anchor_year, anchor_month = _anchor_month(dts, pop_year, pop_month)
+    if anchor_year is None or anchor_month is None:
+        return None, None
 
     current_start = date(anchor_year, anchor_month, 1)
     current_end_natural = date(
@@ -114,10 +114,8 @@ def default_windows(
     current_window = PeriodWindow(current_start, current_end)
 
     baseline_end = current_start - timedelta(days=1)
-    baseline_dates = dts.loc[dates_only <= baseline_end]
-    baseline_window = (
-        None if baseline_dates.empty else PeriodWindow(baseline_dates.min().date(), baseline_end)
-    )
+    baseline_start = baseline_end.replace(day=1)
+    baseline_window = PeriodWindow(baseline_start, baseline_end)
 
     return current_window, baseline_window
 

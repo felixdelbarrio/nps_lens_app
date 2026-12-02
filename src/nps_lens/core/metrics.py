@@ -14,6 +14,8 @@ class NpsSummary:
     promoter_rate: float
     neutral_rate: float
     detractor_rate: float
+    detractor_count: int = 0
+    promoter_count: int = 0
 
     @property
     def nps_classic_pp(self) -> float:
@@ -52,4 +54,6 @@ def summarize(df: pd.DataFrame, score_col: str = "NPS") -> NpsSummary:
         promoter_rate=float(promoters),
         neutral_rate=float(neutrals),
         detractor_rate=float(detractors),
+        detractor_count=int(s.le(6).sum()),
+        promoter_count=int(s.ge(9).sum()),
     )

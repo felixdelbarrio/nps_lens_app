@@ -109,7 +109,11 @@ from nps_lens.services.analytics import (
     format_metric,
     format_percentage,
 )
-from nps_lens.services.analytics.kpis_service import compute_score_kpis
+from nps_lens.services.analytics.kpis_service import (
+    MONTHLY_METRIC_BASIS,
+    compute_score_kpis,
+    selected_month_frame,
+)
 from nps_lens.services.classification_protocol import taxonomy_fingerprint
 from nps_lens.services.helix_exchange import HelixExchange
 from nps_lens.services.taxonomy_exchange import TaxonomyExchange
@@ -992,6 +996,8 @@ class DashboardService:
 
         if scope_current_df.empty:
             return {
+                "context_label": context_label,
+                "metric_basis": MONTHLY_METRIC_BASIS,
                 "context_pills": self._context_pills(
                     context,
                     pop_year,
@@ -1007,6 +1013,8 @@ class DashboardService:
                     "neutral_rate": None,
                     "promoter_rate": None,
                     "comments": 0,
+                    "detractor_count": 0,
+                    "promoter_count": 0,
                 },
                 "scope": scope_kpis,
                 "overview": {},
@@ -1018,6 +1026,8 @@ class DashboardService:
         period_scope = cast(dict[str, Any], scope_kpis.get("period", {}))
         period_scope_kpis = cast(dict[str, Any], period_scope.get("kpis", {}))
         period_aggregates = cast(list[dict[str, object]], scope_kpis.get("period_aggregates", []))
+        monthly_df = selected_month_frame(scope_current_df, pop_year, pop_month)
+        monthly_daily_metrics = daily_metrics(monthly_df)
         scope_daily_metrics = daily_metrics(scope_current_df, days=60)
         quality = signal_quality(analysis_current_df)
         topics_df = self._topics_df(analysis_current_df)
@@ -1035,6 +1045,7 @@ class DashboardService:
 
         return {
             "context_label": context_label,
+            "metric_basis": MONTHLY_METRIC_BASIS,
             "context_pills": self._context_pills(
                 context,
                 pop_year,
@@ -1047,7 +1058,7 @@ class DashboardService:
             "scope": scope_kpis,
             "overview": {
                 "daily_kpis_figure": self._serialize_figure(
-                    chart_daily_kpis(scope_current_df, theme, metrics=scope_daily_metrics)
+                    chart_daily_kpis(monthly_df, theme, metrics=monthly_daily_metrics)
                 ),
                 "period_aggregates_figure": self._serialize_figure(
                     chart_period_aggregates(period_aggregates, theme)
@@ -1066,7 +1077,7 @@ class DashboardService:
                     )
                 ),
                 "daily_mix_figure": self._serialize_figure(
-                    chart_daily_mix_business(scope_current_df, theme, metrics=scope_daily_metrics)
+                    chart_daily_mix_business(monthly_df, theme, metrics=monthly_daily_metrics)
                 ),
                 "daily_explanation_bullets": nps_explanation_bullets,
                 "insight_bullets": topics_bullets,
@@ -1114,8 +1125,12 @@ class DashboardService:
     ) -> dict[str, object]:
         gaps = nps_gaps(current_df, base_df, dimension, channel=channel)
         base_nps = gaps.base_nps
-        base_label = selected_month_label(df=base_df).replace(
-            "periodo seleccionado", "sin histórico"
+        base_label = (
+            selected_month_label(
+                pop_year=str(base_window.start.year), pop_month=f"{base_window.start.month:02d}"
+            )
+            if base_window is not None
+            else "sin mes anterior"
         )
         base_date_values = (
             base_df["Fecha"] if "Fecha" in base_df.columns else pd.Series(dtype="datetime64[ns]")
@@ -2034,11 +2049,10 @@ class DashboardService:
             score_channel or DEFAULT_UI_SCORE_CHANNEL,
         )
         resolved_group = self._resolve_nps_group(scope_history_df, nps_group or POP_ALL)
-        descriptive_current_df = self._apply_population_filters(
-            scope_history_df,
-            pop_year,
-            pop_month,
-        )
+        descriptive_current_df = selected_month_frame(scope_history_df, pop_year, pop_month)
+        if not descriptive_current_df.empty:
+            anchor = pd.to_datetime(descriptive_current_df["Fecha"], errors="coerce").max()
+            pop_year, pop_month = str(anchor.year), f"{anchor.month:02d}"
         if descriptive_current_df.empty:
             raise ValueError(
                 "El periodo filtrado no tiene respuestas NPS. Ajusta año o mes antes de generar la PPT."

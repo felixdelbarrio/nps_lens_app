@@ -10,8 +10,8 @@ def test_apps_script_webapp_preserves_local_navigation_and_causal_detail() -> No
         "Evolución NPS",
         "Comentarios",
         "Evidencia Helix ↔ VoC",
-        "Agregados por periodo",
-        "NPS clásico vs detractores",
+        "Evolución",
+        "NPS vs detractores",
         "Brechas NPS",
         "Comparativas cruzadas",
         "Qué dicen los clientes",
@@ -44,7 +44,7 @@ def test_apps_script_webapp_preserves_local_navigation_and_causal_detail() -> No
         "Opiniones detractoras [",
         "% promotor [",
         "% detractor [",
-        "NPS Clásico [",
+        "NPS [",
     ):
         assert gap_column in web
     for removed_detail in ("Ficha cuantitativa", "Heat map", "Changepoints + lag", "Lag en días"):
@@ -72,7 +72,7 @@ def test_public_webapp_renders_every_local_rationale_from_the_snapshot() -> None
     web = (ROOT / "webapp" / "apps-script" / "App.html").read_text(encoding="utf-8")
 
     for payload_field in (
-        "historical.note",
+        "period?.note",
         "daily_explanation_bullets",
         "topic.insights",
         "narrative.metrics",

@@ -50,17 +50,20 @@ La lectura del histórico recalcula el grupo desde `NPS`. Las nuevas publicacion
 
 ### Semántica de negocio
 - `Score` = valor 0-10 individual o media 0-10.
-- `NPS clásico` = `% promotores - % detractores`.
-- `NPS` = fuente/dominio. No se renombra destructivamente la columna `NPS` para mantener compatibilidad de ingesta y tests.
+- `NPS` = `% promotores - % detractores`.
+- `NPS` como columna de ingesta = puntuación individual; en UI = indicador agregado. No se renombra destructivamente la columna `NPS` para mantener compatibilidad de ingesta y tests.
 - El filtro `Canal` se calcula desde `Canal`; por defecto usa `Web` si existe y `Todos` si no.
 
 ### Taxonomía temporal oficial
-- `historical_previous`: histórico anterior al inicio del Period Container. No muestra deltas.
-- `current_period`: rango seleccionado en el Period Container. Sus KPIs son agregados de todas las respuestas del período, no snapshots diarios.
-- `cumulative_to_current`: histórico anterior + período actual hasta el último día disponible del Period Container. No muestra deltas por defecto.
-- `internal_period_evolution`: serie/bordes internos del período, usada solo para explicar evolución diaria o inicio-fin.
+- `historical_previous`: mes natural inmediatamente anterior al mes activo, incluso si no tiene datos; no muestra deltas.
+- `current_period`: mes seleccionado, hasta la última fecha disponible. Si el filtro es abierto (`Todos`), el último mes compatible con los filtros. Los deltas comparan con el mes natural anterior; sin muestra previa, `null`.
+- `cumulative_to_current`: alcance histórico hasta el corte activo, con volumen, score medio y recuentos de grupos. `classic_nps` es `null`: no se publica NPS histórico acumulado.
+- `internal_period_evolution`: primer día observado y cierre acumulado del mes, exclusivamente para narrativa diaria; no genera deltas.
+- `period_aggregates`: NPS independiente por mes natural; meses sin muestra mantienen `null`. El gráfico diario de NPS y peso detractor acumula numeradores y denominadores desde el día 1 y reinicia al cambiar de mes; la distribución y volumen diarios conservan sus snapshots.
+- `metric_basis: calendar_month_v1` identifica la semántica mensual en `screens.dashboard`. Se mantiene el esquema 5.0 y las claves internas `classic_nps`/`NPS` por compatibilidad. La WebApp no recalcula indicadores. Las ediciones antiguas deben regenerarse e importarse para ver las nuevas métricas.
+- Brechas NPS compara cada tópico del mes activo con el NPS global del mes inmediatamente anterior, todos los grupos; el canal selecciona tópicos observados.
 
-El `NPS clásico` ejecutivo se calcula siempre sobre el conjunto agregado de respuestas correspondiente: `(% promotores - % detractores) * 100`, con promotores `score >= 9`, pasivos `7 <= score <= 8` y detractores `score <= 6`. La serie diaria se usa para gráficos de evolución, no para sustituir KPIs agregados.
+El NPS se calcula como `100 * (promotores - detractores) / respuestas válidas`, con promotores `9-10`, pasivos `7-8` y detractores `0-6`. El NPS mensual no es una media de NPS diarios. Los conteos de grupos se calculan en el backend sobre la misma población válida.
 
 ---
 

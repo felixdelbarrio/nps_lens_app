@@ -32,13 +32,15 @@ def import_comments(handler, ctx, request):
     )
 
 
-def test_horizon_uses_exact_existing_comparison_and_no_comment_padding():
+def test_classification_horizon_preserves_history_independently_of_monthly_comparison():
     frame = pd.DataFrame(
         {"Fecha": pd.to_datetime(["2026-06-12", "2026-08-10", "2026-09-20", "2026-10-05"])}
     )
     current, baseline = default_windows(frame, pop_year="2026", pop_month="09")
     horizon = analysis_horizon(frame, **SEPTEMBER)
-    assert horizon.comment_start == baseline.start == date(2026, 6, 12)
+    assert horizon.comment_start == date(2026, 6, 12)
+    assert baseline.start == date(2026, 8, 1)
+    assert baseline.end == date(2026, 8, 31)
     assert horizon.comment_end == current.end == date(2026, 9, 20)
     assert horizon.helix_start == date(2026, 6, 3)
     assert horizon.payload()["helix_end"] == "2026-09-20"

@@ -571,6 +571,15 @@ label,.field{display:grid;gap:var(--space-1);min-width:0;color:var(--color-prima
 }
 @media print{.topbar,.main-nav,.footer,.radar-filters,.report-slot,.content-tabs,.button{display:none!important}.app-shell{padding:0}.panel,.card{box-shadow:none;break-inside:avoid}main{max-width:none;padding:0}}
 
+/* NPS monthly evolution: the first card is the primary KPI, never a second metric calculation. */
+.metric-grid-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.monthly-evolution-kpis>.metric-card:first-child{background:var(--color-primary-bg-main);border-color:var(--color-primary-bg-main)}
+.monthly-evolution-kpis>.metric-card:first-child>span,.monthly-evolution-kpis>.metric-card:first-child>strong,.monthly-evolution-kpis>.metric-card:first-child>.metric-delta{color:var(--color-primary-text-on-main)}
+.monthly-comparison-note{margin:0}
+.monthly-trend-heading{margin-top:var(--space-2)}
+@media(max-width:900px){.metric-grid-4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.metric-grid-4{grid-template-columns:minmax(0,1fr)}}
+
 /* Web-only domain layouts and responsive adaptation. */
 .grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:var(--grid-gutter);min-width:0;max-width:100%}
 .card{grid-column:span 6;min-width:0;max-width:100%;padding:var(--space-3);border:var(--stroke) solid var(--color-primary-border);border-radius:var(--radius-container);background:var(--color-primary-bg-alternative);box-shadow:var(--shadow-panel)}

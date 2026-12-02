@@ -143,6 +143,7 @@ tests/test_iteration40_horizon.py
 tests/test_linked_comment_scores.py
 tests/test_linking_precision.py
 tests/test_local_processes.py
+tests/test_monthly_nps_contract.py
 tests/test_narrative_sequence.py
 tests/test_normalization_registry.py
 tests/test_nps_helix_linking.py
