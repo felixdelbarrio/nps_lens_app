@@ -22,7 +22,7 @@ export function ClassificationEngineControl({kind, context, disabled, onChange}:
     {kind === "helix" ? <>
       <span>Método de vinculación</span>
       <label className="switch-field"><span>TF-IDF / reglas</span>
-        <input type="checkbox" role="switch" aria-label="Vinculación con LLM" checked={data?.selected_engine === "llm"} disabled={locked || !data?.linking_ready} onChange={e => void change(e.target.checked ? "llm" : "rules")} />
+        <input type="checkbox" role="switch" aria-label="Vinculación con LLM" checked={data?.selected_engine === "llm"} disabled={locked || (!data?.linking_ready && data?.selected_engine !== "llm")} onChange={e => void change(e.target.checked ? "llm" : "rules")} />
         <span>LLM semántico</span>
       </label>
       <p className="field-hint">TF-IDF compara texto y aplica reglas. LLM utiliza los vínculos evaluados en Clasifica incidencias.</p>

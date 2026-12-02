@@ -46,6 +46,25 @@ it.each([false,true])("enables the linking toggle only when linking_ready=%s", a
     expect(screen.getByText(/Completa comentarios e incidencias/)).toBeInTheDocument();
   }
 });
+it("allows returning to rules when the selected LLM has pending evaluations", async () => {
+  let engine = "llm";
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") engine = new URL(url, "http://localhost").searchParams.get("engine")!;
+    return Response.json({selected_engine:engine,ready:false,linking_ready:false,reason:"Evaluación LLM pendiente",active:"DISCOVERED",received:1,total:2});
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const onChange = vi.fn(async () => {});
+  render(<SWRConfig value={{provider: () => new Map()}}><ClassificationEngineControl kind="helix" context={{service_origin:"Bank"}} disabled={false} onChange={onChange} /></SWRConfig>);
+  await screen.findByText(/Evaluación LLM pendiente/);
+  const toggle = screen.getByRole("switch", {name:"Vinculación con LLM"});
+  expect(toggle).toBeChecked();
+  expect(toggle).toBeEnabled();
+  await userEvent.click(toggle);
+  await waitFor(() => expect(toggle).not.toBeChecked());
+  expect(toggle).toBeDisabled();
+  expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("engine=rules"), expect.objectContaining({method:"PUT"}));
+  await waitFor(() => expect(onChange).toHaveBeenCalled());
+});
 it("exports pending link evaluations from the incident classifier", async () => {
   const fetcher = vi.fn(async (url: string) => {
     if (url.includes("/instructions")) return Response.json({versions:{helix:"2"},helix:"Reglas Helix"});
