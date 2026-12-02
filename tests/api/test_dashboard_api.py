@@ -288,7 +288,7 @@ def test_dashboard_context_nps_and_dataset_views_are_restored(tmp_path: Path) ->
     assert dashboard_payload["context_label"]
     assert "todos los grupos NPS" in dashboard_payload["overview"]["topic_scope"]["title"]
     assert "tópico > problema" in dashboard_payload["overview"]["topic_scope"]["subtitle"]
-    assert "NPS clásico global de la base histórica" in dashboard_payload["gaps"]["subtitle"]
+    assert "NPS global del mes anterior" in dashboard_payload["gaps"]["subtitle"]
     assert dashboard_payload["kpis"]["samples"] > 0
     assert dashboard_payload["kpis"]["neutral_rate"] is not None
     assert "Canal: Todos" in dashboard_payload["context_pills"]
@@ -1048,9 +1048,9 @@ def test_dashboard_report_endpoint_respects_selected_period_and_baseline_history
                 slide_2_texts.append(paragraph.text or "")
     slide_2_text = " ".join(slide_2_texts)
 
-    assert "balance acumulado histórico" in slide_2_text.lower()
-    assert "2026-01-01" in slide_2_text
-    assert "base histórica (2026-01-01 -> 2026-02-22)" in slide_2_text
+    assert "nps del periodo" in slide_2_text.lower()
+    assert "Febrero 2026" in slide_2_text
+    assert "Marzo 2026" in slide_2_text
 
     all_texts: list[str] = []
     for slide in presentation.slides:

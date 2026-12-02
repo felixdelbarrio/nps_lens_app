@@ -10,13 +10,15 @@ import numpy as np
 import pandas as pd
 
 from nps_lens.core.metrics import summarize
+from nps_lens.core.nps_math import valid_nps_scores
 from nps_lens.domain.comment_text import nonempty_comment_mask
 from nps_lens.reports.coherence import validate_metric_payload
 from nps_lens.ui.population import MONTH_LABELS_ES, POP_ALL
 
 _KPI_ORDER = ("comments", "nps_average", "classic_nps", "detractor_rate", "promoter_rate")
 _PERCENTAGE_KPIS = {"detractor_rate", "neutral_rate", "promoter_rate"}
-_VOLUME_KPIS = {"samples", "comments"}
+_VOLUME_KPIS = {"samples", "comments", "detractor_count", "promoter_count"}
+MONTHLY_METRIC_BASIS = "calendar_month_v1"
 _DELTA_UNITS = {
     "nps_average": "pts",
     "classic_nps": "pts",
@@ -36,6 +38,8 @@ class ScoreKpis:
     neutral_rate: Optional[float]
     promoter_rate: Optional[float]
     comments: int
+    detractor_count: int = 0
+    promoter_count: int = 0
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -46,10 +50,12 @@ class ScoreKpis:
             "neutral_rate": self.neutral_rate,
             "promoter_rate": self.promoter_rate,
             "comments": self.comments,
+            "detractor_count": self.detractor_count,
+            "promoter_count": self.promoter_count,
         }
 
 
-def compute_score_kpis(frame: pd.DataFrame) -> ScoreKpis:
+def compute_score_kpis(frame: pd.DataFrame, *, include_nps: bool = True) -> ScoreKpis:
     stats = summarize(frame)
     comment_mask = nonempty_comment_mask(frame)
     comment_count = int(comment_mask.sum()) if comment_mask is not None else stats.n
@@ -66,11 +72,13 @@ def compute_score_kpis(frame: pd.DataFrame) -> ScoreKpis:
     return ScoreKpis(
         samples=stats.n,
         nps_average=stats.nps_avg,
-        classic_nps=stats.nps_classic_pp,
+        classic_nps=stats.nps_classic_pp if include_nps else None,
         detractor_rate=stats.detractor_rate,
         neutral_rate=stats.neutral_rate,
         promoter_rate=stats.promoter_rate,
         comments=comment_count,
+        detractor_count=stats.detractor_count,
+        promoter_count=stats.promoter_count,
     )
 
 
@@ -130,19 +138,23 @@ def _period_container_date_mask(
 def _selection_end_date(
     frame: pd.DataFrame, pop_year: str, pop_month: str
 ) -> Optional[pd.Timestamp]:
-    dates = _coerce_dates(frame).dropna()
+    dates = _coerce_dates(frame)
     if dates.empty:
-        return None
-    all_dates = _coerce_dates(frame)
-    in_selection = all_dates.loc[_period_container_date_mask(all_dates, pop_year, pop_month)]
-    if in_selection.dropna().empty:
-        _, container_end = _period_container_bounds(pop_year, pop_month)
-        return (
-            container_end.normalize()
-            if container_end is not None
-            else pd.Timestamp(dates.max()).normalize()
-        )
-    return pd.Timestamp(in_selection.dropna().max()).normalize()
+        start, end = _period_container_bounds(pop_year, pop_month)
+        return end if start is not None and pop_month != POP_ALL else None
+    in_selection = dates.loc[_period_container_date_mask(dates, pop_year, pop_month)].dropna()
+    if in_selection.empty:
+        start, end = _period_container_bounds(pop_year, pop_month)
+        return end if start is not None and pop_month != POP_ALL else None
+    return pd.Timestamp(in_selection.max()).normalize()
+
+
+def selected_month_frame(frame: pd.DataFrame, pop_year: str, pop_month: str) -> pd.DataFrame:
+    """Latest eligible calendar month (or the explicitly selected month), never multi-month."""
+    end = _selection_end_date(frame, pop_year, pop_month)
+    if end is None:
+        return frame.iloc[:0].copy()
+    return _slice_between(frame, end.to_period("M").start_time, end)
 
 
 def _selection_start_date(
@@ -172,31 +184,6 @@ def _current_period_start_date(
         return pd.Timestamp(dates.min()).normalize()
     return pd.Timestamp(in_selection.dropna().min()).normalize()
 
-
-def _previous_period_bounds(
-    pop_year: str,
-    pop_month: str,
-    current_start: Optional[pd.Timestamp],
-) -> tuple[Optional[pd.Timestamp], Optional[pd.Timestamp]]:
-    if current_start is None:
-        return None, None
-    year_value = str(pop_year or POP_ALL).strip()
-    month_value = str(pop_month or POP_ALL).strip()
-    if year_value != POP_ALL and month_value != POP_ALL:
-        previous_start = pd.Timestamp(current_start).normalize() - pd.offsets.MonthBegin(1)
-        previous_end = pd.Timestamp(current_start).normalize() - pd.Timedelta(days=1)
-        return previous_start.normalize(), previous_end.normalize()
-    if year_value != POP_ALL and month_value == POP_ALL:
-        try:
-            year = int(year_value)
-        except ValueError:
-            return None, None
-        return pd.Timestamp(year=year - 1, month=1, day=1), pd.Timestamp(
-            year=year - 1,
-            month=12,
-            day=31,
-        )
-    return None, pd.Timestamp(current_start).normalize() - pd.Timedelta(days=1)
 
 
 def _explicit_or_selection_end_date(
@@ -363,7 +350,7 @@ def format_kpi_value(kpi_key: str, value: object) -> str:
 def format_delta(value: object, *, kpi_key: str) -> str:
     numeric = _finite_float(value)
     if numeric is None:
-        return "sin histórico"
+        return "sin mes anterior"
     if kpi_key in _PERCENTAGE_KPIS:
         amount = _format_locale_number(numeric * 100.0, decimals=2, signed=True)
     elif kpi_key in _VOLUME_KPIS:
@@ -396,7 +383,10 @@ def _delta_payloads(actual: ScoreKpis, baseline: ScoreKpis) -> dict[str, object]
 
 
 def _display_payload(kpis: ScoreKpis) -> dict[str, str]:
-    return {key: format_kpi_value(key, getattr(kpis, key)) for key in _KPI_ORDER}
+    return {
+        key: format_kpi_value(key, getattr(kpis, key))
+        for key in (*_KPI_ORDER, "detractor_count", "promoter_count")
+    }
 
 
 def _kpi_payload(
@@ -449,17 +439,25 @@ def _comparison_payload(
 
 
 def build_period_boundary_kpis(current_df: pd.DataFrame) -> dict[str, object]:
-    start_frame, end_frame = _period_boundary_frames(current_df)
+    """First observed day and month-to-date close, for daily narrative only (no delta)."""
+    scored = (current_df.loc[valid_nps_scores(current_df["NPS"]).notna()]
+              if "NPS" in current_df.columns else current_df.iloc[:0])
+    start_frame, _ = _period_boundary_frames(scored)
     baseline = compute_score_kpis(start_frame)
-    actual = compute_score_kpis(end_frame)
-    return _comparison_payload(
-        label="Evolución temporal del periodo",
-        period_type="internal_period_evolution",
-        actual=actual,
-        baseline=baseline,
-        base_label=_date_label(start_frame, default="Inicio periodo"),
-        actual_label=_date_label(end_frame, default="Fin periodo"),
-    )
+    actual = compute_score_kpis(current_df)
+    dates = _coerce_dates(scored).dropna()
+    return {
+        "label": "Evolución diaria del mes",
+        "period_type": "internal_period_evolution",
+        "base_label": _date_label(start_frame, default="Inicio del mes"),
+        "actual_label": pd.Timestamp(dates.max()).date().isoformat() if not dates.empty else "Fin del mes",
+        "kpis": actual.to_dict(),
+        "base_kpis": baseline.to_dict(),
+        "display": _display_payload(actual),
+        "base_display": _display_payload(baseline),
+        "deltas": None,
+        "show_deltas": False,
+    }
 
 
 def _month_label(ts: pd.Timestamp) -> str:
@@ -491,56 +489,30 @@ def build_period_aggregates(
     frame: pd.DataFrame,
     pop_year: str,
     pop_month: str,
+    *,
+    period_end: Optional[date] = None,
 ) -> list[dict[str, object]]:
     if frame is None or frame.empty:
         return []
     dates = _coerce_dates(frame)
-    end_date = _selection_end_date(frame, pop_year, pop_month)
+    end_date = _explicit_or_selection_end_date(frame, pop_year, pop_month, period_end)
+    if end_date is None:
+        return []
     mask = dates.notna()
-    if end_date is not None:
-        mask = mask & dates.dt.normalize().le(end_date)
+    mask = mask & dates.dt.normalize().le(end_date)
     scoped = frame.loc[mask].copy()
     if scoped.empty:
         return []
     scoped_dates = _coerce_dates(scoped)
-    scoped = scoped.assign(_period_key=scoped_dates.dt.to_period("M").astype(str))
-    aggregates: list[dict[str, object]] = []
-    for period_key, group in scoped.groupby("_period_key", sort=True):
-        if pd.isna(period_key):
-            continue
-        period_start = pd.Timestamp(pd.Period(str(period_key), freq="M").start_time)
-        aggregates.append(_period_aggregate_payload(_month_label(period_start), group))
-    return aggregates
+    scoped = scoped.assign(_period_key=scoped_dates.dt.to_period("M"))
+    groups = {key: group for key, group in scoped.groupby("_period_key", sort=True)}
+    first = scoped_dates.min().to_period("M")
+    last = end_date.to_period("M")
+    return [
+        _period_aggregate_payload(_month_label(period.start_time), groups.get(period, scoped.iloc[:0]))
+        for period in pd.period_range(first, last, freq="M")
+    ]
 
-
-def _previous_period_label(
-    *,
-    pop_year: str,
-    pop_month: str,
-    start_date: Optional[pd.Timestamp],
-) -> str:
-    year_value = str(pop_year or POP_ALL).strip()
-    month_value = str(pop_month or POP_ALL).strip()
-    if year_value != POP_ALL:
-        try:
-            year = int(year_value)
-        except ValueError:
-            year = 0
-        if year and month_value != POP_ALL:
-            try:
-                month = int(month_value)
-            except ValueError:
-                month = 0
-            if 1 <= month <= 12:
-                previous = pd.Timestamp(year=year, month=month, day=1) - pd.offsets.MonthBegin(1)
-                previous_month = str(int(previous.month)).zfill(2)
-                return f"{MONTH_LABELS_ES.get(previous_month, previous_month)} {int(previous.year)}"
-        if year:
-            return str(year - 1)
-    if start_date is not None:
-        previous_day = pd.Timestamp(start_date).normalize() - pd.Timedelta(days=1)
-        return previous_day.date().isoformat()
-    return "periodo anterior"
 
 
 def _available_date_range_note(frame: pd.DataFrame, *, prefix: str) -> str:
@@ -574,22 +546,27 @@ def build_period_kpis(
 ) -> dict[str, object]:
     cumulative_start = _selection_start_date(history_df, pop_year, pop_month)
     end_date = _explicit_or_selection_end_date(history_df, pop_year, pop_month, period_end)
-    current_start = (
-        pd.Timestamp(period_start).normalize()
-        if period_start is not None
-        else _current_period_start_date(history_df, pop_year, pop_month)
-    )
-    previous_start, previous_end = _previous_period_bounds(pop_year, pop_month, current_start)
-    cumulative_df = _slice_between(history_df, cumulative_start, end_date)
-    baseline_df = _slice_between(history_df, previous_start, previous_end)
+    current_start = end_date.to_period("M").start_time if end_date is not None else None
+    if period_start is not None and current_start is not None:
+        if pd.Timestamp(period_start).to_period("M") != current_start.to_period("M"):
+            raise ValueError("El NPS debe corresponder a un único mes natural.")
+    if current_start is not None:
+        previous_end = current_start - pd.Timedelta(days=1)
+        previous_start = previous_end.to_period("M").start_time
+        current_df = _slice_between(current_df, current_start, end_date)
+        cumulative_df = _slice_between(history_df, cumulative_start, end_date)
+        baseline_df = _slice_between(history_df, previous_start, previous_end)
+        context_label = _month_label(current_start)
+        previous_label = _month_label(previous_start)
+    else:
+        previous_start = previous_end = None
+        current_df = current_df.iloc[:0].copy()
+        cumulative_df = history_df.iloc[:0].copy()
+        baseline_df = history_df.iloc[:0].copy()
+        previous_label = "Sin mes anterior"
     current = compute_score_kpis(current_df)
-    cumulative = compute_score_kpis(cumulative_df)
+    cumulative = compute_score_kpis(cumulative_df, include_nps=False)
     baseline = compute_score_kpis(baseline_df)
-    previous_label = _previous_period_label(
-        pop_year=pop_year,
-        pop_month=pop_month,
-        start_date=current_start,
-    )
     temporal = build_period_boundary_kpis(current_df)
     if cumulative_start is not None and end_date is not None:
         cumulative_note = (
@@ -598,7 +575,7 @@ def build_period_kpis(
             f"{pd.Timestamp(end_date).date().isoformat()}."
         )
     else:
-        cumulative_note = "KPIs agregados para el periodo disponible; no hay fechas suficientes para mostrar el rango."
+        cumulative_note = "No hay fechas suficientes para mostrar el rango."
     period_payload = _comparison_payload(
         label=context_label,
         period_type="current_period",
@@ -615,6 +592,8 @@ def build_period_kpis(
         previous_end.date().isoformat() if previous_end is not None else None
     )
     period_payload["temporal"] = temporal
+    period_payload["start_date"] = current_start.date().isoformat() if current_start is not None else None
+    period_payload["end_date"] = end_date.date().isoformat() if end_date is not None else None
     return {
         "historical": _kpi_payload(
             label=previous_label,
@@ -634,7 +613,9 @@ def build_period_kpis(
             kpis=cumulative,
             note=cumulative_note,
         ),
-        "period_aggregates": build_period_aggregates(history_df, pop_year, pop_month),
+        "period_aggregates": build_period_aggregates(
+            history_df, pop_year, pop_month, period_end=period_end
+        ),
     }
 
 

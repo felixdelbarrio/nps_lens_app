@@ -66,7 +66,7 @@ def test_newsletter_uses_monthly_kpis_and_keeps_only_the_short_editorial_model()
     )
     assert [item["label"] for item in result["scorecard"]] == [
         "Comentarios",
-        "NPS clásico mensual",
+        "NPS mensual",
         "Score medio",
         "Promotores",
         "Detractores",

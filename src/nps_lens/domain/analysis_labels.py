@@ -13,8 +13,8 @@ TOPIC_METRIC_CAPTION = (
 )
 SIGNALS_TITLE = "Señales por tópico · todos los grupos NPS"
 GAP_METRIC_BASIS = (
-    "Brecha = NPS clásico del tópico en el periodo actual − NPS clásico global de la base "
-    "histórica, en puntos. Ambos usan todos los grupos NPS. El canal selecciona los tópicos observados."
+    "Brecha = NPS del tópico del mes seleccionado − NPS global del mes anterior, "
+    "en puntos. Ambos usan todos los grupos NPS. El canal selecciona los tópicos observados."
 )
 
 
@@ -36,7 +36,7 @@ def gap_metric_label(base_label: str) -> str:
 
 def negative_gap_headline(rows: pd.DataFrame) -> str:
     if rows.empty or not rows["gap_vs_base"].lt(0).any():
-        return "Sin brechas NPS negativas frente a la base histórica global"
+        return "Sin brechas NPS negativas frente al mes anterior global"
     worst = rows.loc[rows["gap_vs_base"].idxmin()]
     ties = sum(
         math.isclose(float(value), float(worst["gap_vs_base"]), abs_tol=1e-9)

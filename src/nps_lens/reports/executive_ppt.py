@@ -37,7 +37,7 @@ from nps_lens.analytics.nps_gaps import GapPopulation, nps_gaps, select_gap_popu
 from nps_lens.analytics.nps_helix_link import build_nps_topic
 from nps_lens.analytics.signal_quality import actionable_rows, signal_quality
 from nps_lens.analytics.text_mining import summarize_taxonomy
-from nps_lens.core.nps_math import valid_nps_scores
+from nps_lens.core.nps_math import daily_metrics, valid_nps_scores
 from nps_lens.design.brand import BRAND, BRAND_ASSETS
 from nps_lens.design.tokens import (
     DesignTokens,
@@ -77,7 +77,6 @@ from nps_lens.reports.presentation_context import (
     PresentationContext,
 )
 from nps_lens.services.analytics.kpis_service import (
-    build_period_boundary_kpis,
     build_period_kpis,
     compute_score_kpis,
     format_delta,
@@ -376,7 +375,9 @@ def _split_period_frames(
     start_ts = pd.Timestamp(period_start)
     end_ts = pd.Timestamp(period_end)
     current = nps_df[(nps_df["date"] >= start_ts) & (nps_df["date"] <= end_ts)].copy()
-    baseline = nps_df[nps_df["date"] < start_ts].copy()
+    month_start = start_ts.to_period("M").start_time
+    previous_start = (month_start - pd.Timedelta(days=1)).to_period("M").start_time
+    baseline = nps_df[nps_df["date"].ge(previous_start) & nps_df["date"].lt(month_start)].copy()
     return current, baseline
 
 
@@ -399,7 +400,9 @@ def _split_source_period_frames(
     start_ts = pd.Timestamp(period_start)
     end_ts = pd.Timestamp(period_end)
     current = out[(out["Fecha"] >= start_ts) & (out["Fecha"] <= end_ts)].copy()
-    baseline = out[out["Fecha"] < start_ts].copy()
+    month_start = start_ts.to_period("M").start_time
+    previous_start = (month_start - pd.Timedelta(days=1)).to_period("M").start_time
+    baseline = out[out["Fecha"].ge(previous_start) & out["Fecha"].lt(month_start)].copy()
     return current, baseline
 
 
@@ -414,15 +417,20 @@ def _period_overview(
         if isinstance(period_kpis, dict) and isinstance(period_kpis.get("period"), dict)
         else {}
     )
+    if not period_block and any(col in current_nps_df.columns for col in ("Fecha", "date")):
+        resolved = build_period_kpis(
+            history_df=current_nps_df, current_df=current_nps_df,
+            pop_year=POP_ALL, pop_month=POP_ALL, context_label="Mes seleccionado",
+        ).get("period")
+        if isinstance(resolved, dict):
+            period_block = resolved
     aggregate_payload = (
         period_block.get("kpis", {}) if isinstance(period_block.get("kpis"), dict) else {}
     )
-    aggregate_kpis = (
-        compute_score_kpis(pd.DataFrame())
-        if aggregate_payload
-        else compute_score_kpis(current_nps_df)
-    )
-    temporal_kpis = period_block or build_period_boundary_kpis(current_nps_df)
+    aggregate_kpis = compute_score_kpis(pd.DataFrame() if aggregate_payload else current_nps_df)
+    temporal_kpis = period_block
+    if not isinstance(temporal_kpis, dict):
+        raise ReportCoherenceError("No se pudo resolver el mes del informe.")
     validate_metric_payload(temporal_kpis)
     temporal_base = temporal_kpis.get("base_kpis", {})
     temporal_actual = temporal_kpis.get("kpis", {})
@@ -591,26 +599,7 @@ def _build_overview_figure(
     history = history.loc[history["date"].le(pd.Timestamp(period_end))].copy()
     if history.empty:
         return None
-    if metrics is not None:
-        full_metrics = metrics
-    else:
-        scored = history.dropna(subset=["date", "NPS"]).copy()
-        if scored.empty:
-            return None
-        scored["day"] = scored["date"].dt.normalize()
-        scored["det"] = scored["NPS"].le(6).astype(int)
-        scored["pas"] = scored["NPS"].between(7, 8).astype(int)
-        scored["pro"] = scored["NPS"].ge(9).astype(int)
-        full_metrics = (
-            scored.groupby("day", as_index=False)
-            .agg(n=("NPS", "size"), det=("det", "sum"), pas=("pas", "sum"), pro=("pro", "sum"))
-            .sort_values("day")
-        )
-        total = full_metrics["n"].replace({0: np.nan})
-        full_metrics["det_pct"] = full_metrics["det"] / total * 100.0
-        full_metrics["pas_pct"] = full_metrics["pas"] / total * 100.0
-        full_metrics["pro_pct"] = full_metrics["pro"] / total * 100.0
-        full_metrics["classic_nps"] = full_metrics["pro_pct"] - full_metrics["det_pct"]
+    full_metrics = metrics if metrics is not None else daily_metrics(history, date_col="date")
     history_days = max(int((history["date"].max() - history["date"].min()).days) + 1, 1)
     fig = chart_daily_nps_committee_stack(
         history,
@@ -676,7 +665,7 @@ def _build_gap_figure(gap_df: pd.DataFrame, *, panel_height_in: float) -> Option
         title_text="",
     )
     fig.update_xaxes(
-        title_text="Brecha NPS clásico vs base global (pts)",
+        title_text="Brecha NPS vs base global (pts)",
         tickfont=dict(size=10, family=BBVA_FONT_BODY),
         title_font=dict(size=11, family=BBVA_FONT_MEDIUM),
         nticks=5,
@@ -1996,6 +1985,8 @@ def _build_presentation_context(
 ) -> PresentationContext:
     if period_start > period_end:
         raise ReportCoherenceError("El inicio del periodo no puede ser posterior a su fin.")
+    if period_start.replace(day=1) != period_end.replace(day=1):
+        raise ReportCoherenceError("Selecciona un único mes natural para el informe NPS.")
     scope = {
         "service_origin": service_origin,
         "service_origin_n1": service_origin_n1,
@@ -2075,12 +2066,6 @@ def _build_presentation_context(
         supplied_base = _dict_payload(period_payload.get("base_kpis"))
         for name, expected in expected_base.items():
             assert_metric_equal(supplied_base.get(name), expected, f"Población de la base: {name}")
-    if period_kpis is None:
-        period_payload["base_label"] = (
-            f"Histórico hasta {_safe_date(baseline_period['date'].max())}"
-            if not baseline_period.empty
-            else "Sin base histórica"
-        )
     channel_key = str(topic_channel or "").strip().casefold()
     channel_values = selected_raw["Canal"].fillna("").astype(str).str.strip()
     channel_selected = (
@@ -2093,32 +2078,18 @@ def _build_presentation_context(
         period_kpis=resolved_period_kpis,
         topic_channel=topic_channel,
     )
-    base_kpis = compute_score_kpis(baseline_source_period)
-    cumulative_kpis = compute_score_kpis(
-        pd.concat([baseline_source_period, current_source_period], ignore_index=True)
-    )
-    base_dates = (
-        pd.to_datetime(baseline_source_period["Fecha"], errors="coerce").dropna()
-        if "Fecha" in baseline_source_period.columns
-        else pd.Series(dtype="datetime64[ns]")
-    )
+    base_kpis = _dict_payload(period_payload.get("base_kpis"))
     overview.update(
         {
-            "base_classic_nps": base_kpis.classic_nps,
-            "base_detractor_rate": base_kpis.detractor_rate,
-            "cumulative_detractor_rate": cumulative_kpis.detractor_rate,
-            "cumulative_classic_nps": cumulative_kpis.classic_nps,
-            "cumulative_classic_delta": (
-                float(cumulative_kpis.classic_nps - base_kpis.classic_nps)
-                if cumulative_kpis.classic_nps is not None and base_kpis.classic_nps is not None
-                else float("nan")
-            ),
-            "base_start": base_dates.min().date().isoformat() if not base_dates.empty else "",
-            "base_end": (
-                (pd.Timestamp(period_start) - pd.Timedelta(days=1)).date().isoformat()
-                if not base_dates.empty
-                else ""
-            ),
+            "base_classic_nps": base_kpis.get("classic_nps"),
+            "base_detractor_rate": base_kpis.get("detractor_rate"),
+            "cumulative_detractor_rate": actual_kpis.get("detractor_rate"),
+            "cumulative_classic_nps": actual_kpis.get("classic_nps"),
+            "cumulative_classic_delta": _dict_payload(
+                _dict_payload(period_payload.get("deltas")).get("classic_nps")
+            ).get("value"),
+            "base_start": period_payload.get("base_start_date") or "",
+            "base_end": period_payload.get("base_end_date") or "",
         }
     )
     detractor_raw = (
@@ -2215,12 +2186,12 @@ def _build_presentation_context(
         gap_baseline_label=(
             f"{_safe_date(gap_population.base_window.start)} -> {_safe_date(gap_population.base_window.end)}"
             if gap_population.base_window
-            else "Sin base histórica"
+            else "Sin mes anterior"
         ),
         baseline_label=(
             f"{_safe_date(baseline_period['date'].min())} -> {_safe_date(baseline_period['date'].max())}"
             if not baseline_period.empty
-            else "sin base histórica"
+            else "sin mes anterior"
         ),
         dimensions=dimensions,
         causal=causal,
@@ -2460,14 +2431,14 @@ def _template_period_rows(context: PresentationContext) -> list[list[str]]:
     current = _dict_payload(period.get("display"))
     base = _dict_payload(period.get("base_display"))
     deltas = _dict_payload(period.get("deltas"))
-    base_label = str(period.get("base_label") or "Base histórica")
+    base_label = str(period.get("base_label") or "Mes anterior")
     actual_label = str(period.get("actual_label") or context.period_label)
     specs = (
         ("COMENTARIOS", "comments"),
         ("SCORE MEDIO", "nps_average"),
         ("PROMOTORES", "promoter_rate"),
         ("DETRACTORES", "detractor_rate"),
-        ("NPS CLÁSICO", "classic_nps"),
+        ("NPS", "classic_nps"),
     )
     rows = [["Indicador", _clip(base_label, 24), _clip(actual_label, 24), "Variación"]]
     for label, key in specs:
@@ -2889,8 +2860,8 @@ def _fill_template_deck(
     topic_channel = context.topic_channel or "Todos"
     period = _dict_payload(context.period_kpis.get("period"))
     actual_label = str(period.get("actual_label") or context.period_label)
-    base_label = str(period.get("base_label") or "Sin base histórica")
-    historic_label = context.baseline_label
+    base_label = str(period.get("base_label") or "Sin mes anterior")
+    historic_label = base_label
     channel_scope = "" if topic_channel == "Todos" else f" en {topic_channel}"
     metric_scope = TOPIC_METRIC_CAPTION
     method = get_causal_method_spec(context.causal.touchpoint_source)
@@ -2942,7 +2913,7 @@ def _fill_template_deck(
     )
     _set_template_text(
         comparison.shapes[4],
-        f"NPS clásico del periodo · {actual_label}",
+        f"NPS del periodo · {actual_label}",
     )
     _set_template_text(
         comparison.shapes[2],
@@ -2982,11 +2953,11 @@ def _fill_template_deck(
     history = prs.slides[2]
     _set_template_text(
         history.shapes[5],
-        f"NPS clásico diario y balance acumulado histórico ({context.overview.get('base_start') or _safe_date(context.period_start)} a {_safe_date(context.period_end)})",
+        "Evolución diaria del NPS acumulado dentro de cada mes",
     )
     _set_template_text(
         history.shapes[2],
-        f"NPS clásico diario y distribución por grupo\nPeriodo {context.period_label} resaltado",
+        f"NPS acumulado del mes y distribución diaria\nPeriodo {context.period_label} resaltado",
         size=12,
         bold=True,
         color="FFFFFF",
@@ -2997,15 +2968,15 @@ def _fill_template_deck(
     _set_template_messages(
         history.shapes[3],
         [
-            f"NPS clásico de la base histórica ({historic_label}): {_fmt_num_or_nd(context.overview.get('base_classic_nps'))}.",
-            f"A {_long_date_es(context.period_end)} alcanza {_fmt_num_or_nd(context.overview.get('cumulative_classic_nps'))}.",
+            f"NPS del mes anterior ({historic_label}): {_fmt_num_or_nd(context.overview.get('base_classic_nps'))}.",
+            f"En {actual_label}, a {_long_date_es(context.period_end)}, alcanza {_fmt_num_or_nd(context.overview.get('cumulative_classic_nps'))}.",
             f"El peso detractor pasa de {_fmt_pct_or_nd(context.overview.get('base_detractor_rate'))} a {_fmt_pct_or_nd(context.overview.get('cumulative_detractor_rate'))}.",
         ],
         size=11.5,
     )
     _set_template_text(
         history.shapes[4],
-        f"El NPS clásico acumulado varía {_fmt_signed_or_nd(context.overview.get('cumulative_classic_delta'))} puntos frente a la base histórica ({historic_label}).",
+        f"El NPS mensual varía {_fmt_signed_or_nd(context.overview.get('cumulative_classic_delta'))} puntos frente al mes anterior ({historic_label}).",
         size=11.5,
         bold=True,
         color=BBVA_COLORS["ink"],
@@ -3081,12 +3052,12 @@ def _fill_template_deck(
         (
             negative_gap_headline(view.gap_table_df) + channel_scope
             if len(change_rows) > 1
-            else "Sin brechas negativas frente a la base histórica global"
+            else "Sin brechas negativas frente al mes anterior global"
         ),
     )
     _set_template_text(
         change.shapes[2],
-        "NPS clásico del tópico − NPS global histórico (puntos)\nTodos los grupos NPS",
+        "NPS del tópico − NPS global del mes anterior (puntos)\nTodos los grupos NPS",
         size=11,
         bold=True,
         color="FFFFFF",
@@ -3107,7 +3078,7 @@ def _fill_template_deck(
         (
             f"{negative_gap_headline(view.gap_table_df)} ({worst[1]} puntos)."
             if len(change_rows) > 1
-            else "No hay tópicos con un NPS clásico inferior a la base histórica global."
+            else "No hay tópicos con un NPS inferior al NPS global del mes anterior."
         ),
         size=11,
         bold=True,

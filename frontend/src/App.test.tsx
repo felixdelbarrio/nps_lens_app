@@ -129,7 +129,7 @@ const dashboardPayload = {
     daily_volume_mix_figure: null,
     daily_mix_figure: null,
     daily_explanation_bullets: [
-      "El periodo arranca con NPS clásico **-12,50** y termina en **4,00**."
+      "El periodo arranca con NPS **-12,50** y termina en **4,00**."
     ],
     insight_bullets: []
   },
@@ -140,10 +140,12 @@ const dashboardPayload = {
       kpis: {
         samples: 50000,
         nps_average: 4.5,
-        classic_nps: -6.0,
+        classic_nps: null,
         detractor_rate: 0.32,
         neutral_rate: 0.42,
         promoter_rate: 0.26,
+        detractor_count: 16000,
+        promoter_count: 13000,
         comments: 50000
       }
     },
@@ -162,6 +164,8 @@ const dashboardPayload = {
     },
     period: {
       label: "Marzo 2026",
+      base_label: "Febrero 2026",
+      show_deltas: true,
       note: "KPIs agregados del período (01/03/2026 a 31/03/2026)",
       kpis: {
         samples: 26618,
@@ -338,7 +342,7 @@ const linkingPayloadAvailable = {
             value: "Pagos/ Transferencias > Faltan detalles de movimientos"
           },
           { label: "Touchpoint afectado", value: "Consulta" },
-          { label: "Delta NPS Clásico", value: "-0.0" },
+          { label: "Delta NPS", value: "-0.0" },
           { label: "Vínculos semánticos", value: "16" },
         ],
         incident_records: [
@@ -381,7 +385,7 @@ const linkingPayloadAvailable = {
           { label: "Journey de detracción", value: "Consulta de saldos" },
           { label: "Tópico NPS ancla", value: "Consulta > Estado de cuenta / comprobantes" },
           { label: "Touchpoint afectado", value: "Consulta" },
-          { label: "Delta NPS Clásico", value: "-0.0" },
+          { label: "Delta NPS", value: "-0.0" },
           { label: "Vínculos semánticos", value: "14" },
         ],
         incident_records: [
@@ -503,7 +507,7 @@ describe("App", () => {
   async function waitForInitialDashboard(month = "03") {
     await waitFor(() => {
       expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
-      expect(screen.getByRole("tab", { name: "Agregados por periodo", selected: true })).toBeEnabled();
+      expect(screen.getByRole("tab", { name: "Evolución", selected: true })).toBeEnabled();
       expect(screen.getByTestId("generate-report-button")).toBeEnabled();
       expect(filterControl("Año")).toHaveValue("2026");
       expect(filterControl("Mes")).toHaveValue(month);
@@ -601,7 +605,7 @@ describe("App", () => {
     expect(screen.getByRole("heading", { name: /NPS Lens/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Administración" })).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Media semanal" })).not.toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Agregados por periodo" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Evolución" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Comparativas cruzadas" })).toBeInTheDocument();
     expect(
       screen.queryByRole("tab", { name: "Evolución promotores vs detractores" })
@@ -626,9 +630,10 @@ describe("App", () => {
       filterControl("Mes")!.querySelector('option[value="03"]')
     ).toHaveTextContent("Marzo");
     expect(screen.getAllByText("Score Medio").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("NPS Clásico").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("NPS").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Comentarios").length).toBeGreaterThan(0);
-    expect(screen.getByText("Febrero 2026")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Febrero 2026" })).not.toBeInTheDocument();
+    expect(screen.getByText("Variaciones respecto a Febrero 2026.")).toBeInTheDocument();
     expect(screen.getByText("Marzo 2026")).toBeInTheDocument();
     expect(
       screen.getByText("KPIs agregados para el periodo del 2026-01-01 al 2026-03-31.")
@@ -660,7 +665,7 @@ describe("App", () => {
       "Opiniones detractoras [Marzo 26]",
       "% promotor [Marzo 26]",
       "% detractor [Marzo 26]",
-      "NPS Clásico [Marzo 26]",
+      "NPS [Marzo 26]",
       "Brecha vs Base [Febrero 2026]"
     ]) {
       expect(screen.getByRole("columnheader", { name: column })).toBeInTheDocument();
@@ -762,7 +767,7 @@ describe("App", () => {
       expect(screen.getByTestId("operational-state")).toHaveTextContent("SINCRONIZANDO");
       expect(screen.getByRole("button", { name: "Administración" })).toBeDisabled();
       expect(screen.getByTestId("generate-report-button")).toBeDisabled();
-      expect(screen.queryByRole("tab", { name: "Agregados por periodo" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: "Evolución" })).not.toBeInTheDocument();
     } finally {
       releaseDashboard();
     }

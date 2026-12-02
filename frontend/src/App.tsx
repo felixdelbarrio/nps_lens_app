@@ -88,8 +88,8 @@ const INGEST_TABS = [
 ];
 
 const SUMMARY_TABS = [
-  { id: "period-aggregates", label: "Agregados por periodo" },
-  { id: "daily", label: "NPS clásico vs detractores" },
+  { id: "period-aggregates", label: "Evolución" },
+  { id: "daily", label: "NPS vs detractores" },
   { id: "volume-mix", label: "Cómo y cuándo lo dicen" },
   { id: "cohorts", label: "Comparativas cruzadas" }
 ];
@@ -961,13 +961,13 @@ export function App() {
       [`Opiniones detractoras [${periodLabel}]`]: row.detractors ?? "",
       [`% promotor [${periodLabel}]`]: row.promoter_rate == null ? "" : formatPercentage(Number(row.promoter_rate)),
       [`% detractor [${periodLabel}]`]: row.detractor_rate == null ? "" : formatPercentage(Number(row.detractor_rate)),
-      [`NPS Clásico [${periodLabel}]`]: row.nps ?? "",
+      [`NPS [${periodLabel}]`]: row.nps ?? "",
       [gapColumnLabel]: row.gap_vs_base ?? ""
     }));
     const gapTitle = dashboard?.gaps.title || "Brechas NPS";
     const gapSubtitle =
       dashboard?.gaps.subtitle ||
-      "Las barras comparan cada segmento con el NPS clásico acumulado anterior al periodo activo.";
+      "Las barras comparan cada segmento del mes seleccionado con el NPS global del mes anterior.";
 
     return (
       <section className="panel stack-panel">
@@ -977,7 +977,7 @@ export function App() {
                 <h2>{gapTitle}</h2>
                 <p>{gapSubtitle}</p>
                 <p className="metric-note">
-                  NPS clásico global de la base histórica: {formatNumber(dashboard?.gaps.base_nps)}
+                  NPS global del mes anterior: {formatNumber(dashboard?.gaps.base_nps)}
                   {dashboard?.gaps.base_range?.start && dashboard?.gaps.base_range?.end
                     ? ` (${formatDateLabel(dashboard.gaps.base_range.start)} - ${formatDateLabel(dashboard.gaps.base_range.end)})`
                     : ""}
@@ -1009,7 +1009,7 @@ export function App() {
         <strong>{value}</strong>
         {delta ? (
           <small className={`metric-delta ${deltaClass}`.trim()}>
-            {deltaText || "sin histórico"}
+            {deltaText || "sin mes anterior"}
           </small>
         ) : null}
       </article>
@@ -1019,14 +1019,21 @@ export function App() {
   function renderKpiGrid(
     block: ScopeKpiBlock | undefined,
     fallbackKpis: KpiPayload | undefined,
-    withDeltas?: boolean
+    withDeltas?: boolean,
+    analysisScope = false
   ) {
     const kpis = block?.kpis || fallbackKpis;
     const display = block?.display;
     const shouldShowDeltas = withDeltas ?? Boolean(block?.show_deltas);
     const deltas = shouldShowDeltas ? block?.deltas : undefined;
     return (
-      <div className="metric-grid metric-grid-5">
+      <div className={`metric-grid ${analysisScope ? "metric-grid-4" : "metric-grid-5 monthly-evolution-kpis"}`}>
+        {!analysisScope ? renderScopeMetricCard(
+          "NPS",
+          formatKpiValue(kpis, display, "classic_nps", "metric"),
+          deltas?.classic_nps,
+          "metric"
+        ) : null}
         {renderScopeMetricCard(
           "Comentarios",
           formatKpiValue(kpis, display, "comments", "volume"),
@@ -1040,20 +1047,14 @@ export function App() {
           "metric"
         )}
         {renderScopeMetricCard(
-          "NPS Clásico",
-          formatKpiValue(kpis, display, "classic_nps", "metric"),
-          deltas?.classic_nps,
-          "metric"
-        )}
-        {renderScopeMetricCard(
           "Detractores",
-          formatKpiValue(kpis, display, "detractor_rate", "percentage"),
+          formatKpiValue(kpis, display, analysisScope ? "detractor_count" : "detractor_rate", analysisScope ? "volume" : "percentage"),
           deltas?.detractor_rate,
           "percentage"
         )}
         {renderScopeMetricCard(
           "Promotores",
-          formatKpiValue(kpis, display, "promoter_rate", "percentage"),
+          formatKpiValue(kpis, display, analysisScope ? "promoter_count" : "promoter_rate", analysisScope ? "volume" : "percentage"),
           deltas?.promoter_rate,
           "percentage"
         )}
@@ -1069,6 +1070,7 @@ export function App() {
     if (summaryTab === "daily") {
       return (
         <section className="panel stack-panel">
+          <div className="panel-head"><div><h3>NPS acumulado del mes</h3><p className="muted">Cada día incorpora las respuestas desde el inicio del mes.</p></div></div>
           <PlotFigure
             emptyMessage="No hay suficientes datos para construir la vista diaria."
             figure={dashboard?.overview.daily_kpis_figure}
@@ -1093,20 +1095,6 @@ export function App() {
     if (summaryTab === "period-aggregates") {
       return (
         <section className="panel stack-panel">
-          {dashboard?.scope?.historical ? (
-            <>
-              <div className="panel-head panel-head-inline scope-period-heading">
-                <div>
-                  <h3>{dashboard.scope.historical.label}</h3>
-                  {dashboard.scope.historical.note ? (
-                    <p className="muted">{dashboard.scope.historical.note}</p>
-                  ) : null}
-                </div>
-              </div>
-              {renderKpiGrid(dashboard.scope.historical, dashboard?.kpis, false)}
-            </>
-          ) : null}
-
           <div className="panel-head panel-head-inline scope-period-heading">
             <div>
               <h3>{dashboard?.scope?.period?.label || dashboard?.context_label || "Periodo seleccionado"}</h3>
@@ -1115,10 +1103,15 @@ export function App() {
               ) : null}
             </div>
           </div>
+          {dashboard?.scope?.period?.base_label ? (
+            <p className="muted monthly-comparison-note">Variaciones respecto a {dashboard.scope.period.base_label}.</p>
+          ) : null}
           {renderKpiGrid(dashboard?.scope?.period, dashboard?.kpis)}
-
+          <div className="panel-head monthly-trend-heading">
+            <div><h3>NPS mensual</h3><p className="muted">Cada punto corresponde al NPS de su propio mes.</p></div>
+          </div>
           <PlotFigure
-            emptyMessage="No hay suficientes datos para construir los agregados por periodo."
+            emptyMessage="No hay suficientes respuestas para mostrar la evolución mensual."
             figure={dashboard?.overview.period_aggregates_figure}
             testId="period-aggregates-figure"
           />
@@ -1155,7 +1148,7 @@ export function App() {
             </div>
           </div>
 
-          {renderKpiGrid(dashboard?.scope?.cumulative, dashboard?.kpis, false)}
+          {renderKpiGrid(dashboard?.scope?.cumulative, undefined, false, true)}
         </section>
 
         <NavigationTabs

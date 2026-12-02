@@ -342,7 +342,7 @@ def test_generate_business_review_ppt_builds_new_story() -> None:
     assert any("NPS : Comentarios" in t for t in cover_texts)
     assert any("Método de agrupación:" in t for t in cover_texts)
     assert any("NPS" in t for t in texts)
-    assert any("acumulado histórico" in t for t in texts)
+    assert any("acumulado dentro de cada mes" in t for t in texts)
     assert any("El peso detractor pasa" in t for t in texts)
     assert any("A 31 de Enero de 2026 alcanza" in t for t in texts)
     assert any("mayor brecha NPS negativa frente a la base global" in t for t in texts)
@@ -355,7 +355,7 @@ def test_generate_business_review_ppt_builds_new_story() -> None:
     assert not any("oportunidades combinan impacto potencial" in t for t in texts)
     assert not any("Oportunidades priorizadas · Subpalanca" in t for t in texts)
     assert any("Acceso > Login" in t for t in texts)
-    assert any("NPS clásico del tópico − NPS global histórico (puntos)" in t for t in texts)
+    assert any("NPS del tópico − NPS global del mes anterior (puntos)" in t for t in texts)
     assert not any("Delta NPS Clásico" in t for t in texts)
     assert not any("Lectura ejecutiva" in t for t in texts)
     assert not any("Criterio de recorte" in t for t in texts)
@@ -799,7 +799,7 @@ def test_overview_figure_uses_full_history_and_highlights_requested_period() -> 
         for value in (list(trace.x) if trace.x is not None else [])
     ]
     assert min(all_dates) == pd.Timestamp("2025-11-01")
-    assert list(figure.data[0].y) == [100.0, -100.0, 0.0]
+    assert list(figure.data[0].y) == [100.0, -100.0, -50.0]
     assert any(
         pd.Timestamp(shape.x0) == pd.Timestamp("2026-01-01")
         and pd.Timestamp(shape.x1) == pd.Timestamp("2026-01-31")
@@ -1012,8 +1012,8 @@ def test_daily_kpis_chart_places_x_axis_labels_at_bottom() -> None:
     assert stacked is not None
     assert len(stacked.data) == 5
     assert [trace.name for trace in stacked.data] == [
-        "NPS clásico",
-        "% detractores",
+        "NPS acumulado del mes",
+        "% detractores acumulado",
         "% promotores",
         "% pasivos",
         "% detractores",
@@ -1051,7 +1051,7 @@ def test_generate_business_review_ppt_handles_selected_period_without_history_or
                 for paragraph in shape.text_frame.paragraphs:
                     texts.append(paragraph.text or "")
 
-    assert any("acumulado histórico" in t for t in texts)
+    assert any("acumulado dentro de cada mes" in t for t in texts)
     assert len(prs.slides) == 6
     assert not any("Evidencia Helix ↔ VoC en tópico NPS ancla" in t for t in texts)
     assert not any("7.1" in t for t in texts)
@@ -1106,7 +1106,7 @@ def test_generate_business_review_ppt_handles_missing_raw_nps() -> None:
                 for paragraph in shape.text_frame.paragraphs:
                     texts.append(paragraph.text or "")
 
-    assert any("acumulado histórico" in t for t in texts)
+    assert any("acumulado dentro de cada mes" in t for t in texts)
     assert any("El peso detractor pasa" in t for t in texts)
 
 

@@ -152,6 +152,7 @@ class DatasetTableResponse(BaseModel):
 
 class DashboardResponse(BaseModel):
     context_label: str = ""
+    metric_basis: str = ""
     context_pills: list[str] = Field(default_factory=list)
     kpis: dict[str, Any] = Field(default_factory=dict)
     scope: dict[str, Any] = Field(default_factory=dict)

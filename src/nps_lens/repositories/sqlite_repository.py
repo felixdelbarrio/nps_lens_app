@@ -1009,15 +1009,17 @@ class SqliteNpsRepository:
 
         from nps_lens.analytics.drivers import driver_table
         from nps_lens.analytics.signal_quality import actionable_rows
+        from nps_lens.core.metrics import summarize
 
-        scores = pd.to_numeric(records["NPS"], errors="coerce").dropna()
-        promoter_rate = float((scores >= 9).mean()) if not scores.empty else None
-        detractor_rate = float((scores <= 6).mean()) if not scores.empty else None
-        classic_nps = None
-        if promoter_rate is not None and detractor_rate is not None:
-            classic_nps = float((promoter_rate - detractor_rate) * 100.0)
+        dates = pd.to_datetime(records["Fecha"], errors="coerce")
+        latest_month = dates.max().to_period("M") if dates.notna().any() else None
+        monthly_records = records.loc[dates.dt.to_period("M").eq(latest_month)] if latest_month is not None else records.iloc[:0]
+        monthly = summarize(monthly_records)
+        promoter_rate = monthly.promoter_rate if monthly.n else None
+        detractor_rate = monthly.detractor_rate if monthly.n else None
+        classic_nps = monthly.nps_classic_pp if monthly.n else None
 
-        insight_records = actionable_rows(records)
+        insight_records = actionable_rows(monthly_records)
         top_drivers: dict[str, list[dict[str, Any]]] = {}
         for dimension in ["Palanca", "Subpalanca", "Canal"]:
             top_drivers[dimension] = [

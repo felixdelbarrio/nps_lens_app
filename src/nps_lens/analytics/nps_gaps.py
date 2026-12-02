@@ -1,4 +1,4 @@
-"""Shared topic gaps against the global historical NPS population."""
+"""Shared topic gaps against the global NPS of the immediately previous month."""
 
 from dataclasses import dataclass
 

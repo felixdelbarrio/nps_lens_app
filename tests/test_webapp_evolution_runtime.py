@@ -65,7 +65,7 @@ _newsletterRecipients_=()=>[
 ];
 const insight={brand:'BBVA',product:'NPS Lens',promise:'Escucha del cliente',period:'Agosto',
   headline:'Titular con NPS',lead:'Balance de NPS del periodo',
-  scorecard:[{label:'NPS clásico mensual',value:'17,42',delta:'-0,68'}],
+  scorecard:[{label:'NPS mensual',value:'17,42',delta:'-0,68'}],
   quotes:['La página es lenta'],signals:[
     {label:'Continuidad',reason:'Incidencias recurrentes',reason_color:'#c30a0a'},
     {label:'Tema cliente',reason:'NPS -94,67; 94,67% detractores; 150 opiniones.',reason_color:'#c30a0a'},
@@ -96,7 +96,7 @@ for(const visible of [false,true,false]){
   for(const content of delivered){
     assert.equal(content.includes(insight.headline),visible);
     assert.equal(content.includes(insight.lead),visible);
-    assert.equal(content.includes('NPS clásico mensual'),visible);
+    assert.equal(content.includes('NPS mensual'),visible);
     assert.equal(content.includes('17,42'),visible);
     for(const signal of insight.signals){
       assert.ok(content.includes(signal.label));

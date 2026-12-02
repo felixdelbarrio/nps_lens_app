@@ -82,6 +82,8 @@ export type DashboardKpis = {
   samples: number;
   nps_average: number | null;
   classic_nps?: number | null;
+  detractor_count?: number;
+  promoter_count?: number;
   detractor_rate: number | null;
   neutral_rate: number | null;
   promoter_rate: number | null;
@@ -96,7 +98,7 @@ export type ScopeKpiBlock = {
   note?: string;
   kpis: DashboardKpis;
   base_kpis?: DashboardKpis;
-  deltas?: Record<string, KpiDelta>;
+  deltas?: Record<string, KpiDelta> | null;
   show_deltas?: boolean;
   display?: Record<string, string>;
   base_display?: Record<string, string>;
@@ -118,6 +120,7 @@ export type PeriodAggregate = {
 
 export type DashboardPayload = {
   context_label: string;
+  metric_basis?: string;
   context_pills: string[];
   kpis: DashboardKpis;
   overview: {
