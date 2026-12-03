@@ -5,12 +5,15 @@ from threading import Lock
 
 import pandas as pd
 import pytest
+import test_helix_period_reuse
 from test_dashboard_cache import _service
-from test_helix_period_reuse import period_exchange as period_exchange
 from test_survey_scope_refactor import client_for, row, upload
 
 from nps_lens.analytics.nps_helix_link import annotate_incident_link_quality, daily_aggregates
 from nps_lens.domain.models import UploadContext
+
+# Register the existing fixture without shadowing an imported name in the test.
+period_exchange = test_helix_period_reuse.period_exchange
 
 
 def test_helix_status_shares_prepared_population(period_exchange, tmp_path, monkeypatch):
@@ -205,9 +208,7 @@ def test_daily_overall_identical_without_unused_topic_aggregation(focus):
             "Fecha": ["2026-08-01", "2026-08-01", "2026-08-04"],
         }
     )
-    assignments = pd.DataFrame(
-        {"incident_id": ["INC-1"], "nps_topic": ["Pagos > Transferencias"]}
-    )
+    assignments = pd.DataFrame({"incident_id": ["INC-1"], "nps_topic": ["Pagos > Transferencias"]})
     expected, topics = daily_aggregates(nps, incidents, assignments, focus_group=focus)
     actual, skipped = daily_aggregates(
         nps, incidents, assignments, focus_group=focus, include_topics=False
@@ -227,15 +228,14 @@ def test_publication_lens_is_execution_local_and_restored_on_error(tmp_path, mon
         state["active"] = mode
         taxonomy.save_state(scope, state)
     monkeypatch.setattr(taxonomy, "resolve", lambda *args, **kwargs: pd.DataFrame())
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        with taxonomy.snapshot_lens(context):
-            assert taxonomy.lens_override == "COMPLETED"
-            # A simultaneous request cannot inherit the publication's lens/cache key.
-            assert executor.submit(lambda: taxonomy.lens_override).result(timeout=5) is None
-            other_revision = executor.submit(service._configuration_revision, other).result(timeout=5)
-            assert other_revision[2] is None
-            with pytest.raises(RuntimeError), taxonomy.snapshot_lens(other):
-                assert taxonomy.lens_override == "SOURCE"
-                raise RuntimeError("synthetic publication error")
-            assert taxonomy.lens_override == "COMPLETED"
+    with ThreadPoolExecutor(max_workers=1) as executor, taxonomy.snapshot_lens(context):
+        assert taxonomy.lens_override == "COMPLETED"
+        # A simultaneous request cannot inherit the publication's lens/cache key.
+        assert executor.submit(lambda: taxonomy.lens_override).result(timeout=5) is None
+        other_revision = executor.submit(service._configuration_revision, other).result(timeout=5)
+        assert other_revision[2] is None
+        with pytest.raises(RuntimeError), taxonomy.snapshot_lens(other):
+            assert taxonomy.lens_override == "SOURCE"
+            raise RuntimeError("synthetic publication error")
+        assert taxonomy.lens_override == "COMPLETED"
     assert taxonomy.lens_override is None
