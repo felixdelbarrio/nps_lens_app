@@ -381,7 +381,7 @@
         if (['saveMyNewsletter','deleteMyNewsletter','deleteNewsletterRecipient','saveNewsletterFeedback','setNewsletterFeedbackState','saveNewsletterRecipient'].includes(name)) return reject(Error('La persistencia de newsletters no está disponible en la vista previa local.'));
         if (name === 'getNewsletterAudit') return resolve({ready:false,rows:[],totalAccepted:0});
         if (name === 'getAdminConsole') return resolve({version:'local',publications:0,audiences:0,reports:0,folderConfigured:false,latest:[],access:{ready:false}});
-        if (name === 'getNewsletterWorkspace') return resolve({subject:`NPS e incidencias relacionadas - ${publication.scope?.label||'Edición local'}`,scope:publication.scope||{key:'local'},activeCount:0,presentationUrl:viewer.reportUrl || '',recipients:[],sender:{ready:false,name:'EDC NPS Lens',effective:'nps-lens.group@bbva.com'}});
+        if (name === 'getNewsletterWorkspace') return resolve({subject:`NPS e incidencias relacionadas - ${publication.scope?.label||'Edición local'}`,scope:{scopeKey:args[0]||publication.scope?.key||'local'},activeCount:0,testVerified:false,presentationUrl:viewer.reportUrl || '',recipients:[],sender:{ready:false,name:'EDC NPS Lens',effective:'nps-lens.group@bbva.com'}});
         if (name === 'getPublicationSettings') return resolve({id:'local-preview',name:'Vista previa local',url:''});
         if (name === 'getEvolutionNpsSettings') return resolve({visible:viewer.evolutionNpsVisible!==false});
         if (name === 'saveEvolutionNpsSettings') return resolve({visible:args[0]!==false,reportUrl:viewer.reportUrl||''});
@@ -718,15 +718,15 @@
     $('log-history').innerHTML=matched.length?adminDataTable(['Fecha','Administrador','Modo','Ámbito','Solicitados','Aceptados','Estado'],matched.slice(logPage*adminPageSize,(logPage+1)*adminPageSize).map(item=>[UI.formatDate(item.at),item.user,item.mode==='test'?'Prueba':'Envío',item.owner,item.requested,item.accepted,({SENT:'Aceptado',PARTIAL:'Parcial',ERROR:'Error',SENDING:'En curso / sin confirmación'})[item.status]||item.status])):UI.empty('Sin registros','Los envíos anteriores a esta versión no están disponibles en este registro.');
   }
   async function bindLogHistory(){const target=$('log-history'),status=$('log-status');if(!target)return;logRows=[];$('log-export').disabled=true;try{const result=await rpc('getNewsletterAudit');if(!target.isConnected)return;if(!result.ready){status.textContent='Registro pendiente de inicialización administrativa.';return;}logRows=rows(result.rows);renderNewsletterAudit();}catch(error){if(target.isConnected)status.textContent=error.message||error;}}
-  let newsletterScope=viewer.selectedScopeKey||rows(viewer.newsletterCatalog)[0]?.scopeKey||'',recipientPage=0,newsletterWorkspace=null;
+  let newsletterScope=viewer.selectedScopeKey||rows(viewer.newsletterCatalog)[0]?.scopeKey||'',recipientPage=0,newsletterWorkspace=null,newsletterRequest=0;
   // Subscription forms/cards/table ported from News Radar subscription-templates.js.
   const newsletterLanguages={es:'Español',en:'Inglés',tr:'Turco'};
   const newsletterDate=value=>value?UI.formatDate(value):'—';
-  const deliveryStatus=value=>({SENT:'Aceptado',PENDING:'Pendiente',SENDING:'En curso / sin confirmación'})[value]||value;
+  const deliveryStatus=value=>({SENT:'Aceptado',PARTIAL:'Parcial',ERROR:'Error',PENDING:'Pendiente',SENDING:'En curso / sin confirmación'})[value]||value;
   function subscriptionForm(options,admin,row){
     const country=row?.audienceKey||options.scope?.audienceKey||'',language=row?.language||'es';
     const countries=rows(options.geographies);
-    return `<form data-subscription-form data-admin="${admin}" data-id="${esc(row?.id||'')}"><h3>${admin?(row?'Editar suscripción':'Alta manual'):row?'Mi suscripción':'Recibe Mi Newsletter'}</h3>${admin?`<label class="field">Correo corporativo<input name="email" type="email" required maxlength="180" value="${esc(row?.email||'')}"></label>`:`<p>${esc(options.email)}</p>`}<div class="subscription-fields"><label class="field">Geografía<select name="country" required><option value="">Selecciona la geografía</option>${countries.map(item=>`<option value="${esc(item.key)}"${item.key===country?' selected':''}>${esc(item.name)}</option>`).join('')}</select></label><label class="field">Idioma<select name="language">${Object.entries(newsletterLanguages).map(([code,name])=>`<option value="${code}"${code===language?' selected':''}>${esc(name)}</option>`).join('')}</select></label></div><p class="small muted">Información de NPS e incidencias relacionadas de la geografía seleccionada. La suscripción no cambia tus pantallas. El idioma es una preferencia; de momento las newsletters se envían en español.</p><div class="actions"><button type="submit" class="button primary">${row?'Guardar cambios':admin?'Crear suscripción':'Suscribirme'}</button><button type="button" class="button" data-close-editor>Cancelar</button></div></form>`;
+    return `<form data-subscription-form data-admin="${admin}" data-id="${esc(row?.id||'')}"><h3>${admin?(row?'Editar suscripción':'Alta manual'):row?'Mi suscripción':'Recibe Mi Newsletter'}</h3>${admin?`<label class="field">Correo corporativo<input name="email" type="email" required maxlength="180" value="${esc(row?.email||'')}"></label>`:`<p>${esc(options.email)}</p>`}<div class="subscription-fields">${admin?`<label class="field">Geografía<select name="country" required><option value="">Selecciona la geografía</option>${countries.map(item=>`<option value="${esc(item.key)}"${item.key===country?' selected':''}>${esc(item.name)}</option>`).join('')}</select></label>`:''}<label class="field">Idioma<select name="language">${Object.entries(newsletterLanguages).map(([code,name])=>`<option value="${code}"${code===language?' selected':''}>${esc(name)}</option>`).join('')}</select></label></div><p class="small muted">Información de NPS e incidencias relacionadas de la geografía seleccionada. La suscripción no cambia tus pantallas. El idioma es una preferencia; de momento las newsletters se envían en español.</p><div class="actions"><button type="submit" class="button primary">${row?'Guardar cambios':admin?'Crear suscripción':'Suscribirme'}</button><button type="button" class="button" data-close-editor>Cancelar</button></div></form>`;
   }
   function subscriptionTable(items){
     if(!items.length)return '<div class="panel empty"><p>Sin suscripciones.</p></div>';
@@ -738,7 +738,7 @@
     target.hidden=false;target.innerHTML=subscriptionForm(options,admin,row);target.scrollIntoView?.({block:'nearest'});target.querySelector('input,select,button')?.focus();
     target.querySelector('[data-close-editor]')?.addEventListener('click',()=>{target.hidden=true;});
     target.querySelector('form').onsubmit=async event=>{event.preventDefault();const form=event.currentTarget,data=new FormData(form),button=form.querySelector('[type=submit]');button.disabled=true;
-      try{await rpc(admin?'saveNewsletterRecipient':'saveMyNewsletter',[{id:row?.id||'',email:admin?data.get('email'):options.email,audienceKey:data.get('country'),language:data.get('language'),active:true}]);if(target.isConnected){target.hidden=true;status.textContent='Suscripción guardada.';await (admin?loadNewsletter():loadPersonalNewsletter('Suscripción guardada.'));}}
+      try{await rpc(admin?'saveNewsletterRecipient':'saveMyNewsletter',[{id:row?.id||'',email:admin?data.get('email'):options.email,audienceKey:admin?data.get('country'):row?.audienceKey||options.scope?.audienceKey,language:data.get('language'),active:true}]);if(target.isConnected){target.hidden=true;status.textContent='Suscripción guardada.';await (admin?loadNewsletter():loadPersonalNewsletter('Suscripción guardada.'));}}
       catch(error){if(status.isConnected)status.textContent=error.message||error;}finally{button.disabled=false;}};
   }
   function wireSubscriptions(target,options,admin){target.onclick=async event=>{const button=event.target.closest('[data-action]');if(!button)return;const row=rows(options.recipients).find(item=>item.id===button.dataset.id);if(!row)return;
@@ -756,18 +756,39 @@
   }
   function renderRecipients(){const target=$('recipient-list');if(!target)return;target.innerHTML=recipientRows(newsletterWorkspace?.recipients);wireSubscriptions(target,newsletterWorkspace||{},true);}
   function mountRecipientFilters(){mountAdminFilters('recipient-filters',[searchField('query','Suscriptor','Correo o geografía'),selectField('status','Estado',[{value:'ACTIVE',label:'Activa'},{value:'PAUSED',label:'Pausada'}],'Todas'),selectField('country','Geografía',rows(newsletterWorkspace?.geographies).map(item=>({value:item.key,label:item.name}))),selectField('language','Idioma',Object.entries(newsletterLanguages).map(([value,label])=>({value,label})))],()=>{recipientPage=0;renderRecipients();});}
-  let personalHistoryLimit=3;
+  let personalHistoryLimit=3, personalAudience='';
   function personalNewsletter(){return `<div class="newsletter-clone"><div class="newsletter-workspace"><div class="panel subscription-editor" id="personal-editor" hidden></div><div><div class="panel-header"><div><h3>Mi suscripción</h3><span id="subscriptions-count" class="result-total"></span></div><button type="button" class="button primary" id="personal-new" disabled>Nueva suscripción</button></div><p id="personal-status" class="status" role="status">Cargando suscripciones…</p><button type="button" class="button secondary" id="personal-retry" hidden>Reintentar</button><div id="newsletter-delivery-status" class="note">Las entregas se realizan cuando el administrador envía una edición publicada.</div><div id="subscriptions-list" class="selection-grid"></div></div></div><section class="panel"><h3>Últimas newsletters recibidas</h3><div id="personal-history"></div><div class="pagination" id="personal-history-pages"></div></section></div>`;}
   function newsletterHistoryCards(items){return items.map(row=>`<article class="newsletter-history-item"><p class="small"><time>${esc(newsletterDate(row.at))}</time> · ${esc(deliveryStatus(row.status))} · ${esc(row.period)} · ${esc(row.owner)}</p>${row.status==='SENT'?`<details data-newsletter-summary="${esc(row.id)}"><summary>Resumen de lo recibido</summary><div data-summary-content></div></details>`:''}</article>`).join('')||'<p class="muted">Todavía no has recibido newsletters.</p>';}
   function editionLink(row){const base=viewer.webAppUrl||location.href.split(/[?#]/)[0];return base+'?source=newsletter&scope='+encodeURIComponent(row.scopeKey)+'&edition='+encodeURIComponent(row.id);}
   async function loadPersonalNewsletter(message=''){const target=$('subscriptions-list'),status=$('personal-status'),button=$('personal-new'),retry=$('personal-retry');if(!target)return;
-    button.disabled=true;button.onclick=null;retry.hidden=true;status.classList.remove('error');status.textContent='Cargando suscripciones…';retry.onclick=()=>loadPersonalNewsletter();
+    button.disabled=true;button.onclick=null;retry.hidden=true;const markets=$('screen-markets');markets.replaceChildren();markets.hidden=true;$('personal-editor').hidden=true;$('personal-editor').replaceChildren();target.onclick=null;status.classList.remove('error');status.textContent='Cargando suscripciones…';retry.onclick=()=>loadPersonalNewsletter();
     try{const options=await rpc('getMyNewsletter');if(!target.isConnected)return;
-    const items=rows(options.recipients),history=rows(options.history);const count=items.filter(row=>row.active).length;$('subscriptions-count').textContent=count===1?'1 suscripción':count+' suscripciones';target.innerHTML=subscriptionCards(items);wireSubscriptions(target,options,false);
-    const available=rows(options.geographies).length>0;button.onclick=()=>editSubscription(options,false);button.disabled=!available;
-    status.textContent=available?message:'No hay geografías publicadas disponibles para crear una suscripción.';
-    if(!items.length&&available)editSubscription(options,false);
-    const renderHistory=()=>{$('personal-history').innerHTML=newsletterHistoryCards(history.slice(0,personalHistoryLimit));$('personal-history-pages').innerHTML=history.length>personalHistoryLimit?'<button class="button" data-history-more>Mostrar más</button>':'';$('personal-history-pages').querySelector('button')?.addEventListener('click',()=>{personalHistoryLimit+=3;renderHistory();});$('personal-history').querySelectorAll('details').forEach(detail=>{detail.ontoggle=async()=>{if(!detail.open||detail.dataset.loaded)return;detail.dataset.loaded='1';const row=history.find(item=>item.id===detail.dataset.newsletterSummary),content=detail.querySelector('[data-summary-content]');try{const result=await rpc('getMyNewsletterEdition',[row.id]);content.innerHTML=`<p class="newsletter-summary-heading"><strong>${esc(result.subject)}</strong> · ${esc(newsletterLanguages[result.language]||'')}</p><p class="small">${esc(result.period)} · ${esc(result.owner)}</p>${result.summary?`<section class="newsletter-summary-scope">${result.summary.headline?`<h4>${esc(result.summary.headline)}</h4><p>${esc(result.summary.lead)}</p>`:''}${rows(result.summary.scorecard).map(metric=>`<p>${esc(metric.label)}: <strong>${esc(metric.value)}</strong> ${esc(metric.delta)}</p>`).join('')}<ul>${rows(result.summary.signals).map(signal=>`<li><strong>${esc(signal.label)}</strong> · ${esc(signal.reason)}</li>`).join('')}</ul></section>`:'<p class="muted">La publicación original ya no está disponible.</p>'}${result.summary?`<a class="button" href="${esc(editionLink(result))}" target="_top">Abrir edición</a>`:''}`;}catch(error){content.textContent=error.message||error;delete detail.dataset.loaded;}};});};renderHistory();
+    const items=rows(options.recipients),published=rows(options.geographies);
+    const byAudience=new Map(published.map(item=>[item.key,item]));
+    for(const row of items)if(!byAudience.has(row.audienceKey))byAudience.set(row.audienceKey,{key:row.audienceKey,name:row.ownerSupportCompany});
+    for(const row of rows(options.history))if(row.audienceKey&&!byAudience.has(row.audienceKey))byAudience.set(row.audienceKey,{key:row.audienceKey,name:row.owner});
+    const geographies=[...byAudience.values()];
+    const preferred=geographies.find(item=>item.name===ownerOf(publication));
+    if(viewer.unsubscribe){const subscription=items.find(item=>item.id===viewer.unsubscribe);if(subscription)personalAudience=subscription.audienceKey;}
+    if(!geographies.some(item=>item.key===personalAudience))personalAudience=preferred?.key||geographies[0]?.key||'';
+    function renderCountry(openEditor=false){
+      const geography=geographies.find(item=>item.key===personalAudience),available=published.some(item=>item.key===personalAudience);
+      const selected=items.filter(row=>row.audienceKey===personalAudience);
+      const history=rows(options.history).filter(row=>row.audienceKey?row.audienceKey===personalAudience:row.owner===geography?.name);
+      const context={...options,scope:{audienceKey:personalAudience},recipients:selected};
+      $('personal-editor').hidden=true;$('personal-editor').replaceChildren();
+      const count=selected.filter(row=>row.active).length;$('subscriptions-count').textContent=count===1?'1 suscripción':count+' suscripciones';
+      target.innerHTML=subscriptionCards(selected);wireSubscriptions(target,context,false);if(!available)target.querySelectorAll('[data-action=edit]').forEach(control=>{control.disabled=true;});
+      button.hidden=selected.length>0;button.disabled=!available;button.onclick=()=>editSubscription(context,false);
+      status.textContent=available?message:geography?'Esta geografía no tiene publicaciones disponibles para nuevas suscripciones.':'No hay geografías publicadas disponibles para crear una suscripción.';
+      window.NpsUI.mountGeographies(markets,{owners:geographies.map(item=>item.name),selected:geography?.name,onSelect:name=>{
+        const next=geographies.find(item=>item.name===name);if(!next||next.key===personalAudience)return;
+        personalAudience=next.key;personalHistoryLimit=3;message='';renderCountry(!items.length);
+      }});
+      if(openEditor&&!selected.length&&available)editSubscription(context,false);
+      const renderHistory=()=>{$('personal-history').innerHTML=newsletterHistoryCards(history.slice(0,personalHistoryLimit));$('personal-history-pages').innerHTML=history.length>personalHistoryLimit?'<button class="button" data-history-more>Mostrar más</button>':'';$('personal-history-pages').querySelector('button')?.addEventListener('click',()=>{personalHistoryLimit+=3;renderHistory();});$('personal-history').querySelectorAll('details').forEach(detail=>{detail.ontoggle=async()=>{if(!detail.open||detail.dataset.loaded)return;detail.dataset.loaded='1';const row=history.find(item=>item.id===detail.dataset.newsletterSummary),content=detail.querySelector('[data-summary-content]');try{const result=await rpc('getMyNewsletterEdition',[row.id]);content.innerHTML=`<p class="newsletter-summary-heading"><strong>${esc(result.subject)}</strong> · ${esc(newsletterLanguages[result.language]||'')}</p><p class="small">${esc(result.period)} · ${esc(result.owner)}</p>${result.summary?`<section class="newsletter-summary-scope">${result.summary.headline?`<h4>${esc(result.summary.headline)}</h4><p>${esc(result.summary.lead)}</p>`:''}${rows(result.summary.scorecard).map(metric=>`<p>${esc(metric.label)}: <strong>${esc(metric.value)}</strong> ${esc(metric.delta)}</p>`).join('')}<ul>${rows(result.summary.signals).map(signal=>`<li><strong>${esc(signal.label)}</strong> · ${esc(signal.reason)}</li>`).join('')}</ul></section>`:'<p class="muted">La publicación original ya no está disponible.</p>'}${result.summary?`<a class="button" href="${esc(editionLink(result))}" target="_top">Abrir edición</a>`:''}`;}catch(error){content.textContent=error.message||error;delete detail.dataset.loaded;}};});};renderHistory();
+    }
+    renderCountry(!message);
     if(viewer.unsubscribe){const row=items.find(item=>item.id===viewer.unsubscribe);delete viewer.unsubscribe;if(row&&window.confirm('¿Dar de baja la suscripción de '+row.ownerSupportCompany+'?')){await rpc('deleteMyNewsletter',[row.id]);if(status.isConnected){status.textContent='Suscripción dada de baja.';await loadPersonalNewsletter('Suscripción dada de baja.');}}else if(!row)status.textContent='Esta suscripción ya no está disponible.';}
   }catch(error){if(status.isConnected){status.classList.add('error');status.textContent='No se han podido cargar tus suscripciones. '+String(error.message||error);retry.hidden=false;button.disabled=true;}}}
   async function openNewsletterFeedback(){
@@ -803,36 +824,78 @@
     await load();}
   function newsletterLogView(){const access=logRecord==='newsletter-events';return `<section class="panel newsletter-clone admin-content"><div class="panel-header"><div><h3>${access?'Interacciones de newsletter':'Entregas de newsletter'}</h3><p>Registro operativo por destinatario y edición</p></div></div><div class="record-toolbar"><div id="newsletter-log-filters" class="radar-filters"></div><button class="button secondary" id="newsletter-log-export">Exportar selección</button></div><p id="newsletter-log-status" class="status"></p><div id="newsletter-log-rows"></div><div id="newsletter-log-pagination" class="pagination"></div></section>`;}
   async function bindNewsletterLog(){const root=$('newsletter-log-rows'),status=$('newsletter-log-status'),access=logRecord==='newsletter-events';if(!root)return;try{const data=rows(await rpc(access?'getNewsletterAccess':'getNewsletterDeliveryLog',access?[{}]:[]));if(!root.isConnected)return;let page=0;const header=access?['Fecha de envío','Correo','Edición','Periodo','Geografía','Accesos','Lecturas','Exportaciones']:['Fecha','Correo','Edición','Periodo','Geografía','Idioma','Modo','Estado'];const fields=row=>access?[row.at,row.email,row.subject,row.period,row.owner,row.accesses,row.reads,row.exports]:[row.at,row.email,row.subject,row.period,row.owner,newsletterLanguages[row.language],row.mode==='test'?'Prueba':'Envío',deliveryStatus(row.status)];const filterKey=logRecord;const render=()=>{if(!root.isConnected)return;const selection=selections(filterKey),selected=data.filter(row=>matchText(fields(row).join(' '),selection.query)&&matchDates(row.at,selection)).sort((a,b)=>b.at.localeCompare(a.at));page=renderAdminPagination('newsletter-log-pagination',selected.length,page,next=>{page=next;render();});root.innerHTML=selected.length?adminDataTable(header,selected.slice(page*adminPageSize,(page+1)*adminPageSize).map(row=>fields(row).map((value,index)=>index?value:newsletterDate(value)))):UI.empty('Sin registros','');$('newsletter-log-export').disabled=!selected.length;$('newsletter-log-export').onclick=()=>exportAdminRows(access?'Interacciones newsletter':'Entregas newsletter',header,selected.map(fields));status.textContent=selected.length+' registros · últimos 1.000 resultados';};mountAdminFilters('newsletter-log-filters',[searchField('query','Buscar'),...dateFields()],()=>{page=0;render();},{},filterKey);render();}catch(error){if(status.isConnected)status.textContent=error.message||error;}}
+  // The administrative test uses the same published population as the current NPS screen.
+  // Geography changes resolve to the latest published scope, preferring the current survey/channel.
+  function newsletterTestScopes(){
+    const latest=rows(viewer.publicationCatalog);
+    const anchor=latest.find(item=>item.scopeKey===viewer.scopeKey)||latest.find(item=>item.scopeKey===viewer.selectedScopeKey)||latest[0];
+    const preferred=new Map();
+    const rank=item=>item.surveyType===anchor?.surveyType&&sameTaxonomy(item.taxonomyChannel,anchor?.taxonomyChannel)?0:item.surveyType===anchor?.surveyType&&sameTaxonomy(item.taxonomyChannel,'Todos')?1:sameTaxonomy(item.taxonomyChannel,'Todos')?2:item.surveyType===anchor?.surveyType?3:4;
+    for(const item of latest){if(!item.audienceKey)continue;const previous=preferred.get(item.audienceKey);if(!previous||rank(item)<rank(previous))preferred.set(item.audienceKey,item);}
+    return [...preferred.values()].sort((a,b)=>a.ownerSupportCompany.localeCompare(b.ownerSupportCompany));
+  }
   function newsletter() {
-    return hero('Suscripciones','Gestiona las audiencias y prueba la comunicación del informe antes de enviarlo.')+`<div class="admin-content grid"><article class="card wide"><h3>Ámbito del informe</h3><div class="admin-form"><label class="field">Edición publicada<select id="newsletter-scope">${rows(viewer.newsletterCatalog).map(item=>`<option value="${esc(item.scopeKey)}" ${item.scopeKey===newsletterScope?'selected':''}>${esc(item.label)}</option>`).join('')}</select></label></div></article><article class="card wide"><p class="eyebrow">Identidad y entrega</p><h3>Remitente y prueba de comunicaciones</h3><div id="newsletter-sender" class="callout">Validando el buzón corporativo…</div><label class="field">Asunto definido por el ámbito<input id="newsletter-subject" readonly></label><div class="toolbar"><button id="newsletter-test" class="button ghost" disabled>Enviar prueba</button><button id="newsletter-send" class="button" disabled>Enviar a destinatarios activos</button></div><p id="newsletter-status" class="status" role="status">Envía y revisa primero una prueba de esta edición. Solo la recibirá el administrador conectado.</p></article><article class="card wide newsletter-clone"><div class="panel-header"><div><p class="eyebrow">GESTIÓN DE SUSCRIPTORES</p><h2>Suscripciones del equipo</h2><p id="recipient-summary" class="muted"></p></div><button type="button" id="recipient-new" class="button primary">Alta manual</button></div><div id="recipient-editor" class="panel subscription-editor" hidden></div><div class="record-toolbar"><div id="recipient-filters" class="radar-filters"></div><button class="button secondary" id="recipient-export" disabled>Exportar selección</button></div><div id="recipient-list" class="recipient-list"><div class="status">Cargando destinatarios…</div></div><div id="recipient-pagination" class="pagination"></div></article></div>`;
+    const choices=newsletterTestScopes();
+    if(!choices.some(item=>item.scopeKey===newsletterScope))newsletterScope=choices.find(item=>item.scopeKey===viewer.scopeKey)?.scopeKey||choices.find(item=>item.scopeKey===viewer.selectedScopeKey)?.scopeKey||choices[0]?.scopeKey||'';
+    return `<section id="subscribers-section" class="admin-content newsletter-clone" role="tabpanel" aria-labelledby="admin-tab-subscribers">
+      <div class="panel newsletter-delivery">
+        <p class="eyebrow">IDENTIDAD Y ENTREGA</p><h3 id="newsletter-sender"></h3>
+        <div class="delivery-checks" id="newsletter-checks"></div><p class="small muted" id="newsletter-sender-status" role="status">Validando el buzón corporativo…</p>
+        <p class="small muted" id="newsletter-content-note"></p><p class="muted">Cada newsletter se envía a su destinatario. El grupo se usa como remitente y dirección de respuesta.</p>
+        <form id="newsletter-test-form"><h3>Prueba de newsletter</h3><div class="subscription-fields">
+          <label>Destinatario<input name="email" type="email" value="${esc(viewer.email||viewer.administration?.access?.email||'')}" readonly></label>
+          <label>Idioma<select name="language">${Object.entries(newsletterLanguages).map(([code,name])=>`<option value="${code}">${esc(name)}</option>`).join('')}</select></label>
+          <label>Geografía<select id="newsletter-scope" name="country" required ${choices.length?'':'disabled'}>${choices.map(item=>`<option value="${esc(item.scopeKey)}" ${item.scopeKey===newsletterScope?'selected':''}>${esc(item.ownerSupportCompany)}</option>`).join('')}</select></label>
+        </div><div class="actions"><button id="newsletter-test" type="submit" class="button secondary" disabled>Enviar prueba</button><button id="newsletter-send" type="button" class="button primary" disabled>Enviar a suscriptores</button></div></form>
+        <div id="newsletter-status" class="note" role="status" aria-live="polite">Envía y revisa primero una prueba de esta publicación.</div>
+        <div class="delivery-history" id="newsletter-history"><div id="newsletter-last-attempt"></div><p id="newsletter-test-state" class="small muted"></p></div>
+      </div>
+      <div class="panel-header"><div><p class="eyebrow">GESTIÓN DE SUSCRIPTORES</p><h2>Suscripciones del equipo</h2><p id="recipient-summary" class="muted"></p></div><button type="button" id="recipient-new" class="button primary" disabled>Alta manual</button></div>
+      <div id="recipient-editor" class="panel subscription-editor" hidden></div><div class="record-toolbar"><div id="recipient-filters" class="radar-filters"></div><button class="button secondary" id="recipient-export" disabled>Exportar selección</button></div><div id="recipient-list" class="recipient-list"><div class="status">Cargando destinatarios…</div></div><div id="recipient-pagination" class="pagination"></div>
+    </section>`;
+  }
+  function updateNewsletterButtons(){
+    const value=newsletterWorkspace,ready=Boolean(value?.sender?.ready&&value.scope&&value.presentationUrl&&$('newsletter-scope').value===value.scope.scopeKey);
+    $('newsletter-test').disabled=!ready;
+    $('newsletter-send').disabled=!ready||value.testVerified!==true||!value.activeCount;
+    $('newsletter-test-state').textContent=value?.testVerified===true?'Prueba aceptada por Gmail para esta publicación y configuración.':'Para habilitar el envío a suscriptores, envía primero una prueba.';
   }
   async function loadNewsletter() {
-    const target=$('recipient-list'),scope=newsletterScope,status=$('newsletter-status');if(!target)return;
+    const target=$('recipient-list'),scope=newsletterScope,status=$('newsletter-status'),request=++newsletterRequest;if(!target)return;
     $('newsletter-test').disabled=true;$('newsletter-send').disabled=true;$('recipient-new').disabled=true;
-    try{const value=await rpc('getNewsletterWorkspace',[scope]),sender=value.sender||{},ready=Boolean(sender.ready&&value.scope);if(!target.isConnected||scope!==newsletterScope)return;
-      newsletterWorkspace=value;if(!newsletterScope&&value.scope?.scopeKey)newsletterScope=value.scope.scopeKey;
-      $('newsletter-subject').value=value.subject||'';mountRecipientFilters();renderRecipients();$('newsletter-sender').innerHTML=`<strong>${sender.ready?'Buzón corporativo preparado':'Buzón corporativo pendiente'}</strong><br><span>${esc(sender.name||'EDC NPS Lens')} &lt;${esc(sender.effective||sender.requested||'nps-lens.group@bbva.com')}&gt;</span>${sender.ready?'':`<br><small>${esc(sender.message||'Verifica el alias corporativo.')}</small> <button id="newsletter-sender-refresh" class="button ghost" type="button">Revalidar buzón</button>`}`;
-      $('newsletter-test').disabled=!ready;$('newsletter-send').disabled=!ready||!value.activeCount||value.testVerified!==true;$('recipient-new').disabled=!rows(value.geographies).length;
+    try{const value=await rpc('getNewsletterWorkspace',[scope]),sender=value.sender||{};if(!target.isConnected||scope!==newsletterScope||request!==newsletterRequest)return;
+      newsletterWorkspace=value;
+      mountRecipientFilters();renderRecipients();
+      $('newsletter-sender').textContent=(sender.name||'EDC NPS Lens')+' <'+(sender.effective||sender.requested||'nps-lens.group@bbva.com')+'>';
+      $('newsletter-checks').innerHTML=`<div class="delivery-check"><strong>Buzón corporativo</strong><span>${sender.ready?'Preparado':'Pendiente'}</span></div><div class="delivery-check"><strong>Publicación</strong><span>${value.scope&&value.presentationUrl?'Disponible':'Pendiente'}</span></div><div class="delivery-check"><strong>Suscriptores activos</strong><span>${format(value.activeCount||0)}</span></div>`;
+      $('newsletter-sender-status').innerHTML=esc(sender.message||(sender.ready?'Buzón corporativo preparado.':'Verifica el alias corporativo.'))+(sender.ready?'':' <button id="newsletter-sender-refresh" class="button secondary" type="button">Revalidar buzón</button>');
+      $('newsletter-content-note').textContent=(value.subject||'No hay publicación disponible.')+' · El contenido se envía en español; el idioma es una preferencia aún no implementada.';
+      const last=value.lastAttempt;
+      $('newsletter-last-attempt').innerHTML=last?`<strong>Último intento · ${esc(newsletterDate(last.at))}</strong><br><span>${esc(deliveryStatus(last.status))} · ${last.mode==='test'?'Prueba':'Envío'} · ${format(last.accepted)} de ${format(last.requested)} aceptados por Gmail</span>`:'<span>No hay intentos de envío registrados.</span>';
+      $('recipient-new').disabled=!rows(value.geographies).length;updateNewsletterButtons();
       if($('newsletter-sender-refresh'))$('newsletter-sender-refresh').onclick=async()=>{try{await rpc('revalidateNewsletterSender');if(target.isConnected)await loadNewsletter();}catch(error){status.textContent=error.message;}};
-    }catch(error){if(target.isConnected)status.textContent=error.message||error;}
+    }catch(error){if(target.isConnected&&scope===newsletterScope&&request===newsletterRequest){newsletterWorkspace=null;status.textContent=error.message||error;}}
   }
   function publicationImport() {
     const value=viewer.administration||{},access=value.access||{};
     return hero('Validar y cargar una edición','Publica el fichero preparado en la aplicación local y genera automáticamente la presentación nativa de Google Slides.') + `<article class="card wide"><h3>Edición disponible</h3><p id="admin-status" class="status">Versión ${esc(value.version||'—')} · ${esc(access.email||'sesión administradora')} · Información generada ${esc(value.generatedAt||'sin fecha')}</p><div class="upload-zone"><form id="publication-form" class="publication-form"><label><span>Fichero de edición (ZIP, máximo 30 MB)</span><input name="publication" id="publication-file" type="file" accept=".zip,application/zip" required></label><button class="button" type="submit">Validar y publicar</button></form></div><p id="publication-status" class="status">La edición vigente no cambia hasta que el contenido y la presentación se han validado completamente.</p></article>`;
   }
   function bindNewsletter(){
-    const select=$('newsletter-scope');if(!select)return;
-    select.onchange=()=>{newsletterScope=select.value;recipientPage=0;newsletterWorkspace=null;$('recipient-export').disabled=true;$('recipient-editor').hidden=true;$('recipient-list').textContent='Cargando destinatarios…';void loadNewsletter();};
+    const select=$('newsletter-scope'),form=$('newsletter-test-form');if(!select||!form)return;
+    select.onchange=()=>{newsletterScope=select.value;recipientPage=0;newsletterWorkspace=null;$('recipient-export').disabled=true;$('recipient-editor').hidden=true;$('recipient-list').textContent='Cargando destinatarios…';$('newsletter-status').textContent='Envía y revisa primero una prueba de esta publicación.';void loadNewsletter();};
     $('recipient-new').onclick=()=>editSubscription(newsletterWorkspace,true);
-    for(const [id,operation] of [['newsletter-test','testNewsletter'],['newsletter-send','sendNewsletter']])$(id).onclick=async()=>{
-      const button=$(id),status=$('newsletter-status'),scope=newsletterScope;
-      if(button.disabled)return;
-      if(operation==='sendNewsletter'&&!window.confirm('¿Enviar la newsletter a los destinatarios activos de esta edición?'))return;
-      $('newsletter-test').disabled=true;$('newsletter-send').disabled=true;select.disabled=true;
-      try{const result=await rpc(operation,[scope]);status.textContent=`Newsletter enviada: ${result.sent} destinatarios.`;queueActivity(operation==='testNewsletter'?'newsletter_test_sent':'newsletter_sent');}
-      catch(error){status.textContent=error.message||error;}
-      finally{if(button.isConnected&&scope===newsletterScope){select.disabled=false;await loadNewsletter();}}
-    };
+    let busy=false;
+    async function deliver(operation){
+      if(busy||!newsletterWorkspace||$(operation==='testNewsletter'?'newsletter-test':'newsletter-send').disabled)return;
+      if(operation==='sendNewsletter'&&!window.confirm('¿Enviar la newsletter a los suscriptores activos de esta publicación?'))return;
+      const scope=newsletterScope,status=$('newsletter-status');busy=true;select.disabled=true;$('newsletter-test').disabled=true;$('newsletter-send').disabled=true;
+      status.className='note';status.textContent='Enviando…';
+      try{const result=await rpc(operation,[scope]);if(!status.isConnected)return;status.className='message';status.textContent=`Newsletter enviada: ${result.sent} destinatarios.`;queueActivity(operation==='testNewsletter'?'newsletter_test_sent':'newsletter_sent');}
+      catch(error){if(status.isConnected){status.className='message error';status.textContent=error.message||error;}}
+      finally{if(status.isConnected&&scope===newsletterScope){await loadNewsletter();select.disabled=!select.options.length;}busy=false;}
+    }
+    form.onsubmit=event=>{event.preventDefault();void deliver('testNewsletter');};
+    $('newsletter-send').onclick=()=>deliver('sendNewsletter');
     void loadNewsletter();
   }
   function wireContentActions() {
@@ -876,7 +939,7 @@
     $('primary-nav').querySelectorAll('[data-view]').forEach(button=>{button.disabled=geographyLoading;button.onclick=()=>button.dataset.view==='admin'?openAdmin(lastAdminRoute):openPublic(button.dataset.view);});
     const secondary=$('secondary-nav');
     if(viewer.isAdmin&&!viewer.causalMethodLocked&&state.adminRoute){
-      secondary.hidden=false;secondary.innerHTML=ADMIN_VIEWS.map(([id,name])=>`<button type="button" class="${id===state.adminRoute?'active':''}" aria-pressed="${id===state.adminRoute}" data-admin-route="${id}">${esc(name)}</button>`).join('');
+      secondary.hidden=false;secondary.innerHTML=ADMIN_VIEWS.map(([id,name])=>`<button type="button" class="${id===state.adminRoute?'active':''}" aria-pressed="${id===state.adminRoute}" id="admin-tab-${id}" data-admin-route="${id}">${esc(name)}</button>`).join('');
       secondary.querySelectorAll('[data-admin-route]').forEach(button=>button.onclick=()=>openAdmin(button.dataset.adminRoute));
     }else{secondary.hidden=true;secondary.innerHTML='';}
   }
