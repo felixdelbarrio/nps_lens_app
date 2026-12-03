@@ -93,3 +93,22 @@ test('edition events are deduplicated and unauthorized events excluded; adoption
 test('UI and CSS use the same alternating month rule for both adoption views',()=>{
   const app=fs.readFileSync(path.join(root,'App.html'),'utf8'),css=fs.readFileSync(path.join(root,'DesignSystem.html'),'utf8');new vm.Script(app.replace(/^<script>\s*/,'').replace(/<\/script>\s*$/,''));assert.ok(app.indexOf("['feedback','Feedback']")<app.indexOf("['subscribers','Suscripciones']"));assert.match(app,/Number\(day\.date\.slice\(0,4\)\)\*12\+Number\(day\.date\.slice\(5,7\)\)/);assert.match(css,/\.activity-month-alternate \.activity-bars i\{background:var\(--chart-series-2\)\}/);assert.match(app,/data-rating-icon="positive"/);assert.match(app,/name="comment" rows="4" maxlength="1000"/);
 });
+
+test('a public viewer can create, edit and delete their own subscription without an admin grant',()=>{
+  const r=runtime();r.setUser('reader@bbva.com');
+  const initial=r.env.getMyNewsletter();assert.equal(initial.recipients.length,0);assert.equal(initial.geographies.length,2);
+  const created=r.env.saveMyNewsletter({email:'spoofed@bbva.com',audienceKey:'ar',language:'en'});
+  const row=r.env.getMyNewsletter().recipients[0];assert.equal(row.id,created.id);assert.equal(row.email,'reader@bbva.com');assert.equal(row.language,'en');assert.equal(Object.hasOwn(row,'row'),false);
+  r.env.saveMyNewsletter({id:row.id,audienceKey:'mx',language:'tr'});
+  const edited=r.env.getMyNewsletter().recipients[0];assert.equal(edited.id,row.id);assert.equal(edited.audienceKey,'mx');assert.equal(edited.language,'tr');
+  r.env.deleteMyNewsletter(row.id);assert.equal(r.env.getMyNewsletter().recipients.length,0);
+});
+
+test('adoption user filter selects the same events for chart, KPIs and users and isolates cache',()=>{
+  const r=runtime(),now=new Date(Date.now()-1000),sheet=r.sheets.get('ACTIVIDAD_NPS_LENS');
+  for(const [email,session] of [['one@bbva.com','one-session'],['two@bbva.com','two-session']])sheet.appendRow([now,email,session,'app_enter','insights','summary','period-aggregates',0,'ok','DESKTOP','v3.1.0']);
+  const global=r.env.getUsageAnalytics('grant');assert.equal(global.adoptionUsers.length,2);assert.equal(global.adoptionTrend.at(-1).users,2);
+  const one=r.env.getUsageAnalytics({email:'ONE@'},'grant');assert.equal(one.adoptionUsers.length,1);assert.equal(one.adoptionUsers[0].email,'one@bbva.com');assert.equal(one.adoptionTrend.at(-1).users,1);assert.equal(one.kpis.usersToday,1);assert.equal(one.tracking.rowsAnalyzed,1);
+  const two=r.env.getUsageAnalytics({email:'two@'},'grant');assert.equal(two.adoptionUsers[0].email,'two@bbva.com');assert.equal(r.env.getUsageAnalytics('grant').adoptionUsers.length,2);
+  r.setUser('reader@bbva.com');assert.throws(()=>r.env.getUsageAnalytics({email:'one@'},'grant'));
+});

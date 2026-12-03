@@ -124,15 +124,18 @@ function _normalizeUsageRows_(raw, now) {
   normalized.sort((a,b)=>a[0]-b[0]);
   return {rows:normalized,tracking:{rowsAnalyzed:normalized.length,excludedAnonymous,excludedInvalid,truncated:raw.length>=NPS_LENS.maxActivityRows}};
 }
-function getUsageAnalytics(adminContext) {
+function getUsageAnalytics(request,adminContext) {
+  if(adminContext===undefined){adminContext=request;request=null;}
   const viewer=_viewer_();_assertAdminContext_(viewer,adminContext);
-  return _usageAnalytics_();
+  return _usageAnalytics_(_cleanText_(request?.email,180).toLowerCase());
 }
-function _usageAnalytics_() {
-  const cache=CacheService.getScriptCache(),key=_cacheKey_('usage-analytics'),cached=cache.get(key);
+function _usageAnalytics_(email='') {
+  const suffix=email?'-'+Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,email)).slice(0,24):'';
+  const cache=CacheService.getScriptCache(),key=_cacheKey_('usage-analytics'+suffix),cached=cache.get(key);
   if(cached)return JSON.parse(cached);
   const now=new Date(), input=_normalizeUsageRows_(_readActivityRows_(),now);
-  const result=_buildNpsUsageAnalytics_(input.rows,Session.getScriptTimeZone(),now,input.tracking);
+  const selected=email?input.rows.filter(row=>String(row[1]).includes(email)):input.rows;
+  const result=_buildNpsUsageAnalytics_(selected,Session.getScriptTimeZone(),now,{...input.tracking,rowsAnalyzed:selected.length});
   const serialized=JSON.stringify(result);if(serialized.length<90000)cache.put(key,serialized,60);
   return result;
 }

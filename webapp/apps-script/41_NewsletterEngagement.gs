@@ -28,7 +28,7 @@ function _newsletterDeliveryRows_(){return _newsletterRows_(NPS_LENS.newsletterD
 function _newsletterDeliveryDTO_(row){return {id:String(row.id),subscriptionId:String(row.subscription_id),email:String(row.email),owner:String(row.owner_support_company),scopeKey:String(row.scope_key),period:String(row.period),subject:String(row.subject),language:String(row.language),mode:String(row.mode),variant:String(row.report_variant),at:_newsletterDate_(row.sent_at),status:String(row.status)};}
 function _newsletterSubscriptionDTOs_(items,deliveries){
   const latest=new Map();deliveries.filter(row=>row.mode==='send').forEach(row=>latest.set(String(row.subscription_id),row));
-  return items.map(item=>({...item,row:undefined,ultimaEntrega:latest.has(item.id)&&latest.get(item.id).email===item.email?_newsletterDeliveryDTO_(latest.get(item.id)):null}));
+  return items.map(({row,...item})=>({...item,ultimaEntrega:latest.has(item.id)&&latest.get(item.id).email===item.email?_newsletterDeliveryDTO_(latest.get(item.id)):null}));
 }
 function getMyNewsletter(){const viewer=_viewer_();_assertViewer_(viewer);const history=_newsletterDeliveryRows_().filter(row=>row.email===viewer.email&&row.mode==='send'&&row.status==='SENT');return {email:viewer.email,geographies:_newsletterOptions_(),recipients:_newsletterSubscriptionDTOs_(_newsletterRecipients_().filter(item=>item.email===viewer.email),history),history:history.slice(-300).reverse().map(_newsletterDeliveryDTO_)};}
 function saveMyNewsletter(payload){const viewer=_viewer_();_assertViewer_(viewer);return _saveNewsletterSubscription_({...payload,email:viewer.email},viewer,false);}
