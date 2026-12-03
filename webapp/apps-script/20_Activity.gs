@@ -11,7 +11,7 @@ function _activityDetail_(event) {
     'getPublicationSettings', 'savePublicationFolder',
     'getNewsletterWorkspace', 'saveNewsletterRecipient', 'selectPublicationScope',
     'revalidateNewsletterSender', 'testNewsletter', 'sendNewsletter',
-    'importPublicationArchive'
+    'importPublicationArchive', 'getMyNewsletter', 'saveMyNewsletter', 'deleteMyNewsletter', 'getMyNewsletterEdition', 'saveNewsletterFeedback', 'setNewsletterFeedbackState', 'getAdminFeedback', 'getNewsletterAccess', 'getNewsletterAdoption', 'getNewsletterDeliveryLog', 'deleteNewsletterRecipient'
   ];
   if (event.name === 'app_enter') return ['DESKTOP','MOBILE','TABLET'].includes(event.detail)?event.detail:'UNKNOWN';
   if (event.name === 'client_error') return 'client_error';
@@ -44,6 +44,7 @@ function recordActivityEvents(events) {
     sheet.getRange(sheet.getLastRow() + 1, 1, values.length, ACTIVITY_HEADERS.length).setValues(values);
     const excess = sheet.getLastRow() - NPS_LENS.maxActivityRows - 1;
     if (excess > 0) sheet.deleteRows(2, excess);
+    _recordNewsletterEvents_(batch,viewer.email);
   } finally { lock.releaseLock(); }
   return {accepted: values.length};
 }
