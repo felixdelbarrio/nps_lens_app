@@ -35,6 +35,7 @@ from nps_lens.domain.record_identity import analytical_response_ids
 from nps_lens.domain.survey_scope import canonical_channels, filter_channels
 from nps_lens.ingest.helix_dates import incident_occurrence_dates
 from nps_lens.ingest.helix_incidents import deduplicate_helix_incidents
+from nps_lens.repositories.analysis_revision import ensure_analysis_revisions
 from nps_lens.services.analysis_horizon import analysis_horizon, eligible_helix
 from nps_lens.services.classification_protocol import (
     HELIX_SCHEMA,
@@ -161,6 +162,7 @@ class HelixExchange:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS helix_incident_links (context TEXT NOT NULL, scope TEXT NOT NULL, incident TEXT NOT NULL, fingerprint TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(context, scope, incident))"
             )
+            ensure_analysis_revisions(db)
             if db.execute(
                 "SELECT 1 FROM sqlite_master WHERE name='helix_classifications'"
             ).fetchone():
@@ -717,9 +719,18 @@ class HelixExchange:
                             break
         return current
 
-    def status(self, context: UploadContext, inputs: dict[str, Any]) -> dict[str, Any]:
-        classifications = self.classifications(context, inputs)
-        current = self.current(context, inputs, categories=classifications)
+    def status(
+        self,
+        context: UploadContext,
+        inputs: dict[str, Any],
+        *,
+        classifications: dict[str, dict[str, Any]] | None = None,
+        current: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        if classifications is None:
+            classifications = self.classifications(context, inputs)
+        if current is None:
+            current = self.current(context, inputs, categories=classifications)
         total = len(inputs["incidents"])
         counts = {
             mode: {"received": len(rows), "pending": total - len(rows)}

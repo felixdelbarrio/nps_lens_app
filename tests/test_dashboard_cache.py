@@ -36,7 +36,7 @@ def test_identical_dashboard_requests_are_computed_once(tmp_path: Path, monkeypa
     call_lock = Lock()
     calls = 0
 
-    monkeypatch.setattr(service, "_data_revision", lambda _context: ("revision",))
+    monkeypatch.setattr(service, "_nps_revision", lambda _context: ("revision",))
 
     def build(**_kwargs: object) -> dict[str, object]:
         nonlocal calls
@@ -58,7 +58,7 @@ def test_cache_clear_forces_recalculation(tmp_path: Path, monkeypatch) -> None:
     context = UploadContext("BBVA México", "Senda", "")
     calls = 0
 
-    monkeypatch.setattr(service, "_data_revision", lambda _context: ("revision",))
+    monkeypatch.setattr(service, "_nps_revision", lambda _context: ("revision",))
 
     def build(**_kwargs: object) -> dict[str, object]:
         nonlocal calls
@@ -204,11 +204,11 @@ def test_taxonomy_source_load_is_shared_isolated_and_invalidated(tmp_path, monke
     assert taxonomy.source(context).iloc[0].Comment == "original"
     taxonomy.save_state(context, {"active": "SOURCE"})
     taxonomy.source(context)
-    assert len(calls) == 2
+    assert len(calls) == 1  # A state-only write does not reload raw records.
     taxonomy.source(UploadContext("Other owner"))
     assert calls[-1] == "Other owner"
     assert context.service_origin == taxonomy.source(context).iloc[0].ID
-    assert len(calls) == 4  # Only one owner's source is retained.
+    assert len(calls) == 3  # Only one owner's source is retained.
 
 
 def test_taxonomy_state_observes_wal_changes(tmp_path):

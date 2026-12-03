@@ -328,7 +328,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             context = UploadContext(owner, survey_type=kind)
             if dashboard_layer.taxonomy.state(context).get("restored"):
                 dashboard_layer.taxonomy.resume_local(context)
-            dashboard_layer.clear_caches()
+            dashboard_layer.clear_caches(context)
 
     @app.get("/api/data/nps")
     def nps_deletion_inventory(
@@ -514,11 +514,10 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             )
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
-        if result["status"] == "completed" and dashboard_layer.taxonomy.state(context).get(
-            "restored"
-        ):
-            dashboard_layer.taxonomy.resume_local(context)
-        dashboard_layer.clear_caches()
+        if result["status"] == "completed":
+            if dashboard_layer.taxonomy.state(context).get("restored"):
+                dashboard_layer.taxonomy.resume_local(context)
+            dashboard_layer.clear_caches(context)
         return result
 
     @app.post("/api/uploads/nps/{upload_id}/replace", response_model=UploadResponse)
@@ -542,7 +541,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             )
             if dashboard_layer.taxonomy.state(context).get("restored"):
                 dashboard_layer.taxonomy.resume_local(context)
-        dashboard_layer.clear_caches()
+            dashboard_layer.clear_caches(context)
         return result
 
     @app.post("/api/uploads/helix", response_model=HelixUploadResponse)
@@ -577,7 +576,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             ),
             sheet_name=sheet_name,
         )
-        dashboard_layer.clear_caches()
+        dashboard_layer.clear_caches(owner=service_origin)
         return result
 
     @app.get("/api/dashboard/context", response_model=ContextOptionsResponse)
@@ -754,10 +753,11 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         require_admin(request)
         try:
             registry = EquivalenceRegistry.from_dict(payload.model_dump())
-            dashboard_layer.taxonomy.save_equivalences(taxonomy_context(request), registry)
+            context = taxonomy_context(request)
+            dashboard_layer.taxonomy.save_equivalences(context, registry)
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        dashboard_layer.clear_caches()
+        dashboard_layer.clear_caches(context)
         return equivalences(request, dashboard_layer)
 
     @app.get("/api/settings/nps-column-aliases")
@@ -984,7 +984,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                     )
                 finally:
                     if stage == "classifier":
-                        dashboard_layer.clear_caches()
+                        dashboard_layer.clear_caches(context)
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
@@ -1007,7 +1007,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                     if stage == "normalizer"
                     else handler.import_response(context, content, stage)
                 )
-                dashboard_layer.clear_caches()
+                dashboard_layer.clear_caches(context)
                 return result
         except (ValueError, OSError, TaxonomyDiscoveryError) as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -1064,7 +1064,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 if template != "CURRENT" and template not in info["templates"]:
                     raise ValueError("La plantilla ya no está disponible.")
                 result = dashboard_layer.taxonomy.save_manual(context, branches, template=template)
-                dashboard_layer.clear_caches()
+                dashboard_layer.clear_caches(context)
                 return result
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -1119,7 +1119,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 handler = HelixExchange(dashboard_layer.taxonomy, exchange_handler.downloads)
                 inputs = {"all_incident_frame": dashboard_layer._load_helix_df(context)}
                 result = handler.import_response(context, inputs, file.file.read(MAX_ZIP_BYTES + 1))
-                dashboard_layer.clear_caches()
+                dashboard_layer.clear_caches(context)
                 return result
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -1175,7 +1175,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             state = dashboard_layer.taxonomy.state(context)
             state["comment_engine" if kind == "comments" else "causal_engine"] = engine
             dashboard_layer.taxonomy.save_state(context, state)
-            dashboard_layer.clear_caches()
+            dashboard_layer.clear_caches(context)
             return {**status, "selected_engine": engine}
 
     @app.put("/api/taxonomy/settings")
@@ -1186,10 +1186,11 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     ) -> dict[str, Any]:
         require_admin(request)
         try:
+            context = taxonomy_context(request)
             result = dashboard_layer.taxonomy.configure(
-                taxonomy_context(request), payload.model_dump(exclude_none=True)
+                context, payload.model_dump(exclude_none=True)
             )
-            dashboard_layer.clear_caches()
+            dashboard_layer.clear_caches(context)
             return result
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -1233,7 +1234,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             snapshot = json.loads(content)
             context = taxonomy_context(request)
             dashboard_layer.taxonomy.restore(context, snapshot)
-            dashboard_layer.clear_caches()
+            dashboard_layer.clear_caches(context)
             return dashboard_layer.taxonomy.studio(context)
         except (ValueError, KeyError, TypeError) as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -1245,7 +1246,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         require_admin(request)
         context = taxonomy_context(request)
         dashboard_layer.taxonomy.resume_local(context)
-        dashboard_layer.clear_caches()
+        dashboard_layer.clear_caches(context)
         return dashboard_layer.taxonomy.studio(context)
 
     @app.get("/api/dashboard/nps", response_model=DashboardResponse)

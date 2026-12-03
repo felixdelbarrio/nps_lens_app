@@ -42,7 +42,7 @@ def test_llm_gaps_keep_other_groups_and_channels_in_metric_population(exchange):
     assert row["n"] == 3
     assert row["nps"] == pytest.approx(-100 / 3)
     assert row["gap_vs_base"] == pytest.approx(-200 / 3)
-    history, _ = service._comment_analysis_frame(context, pop_year="2026", pop_month="08")
+    history = service._load_nps_df(context).copy()
     static = service._build_comments_snapshot(history_df=history, pop_year="2026", pop_month="08")
     assert static["gaps"]["Web"]["Palanca"]["table"] == gaps["table"]
 
@@ -80,7 +80,7 @@ def test_publication_all_periods_resolves_latest_month_and_preserves_llm(
 
 def test_static_defaults_reference_existing_channels_and_groups(exchange):
     service, context = classified_dashboard(exchange)
-    history, _ = service._comment_analysis_frame(context)
+    history = service._load_nps_df(context).copy()
     history["Canal"] = history["Canal"].str.upper()
     history["NPS"] = 10
     controls = service._build_comments_snapshot(

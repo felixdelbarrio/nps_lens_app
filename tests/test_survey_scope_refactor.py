@@ -141,6 +141,12 @@ def test_migration_preserves_ids_and_legacy_evidence(tmp_path, monkeypatch):
     with repo._connect() as db:
         identities = dict(db.execute("SELECT service_origin,business_key FROM records"))
         before = list(db.execute("SELECT upload_id,business_key FROM upload_records"))
+        for (trigger,) in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger' "
+            "AND name LIKE 'analysis_revision_%'"
+        ).fetchall():
+            db.execute(f'DROP TRIGGER "{trigger}"')
+        db.execute("DROP TABLE IF EXISTS analysis_revisions")
         db.execute("DROP TABLE nps_response_identity")
         db.execute("DROP INDEX idx_records_survey")
         db.execute("DROP INDEX idx_uploads_survey")

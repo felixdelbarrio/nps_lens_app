@@ -101,7 +101,7 @@ def test_thermal_full_load_and_four_analysis_channels(tmp_path, monkeypatch):
     assert canal_options["score_channels"] == ["Todos", "Web", "App"]
     service = client.app.state.dashboard_service
     context = UploadContext(MX, survey_type="termico")
-    history, _ = service._comment_analysis_frame(context)
+    history = service._load_nps_df(context).copy()
     assert set(service.comments_scope(history, score_channel="Todos", nps_group="Todos").ID) == set(
         "0123"
     )

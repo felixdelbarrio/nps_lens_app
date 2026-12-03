@@ -43,6 +43,12 @@ def _legacy(settings: Settings) -> tuple[list[tuple], list[tuple]]:
             assert upload(client, [row(owner)], country=owner)["status"] == "completed"
         HelixExchange(client.app.state.dashboard_service.taxonomy, settings.data_dir)
     with closing(sqlite3.connect(settings.database_path)) as db, db:
+        for (trigger,) in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='trigger' "
+            "AND name LIKE 'analysis_revision_%'"
+        ).fetchall():
+            db.execute(f'DROP TRIGGER "{trigger}"')
+        db.execute("DROP TABLE IF EXISTS analysis_revisions")
         db.execute("DROP TABLE nps_response_identity")
         db.execute("DROP INDEX idx_records_survey")
         db.execute("DROP INDEX idx_uploads_survey")

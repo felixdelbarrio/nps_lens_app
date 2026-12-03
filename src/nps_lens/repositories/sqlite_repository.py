@@ -14,8 +14,14 @@ import pandas as pd
 from nps_lens.core.nps_math import classify_nps_scores
 from nps_lens.domain.models import SummarySnapshot, UploadAttempt, UploadContext
 from nps_lens.domain.record_identity import business_keys
-from nps_lens.domain.survey_scope import canonical_channel, deletion_channel, survey_type
+from nps_lens.domain.survey_scope import (
+    canonical_channel,
+    deletion_channel,
+    survey_type,
+    taxonomy_scope_key,
+)
 from nps_lens.ingest.base import ValidationIssue
+from nps_lens.repositories.analysis_revision import ensure_analysis_revisions
 from nps_lens.repositories.survey_migration import (
     MIGRATION_TIMEOUT_SECONDS,
     PRE_SURVEY_SCHEMA_VERSION,
@@ -348,12 +354,51 @@ class SqliteNpsRepository:
 
     def migrate_survey_types(self, *, initialize_empty: bool = False) -> None:
         result = migrate_survey_database(self.db_path, initialize_empty=initialize_empty)
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            ensure_analysis_revisions(db)
         if result is not None:
             logging.getLogger(__name__).info(
                 "Survey schema initialized to v%d; recovery backup created: %s",
                 SURVEY_SCHEMA_VERSION,
                 result["backup"] is not None,
             )
+
+    def analysis_revision(self, context: UploadContext, *namespaces: str) -> tuple[object, ...]:
+        """Read exact population revisions in one indexed SQLite query.
+
+        The conservative fallback is used only if a pre-v6 or manually restored
+        database lacks the rebuildable metadata. Include inode identity for file
+        replacement; transactional tokens distinguish writes and rollback.
+        """
+        stat = self.db_path.stat()
+        identity = (stat.st_dev, stat.st_ino)
+        scope = taxonomy_scope_key(context.service_origin, context.survey_type)
+        with closing(self._connect()) as db:
+            try:
+                tokens = dict(
+                    db.execute(
+                        "SELECT namespace, token FROM analysis_revisions "
+                        "WHERE scope=? AND namespace IN ('records','taxonomy','helix') "
+                        "UNION ALL SELECT namespace, token FROM analysis_revisions "
+                        "WHERE namespace='epoch' AND scope=''",
+                        (scope,),
+                    )
+                )
+            except sqlite3.OperationalError as exc:
+                if "no such table: analysis_revisions" not in str(exc):
+                    raise
+                tokens = {}
+        if "epoch" in tokens:
+            return (identity, tokens["epoch"], *(tokens.get(name, b"") for name in namespaces))
+        revisions = []
+        for path in (self.db_path, Path(f"{self.db_path}-wal")):
+            try:
+                item = path.stat()
+                revisions.append((item.st_mtime_ns, item.st_size))
+            except FileNotFoundError:
+                revisions.append((0, 0))
+        return (identity, *revisions)
 
     def unassigned_records(self, owner: str) -> int:
         with self._connect() as db:

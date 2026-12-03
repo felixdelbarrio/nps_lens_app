@@ -129,22 +129,17 @@ class TaxonomyService:
         self._source_frame = pd.DataFrame()
         self._cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
 
-    def _source_revision(self) -> tuple[object, ...]:
-        revisions = []
-        for path in (self.repository.db_path, Path(f"{self.repository.db_path}-wal")):
-            try:
-                stat = path.stat()
-                revisions.append((stat.st_mtime_ns, stat.st_size))
-            except FileNotFoundError:
-                revisions.append((0, 0))
-        return tuple(revisions)
-
     def state(self, context: UploadContext) -> dict[str, Any]:
         key = context_key(context)
-        revision = self._source_revision()
+        revision = (
+            self.repository.analysis_revision(context, "taxonomy"),
+            self.frameworks.get(key),
+        )
         cached = self._state_cache.get(key)
         if cached and cached[0] == revision:
             return deepcopy(cached[1])
+        if cached:
+            self._cache.clear()
         with self.repository._connect() as connection:
             row = connection.execute(
                 "SELECT payload FROM taxonomy_state WHERE context = ?", (context_key(context),)
@@ -242,9 +237,17 @@ class TaxonomyService:
         # Share one corpus load across dashboard, Studio and equivalence requests.
         # Keep only the latest owner/revision; callers receive independent frames.
         with self._source_lock:
-            key = (context_key(context), self._source_revision())
+            # Capture before reading the source, so a concurrent commit cannot
+            # label an older restored snapshot with a newer revision.
+            records_revision = self.repository.analysis_revision(context, "records")
+            state_revision = self.repository.analysis_revision(context, "taxonomy")
+            restored = self.state(context).get("restored")
+            key = (
+                context_key(context),
+                state_revision if restored else records_revision,
+                bool(restored),
+            )
             if key != self._source_key:
-                restored = self.state(context).get("restored")
                 if restored:
                     frame = pd.read_json(StringIO(json.dumps(restored["records"])), orient="table")
                     frame["Fecha"] = pd.to_datetime(frame["Fecha"], errors="coerce")

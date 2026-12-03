@@ -5,6 +5,7 @@ from dataclasses import replace
 from threading import Barrier
 
 import test_helix_period_reuse
+import test_taxonomy_exchange
 from test_helix_period_reuse import AUGUST, MODE
 from test_taxonomy_exchange import (
     TAXONOMY,
@@ -14,9 +15,9 @@ from test_taxonomy_exchange import (
     reviewed_taxonomy,
     zipped,
 )
-from test_taxonomy_exchange import exchange_fixture as exchange_fixture
 
 period_exchange = test_helix_period_reuse.period_exchange
+exchange_fixture = test_taxonomy_exchange.exchange_fixture
 
 
 def comments_in(files):
