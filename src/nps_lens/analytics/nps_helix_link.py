@@ -23,6 +23,7 @@ from nps_lens.analytics.linking_policy import (
 from nps_lens.analytics.signal_quality import is_reserve_category
 from nps_lens.analytics.text_mining import STOPWORDS_ES, preprocess_text
 from nps_lens.core.nps_math import focus_mask, normalize_focus_group, valid_nps_scores
+from nps_lens.domain.comment_text import is_content_placeholder
 from nps_lens.domain.normalization import semantic_series
 from nps_lens.domain.record_identity import analytical_response_ids
 from nps_lens.ingest.helix_dates import incident_occurrence_dates
@@ -118,12 +119,24 @@ def build_nps_text(df: pd.DataFrame) -> pd.Series:
     return _txt_series(df, "Comment")
 
 
+def nps_narrative_mask(df: pd.DataFrame) -> pd.Series:
+    text = build_nps_text(df)
+    return text.str.contains(r"[^\W\d_]", regex=True, na=False) & ~text.map(
+        is_content_placeholder
+    )
+
+
+def missing_link_classification(df: pd.DataFrame) -> pd.Series:
+    """Only interpretable observations can require a category for semantic linking."""
+    return nps_narrative_mask(df) & (
+        _txt_series(df, "Palanca").eq("") | _txt_series(df, "Subpalanca").eq("")
+    )
+
+
 def nps_matchable_mask(df: pd.DataFrame) -> pd.Series:
     if df.attrs.get("classification_pending"):
         return pd.Series(False, index=df.index)
-    return build_nps_text(df).str.contains(r"[^\W\d_]", regex=True, na=False) & ~build_nps_topic(
-        df
-    ).map(is_reserve_category)
+    return nps_narrative_mask(df) & ~build_nps_topic(df).map(is_reserve_category)
 
 
 _DETAIL_LABEL = re.compile(

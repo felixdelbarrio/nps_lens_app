@@ -106,7 +106,7 @@ def v1_inputs(inputs):
             inputs["comments"],
         ]
     )
-    return {**inputs, "scopes": {MODE: legacy_scope}, "period_classification": None}
+    return {**inputs, "scopes": {MODE: legacy_scope}, "period_classification": None, "effective_scopes": {}}
 
 
 def evaluate(handler, context, inputs):
@@ -189,7 +189,8 @@ def test_august_evaluations_survive_september_classification_and_restart(period_
     links = restarted.links(context, latest, latest["frame"], latest["incident_frame"])
     assert set(links.incident_id) == {"INC-1"}
     with handler.repository._connect() as db:
-        assert db.execute("SELECT COUNT(*) FROM helix_incident_links").fetchone()[0] == 2
+        # Legacy decisions are promoted once, preserving the original historical rows.
+        assert db.execute("SELECT COUNT(*) FROM helix_incident_links").fetchone()[0] == (4 if legacy else 2)
 
 
 @pytest.mark.parametrize("change", ["text", "date", "window", "taxonomy"])

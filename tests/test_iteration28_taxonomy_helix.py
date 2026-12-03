@@ -231,8 +231,10 @@ def test_helix_partial_pending_atomic_and_stale(helix):
     incidents.loc[0, "Detailed Description"] = "Otro síntoma"
     updated = handler.inputs(ctx, incidents, "SOURCE")
     assert handler.status(ctx, updated)["pending"] == 1
-    with pytest.raises(ValueError, match="cambiado"):
-        handler.import_response(ctx, updated, zipped(response))
+    result = handler.import_response(ctx, updated, zipped(response))
+    assert result["import_summary"]["stale"] == 1
+    assert result["import_summary"]["unchanged"] == 200
+    assert handler.status(ctx, updated)["pending"] == 1
 
 
 def test_helix_classification_survives_operational_status_updates(helix):

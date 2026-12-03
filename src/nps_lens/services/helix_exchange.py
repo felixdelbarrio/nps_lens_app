@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections import Counter
-from datetime import datetime, timezone
+from bisect import bisect_left, bisect_right
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+from itertools import chain
 from pathlib import Path
 from typing import Any, Iterator, cast
 
@@ -16,17 +18,22 @@ from nps_lens.analytics.linking_policy import (
     LINK_MAX_DAYS_APART,
     LINK_TOP_K_PER_INCIDENT,
     evaluation_diagnostic,
+    pairable_comment_mask,
     temporal_mask,
 )
 from nps_lens.analytics.nps_helix_link import (
     build_incident_text,
     build_nps_topic,
+    missing_link_classification,
+    nps_matchable_mask,
+    nps_narrative_mask,
     retrieve_incident_candidates,
 )
 from nps_lens.analytics.taxonomy import MODES
 from nps_lens.domain.models import UploadContext
 from nps_lens.domain.record_identity import analytical_response_ids
 from nps_lens.ingest.helix_dates import incident_occurrence_dates
+from nps_lens.ingest.helix_incidents import deduplicate_helix_incidents
 from nps_lens.services.analysis_horizon import analysis_horizon, eligible_helix
 from nps_lens.services.classification_protocol import (
     HELIX_SCHEMA,
@@ -294,6 +301,58 @@ class HelixExchange:
             return None
         return payload, str(config.get("manual_revision", "")) if mode == "COMPLETED" else ""
 
+    def _effective_link_scopes(
+        self,
+        mode: str,
+        frame: pd.DataFrame,
+        category_scope: str,
+        days: int,
+        comments: list[dict[str, Any]],
+        incidents: list[dict[str, Any]],
+    ) -> dict[str, str]:
+        """Versioned per-incident evidence identity, independent of other periods.
+
+        Only comments that can be candidates on the incident's calendar-day
+        interval participate. Day hashes are shared between incidents; no
+        incident×comment Cartesian product or redundant serialisation.
+        The retrieval method is heuristic; a frozen evaluated candidate set is
+        retained until its eligible evidence or classification contract changes.
+        """
+        artifact = self.taxonomy.artifact(frame.attrs["classification_signature"]) or {}
+        parent = self.taxonomy.artifact(artifact.get("taxonomy_signature", "")) or {}
+        config = parent.get("config", {})
+        contract = digest([
+            "effective-link-cohort/1", category_scope, days,
+            LINK_TOP_K_PER_INCIDENT, HELIX_SCHEMA, HELIX_INSTRUCTIONS_VERSION,
+            "contextual-retrieval/1", artifact.get("engine"), artifact.get("provenance"),
+            artifact.get("prompt_version"), artifact.get("model_version"),
+            config.get("manual_revision", config.get("revision", "")) if mode == "COMPLETED" else "",
+        ])
+        # Exclude placeholders, reserve topics and rows that cannot be retrieved.
+        # Do not let a global pending flag hide otherwise valid local evidence.
+        candidate_frame = frame.copy(deep=False)
+        candidate_frame.attrs["classification_pending"] = False
+        candidate_mask = nps_matchable_mask(candidate_frame) & ~missing_link_classification(candidate_frame)
+        per_day: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        comment_days = pd.to_datetime(
+            frame.get("Fecha", pd.Series(pd.NaT, index=frame.index)), errors="coerce", utc=True
+        ).dt.strftime("%Y-%m-%d")
+        for row, matchable, day in zip(comments, candidate_mask, comment_days, strict=True):
+            if matchable and pd.notna(day):
+                per_day[day].append(row)
+        dates = sorted(per_day)
+        hashes = [digest(per_day[day]) for day in dates]
+        memo: dict[str, str] = {}
+        scopes = {}
+        for incident in incidents:
+            day = incident["date"][:10]
+            if day not in memo:
+                end = (datetime.fromisoformat(day).date() + timedelta(days=days)).isoformat()
+                first, last = bisect_left(dates, day), bisect_right(dates, end)
+                memo[day] = digest([contract, list(zip(dates[first:last], hashes[first:last], strict=True))])
+            scopes[incident["id"]] = memo[day]
+        return scopes
+
     def _compatible_legacy_scopes(
         self, context: UploadContext, inputs: dict[str, Any], mode: str, db: Any
     ) -> Iterator[str]:
@@ -312,15 +371,6 @@ class HelixExchange:
         comments = inputs["comments"]
         direct_scope = self._link_scope(category_scope, signature, days, comments)
         yield direct_scope
-        stored_scopes = {
-            row[0]
-            for row in db.execute(
-                "SELECT DISTINCT scope FROM helix_incident_links WHERE context=?",
-                (context_key(context),),
-            )
-        } - {direct_scope, inputs["scopes"][mode]}
-        if not stored_scopes:
-            return
         # Only the parent pointer may differ. Reconstruct the original signature
         # in its original field order; compare its digest, never just the labels.
         # Select metadata only, not the potentially large historical JSON payloads.
@@ -341,7 +391,10 @@ class HelixExchange:
                 if parent.get("config", {}).get("manual_revision", "") != manual_revision:
                     continue
             legacy_scope = self._link_scope(category_scope, old_signature, days, comments)
-            if legacy_scope in stored_scopes:
+            if legacy_scope not in {direct_scope, inputs["scopes"][mode]} and db.execute(
+                "SELECT 1 FROM helix_incident_links WHERE context=? AND scope=? LIMIT 1",
+                (context_key(context), legacy_scope),
+            ).fetchone():
                 yield legacy_scope
 
     def inputs(
@@ -360,14 +413,7 @@ class HelixExchange:
         source = self.taxonomy.source(context).sort_values("_business_key")
         horizon = analysis_horizon(source, **scope)
         if "Fecha" in source:
-            dates = pd.to_datetime(source["Fecha"], errors="coerce").dt.date
-            source = source.loc[
-                (
-                    dates.between(horizon.link_comment_start, horizon.link_comment_end)
-                    if horizon.link_comment_start and horizon.link_comment_end
-                    else dates.notna() & False
-                )
-            ]
+            source = source.loc[horizon.link_comment_mask(source["Fecha"])]
         if channel_assignments:
             source = source.loc[
                 self.taxonomy.registry(context)
@@ -378,8 +424,10 @@ class HelixExchange:
                 .str.casefold()
                 .eq(str(scope.get("score_channel") or "").strip().casefold())
             ]
-        all_incidents = incidents
-        _, incidents = eligible_helix(incidents, horizon, channel_assignments or [])
+        all_incidents = deduplicate_helix_incidents(incidents)
+        _, incidents = eligible_helix(
+            all_incidents, horizon, channel_assignments or [], comments=source
+        )
         available = self.taxonomy.available(context, source, self.taxonomy.registry(context))
         frame = (
             self.taxonomy.resolve(context, source, mode)
@@ -389,9 +437,19 @@ class HelixExchange:
         frame.attrs["classification_signature"] = frame.attrs.get(
             "classification_signature", digest([mode, "classification_pending"])
         )
-        frame.attrs["classification_pending"] = mode not in available or bool(
-            frame["Palanca"].fillna("").eq("").any() | frame["Subpalanca"].fillna("").eq("").any()
+        incident_dates = incident_occurrence_dates(incidents)[0]
+        pairable = pairable_comment_mask(
+            frame.get("Fecha", pd.Series(pd.NaT, index=frame.index)),
+            incident_dates,
+            horizon.max_days_apart,
         )
+        relevant = pairable & nps_narrative_mask(frame)
+        comment_total = int(relevant.sum())
+        comment_pending = (
+            comment_total if mode not in available
+            else int((relevant & missing_link_classification(frame)).sum())
+        )
+        frame.attrs["classification_pending"] = bool(comment_pending)
         exchange = TaxonomyExchange(self.taxonomy, self.downloads)
         classified = exchange.assignments(context, source, mode)
         resolved = {mode: frame}
@@ -457,6 +515,16 @@ class HelixExchange:
                 classification_scopes[mode], signature, horizon.max_days_apart, comments
             )
         }
+        # Legacy evaluations created with the former all-or-nothing comment gate
+        # may be empty because retrieval was suppressed. Reuse those scopes only
+        # when that original gate would also have allowed retrieval.
+        legacy_compatible = mode in available and not bool(
+            frame["Palanca"].fillna("").eq("").any()
+            | frame["Subpalanca"].fillna("").eq("").any()
+        )
+        effective_scopes = self._effective_link_scopes(
+            mode, frame, classification_scopes[mode], horizon.max_days_apart, comments, rows
+        )
         return {
             "frame": frame,
             "all_incident_frame": all_incidents,
@@ -466,10 +534,16 @@ class HelixExchange:
             "modes": list(resolved),
             "taxonomies": catalogs,
             "scopes": scopes,
+            "effective_scopes": effective_scopes,
+            "legacy_compatible": legacy_compatible,
             "period_classification": period_classification,
             "classification_scopes": classification_scopes,
             "incidents": rows,
             "comments": comments,
+            "comment_total": comment_total,
+            "comment_pending": comment_pending,
+            "excluded_without_temporal_pair": incidents.attrs["without_temporal_pair"],
+            "link_frame": frame.loc[relevant],
         }
 
     def classifications(
@@ -482,15 +556,20 @@ class HelixExchange:
         with self.repository._connect() as db:
             for mode, scope in inputs["classification_scopes"].items():
                 result[mode] = {}
-                for key, fingerprint, payload in db.execute(
-                    "SELECT incident, fingerprint, payload FROM helix_incident_categories WHERE context=? AND scope=?",
-                    (context_key(context), scope),
-                ):
-                    if fingerprints.get(key) != fingerprint:
-                        continue
-                    item = strict_json(payload.encode())
-                    if item.get("instructions_version") == HELIX_INSTRUCTIONS_VERSION:
-                        result[mode][key] = item
+                keys = list(fingerprints)
+                for start in range(0, len(keys), 500):
+                    chunk = keys[start : start + 500]
+                    placeholders = ",".join("?" for _ in chunk)
+                    for key, fingerprint, payload in db.execute(
+                        "SELECT incident, fingerprint, payload FROM helix_incident_categories "
+                        f"WHERE context=? AND scope=? AND incident IN ({placeholders})",
+                        (context_key(context), scope, *chunk),
+                    ):
+                        if fingerprints[key] != fingerprint:
+                            continue
+                        item = strict_json(payload.encode())
+                        if item.get("instructions_version") == HELIX_INSTRUCTIONS_VERSION:
+                            result[mode][key] = item
         return result
 
     def _load_links(
@@ -501,20 +580,51 @@ class HelixExchange:
         incidents: dict[str, Any],
         categories: dict[str, Any],
         current: dict[str, Any],
+        allowed_comments: set[str] | None = None,
     ) -> None:
-        for key, fingerprint, payload in db.execute(
-            "SELECT incident, fingerprint, payload FROM helix_incident_links "
-            "WHERE context=? AND scope=?",
-            (context_key(context), scope),
-        ):
-            if key not in categories or key in current:
-                continue
-            category = categories[key]
-            if fingerprint != digest([category, incidents[key]]):
-                continue
-            linking = strict_json(payload.encode())
-            if linking.get("linking_version") == HELIX_INSTRUCTIONS_VERSION:
-                current[key] = {**category, **linking}
+        keys = [key for key in categories if key not in current]
+        for start in range(0, len(keys), 500):
+            chunk = keys[start : start + 500]
+            placeholders = ",".join("?" for _ in chunk)
+            for key, fingerprint, payload in db.execute(
+                "SELECT incident, fingerprint, payload FROM helix_incident_links "
+                f"WHERE context=? AND scope=? AND incident IN ({placeholders})",
+                (context_key(context), scope, *chunk),
+            ):
+                category = categories[key]
+                if fingerprint != digest([category, incidents[key]]):
+                    continue
+                linking = strict_json(payload.encode())
+                if (
+                    linking.get("linking_version") == HELIX_INSTRUCTIONS_VERSION
+                    and (allowed_comments is None or set(linking["candidates"]).issubset(allowed_comments))
+                ):
+                    current[key] = {**category, **linking}
+
+    def _load_effective_links(
+        self, db: Any, context: UploadContext, scopes: dict[str, str],
+        incidents: dict[str, Any], categories: dict[str, Any], found: dict[str, Any],
+    ) -> None:
+        requested = [(scope, key) for key, scope in scopes.items() if key in categories]
+        for start in range(0, len(requested), 250):
+            chunk = requested[start:start + 250]
+            placeholders = ",".join("(?, ?)" for _ in chunk)
+            params = [value for pair in chunk for value in pair]
+            for key, fingerprint, payload in db.execute(
+                f"WITH requested(scope, incident) AS (VALUES {placeholders}) "
+                "SELECT h.incident, h.fingerprint, h.payload FROM requested r "
+                "JOIN helix_incident_links h ON h.scope=r.scope AND h.incident=r.incident "
+                "WHERE h.context=?",
+                (*params, context_key(context)),
+            ):
+                if key in found:
+                    continue
+                category = categories[key]
+                if fingerprint != digest([category, incidents[key]]):
+                    continue
+                linking = strict_json(payload.encode())
+                if linking.get("linking_version") == HELIX_INSTRUCTIONS_VERSION:
+                    found[key] = {**category, **linking}
 
     def current(
         self,
@@ -532,13 +642,36 @@ class HelixExchange:
                 current[mode] = found
                 if not categories[mode]:
                     continue
-                # The canonical scope always wins over a historical evaluation.
-                self._load_links(db, context, scope, incidents, categories[mode], found)
+                # The new per-incident canonical scope wins; historical v1
+                # decisions are reused only when the exact original scope is proven.
+                effective_scopes = inputs.get("effective_scopes", {})
+                if effective_scopes:
+                    self._load_effective_links(
+                        db, context, effective_scopes, incidents, categories[mode], found
+                    )
+                if not inputs.get("legacy_compatible", True):
+                    continue
                 if len(found) < len(categories[mode]):
-                    for legacy_scope in self._compatible_legacy_scopes(context, inputs, mode, db):
-                        if legacy_scope != scope:
-                            self._load_links(
-                                db, context, legacy_scope, incidents, categories[mode], found
+                    allowed_comments = (
+                        set(analytical_response_ids(inputs["frame"].loc[nps_matchable_mask(inputs["frame"])]))
+                        if "frame" in inputs else None
+                    )
+                    # Generator is lazy: do not enumerate old artifacts if the exact v1 key suffices.
+                    for legacy_scope in chain([scope], self._compatible_legacy_scopes(context, inputs, mode, db)):
+                        before = set(found)
+                        self._load_links(
+                            db, context, legacy_scope, incidents, categories[mode], found, allowed_comments
+                        )
+                        if effective_scopes and "frame" in inputs and set(found) - before:
+                            db.executemany(
+                                "INSERT OR IGNORE INTO helix_incident_links "
+                                "SELECT context, ?, incident, fingerprint, payload "
+                                "FROM helix_incident_links WHERE context=? AND scope=? AND incident=?",
+                                [
+                                    (effective_scopes[key], context_key(context), legacy_scope, key)
+                                    for key in set(found) - before
+                                    if key in effective_scopes
+                                ],
                             )
                         if len(found) == len(categories[mode]):
                             break
@@ -568,8 +701,28 @@ class HelixExchange:
             month = incident["date"][:7]
             pending = pending_by_month.setdefault(month, {"classification": 0, "linking": 0})
             pending["linking" if key in rows else "classification"] += 1
+        comment_total = inputs.get("comment_total")
+        comment_pending = inputs.get("comment_pending", 0)
+        ready = bool(total and not comment_pending and all(
+            len(current[mode]) == total for mode in inputs["modes"]
+        ))
+        reason = (
+            f"Faltan {comment_pending} comentarios interpretables por clasificar en el ámbito de vinculación."
+            if comment_pending
+            else "No hay incidencias Helix elegibles en el ámbito seleccionado."
+            if not total
+            else "Clasifica primero todas las incidencias Helix de la lente activa."
+            if len(rows) < total
+            else "Evalúa los vínculos pendientes desde Clasifica incidencias."
+            if not ready
+            else ""
+        )
         return {
             "analysis_horizon": inputs["analysis_horizon"],
+            "comment_total": comment_total,
+            "comment_pending": comment_pending,
+            "excluded_without_temporal_pair": inputs.get("excluded_without_temporal_pair", 0),
+            "reason": reason,
             "mode": mode,
             "taxonomy_fingerprint": taxonomy_fingerprint(inputs["taxonomies"][mode]),
             "total": total,
@@ -591,7 +744,7 @@ class HelixExchange:
             "link_pending": sum(
                 len(set(classifications[mode]) - set(current[mode])) for mode in inputs["modes"]
             ),
-            "ready": bool(total and all(len(current[mode]) == total for mode in inputs["modes"])),
+            "ready": ready,
         }
 
     def export(
@@ -605,12 +758,17 @@ class HelixExchange:
             self.taxonomy.guard_export(context, mode)
         categories = self.classifications(context, inputs)
         known = self.current(context, inputs, categories=categories)
+        category_only = bool(inputs.get("comment_pending"))
         pending = []
         for row in inputs["incidents"]:
             modes = [
                 mode
                 for mode in inputs["modes"]
-                if (row["id"] in categories[mode] if reevaluate else row["id"] not in known[mode])
+                if (
+                    row["id"] not in categories[mode]
+                    if category_only
+                    else row["id"] in categories[mode] if reevaluate else row["id"] not in known[mode]
+                )
             ]
             if modes:
                 pending.append({**row, "pending_taxonomies": modes})
@@ -641,7 +799,7 @@ class HelixExchange:
                 ),
             )
         retrieved = retrieve_incident_candidates(
-            inputs["frame"],
+            inputs.get("link_frame", inputs["frame"]),
             pending_frame,
             max_days_apart=inputs["analysis_horizon"]["max_days_apart"],
         )
@@ -724,6 +882,14 @@ class HelixExchange:
             "batches": batches,
             "taxonomies": inputs["taxonomies"],
             "comments": {key: comments[key] for key in candidate_ids},
+            "comment_total": inputs.get("comment_total"),
+            "comment_pending": inputs.get("comment_pending", 0),
+            "category_only": category_only,
+            "effective_scopes": {
+                row["id"]: inputs["effective_scopes"][row["id"]]
+                for row in pending
+                if row["id"] in inputs.get("effective_scopes", {})
+            },
         }
         with self.repository._connect() as db:
             db.execute(
@@ -769,7 +935,9 @@ class HelixExchange:
             for row in expected_rows
         }
         # Validate original IDs even when the user has since changed the horizon.
-        original_frame = inputs["all_incident_frame"]
+        original_frame = deduplicate_helix_incidents(inputs["all_incident_frame"])
+        if "Incident Number" not in original_frame:
+            original_frame = original_frame.assign(**{"Incident Number": ""})
         original_frame = original_frame.loc[
             original_frame["Incident Number"].astype(str).isin(source)
         ]
@@ -786,8 +954,6 @@ class HelixExchange:
                 strict=False,
             )
         }
-        if current_source != source:
-            raise ValueError("Las incidencias han cambiado; exporta de nuevo.")
         comments = job["comments"]
         catalogs = {mode: category_catalog(frozen_taxonomy)}
         frozen_inputs = {
@@ -797,6 +963,9 @@ class HelixExchange:
             "modes": [mode],
             "classification_scopes": manifest["classification_scopes"],
             "scopes": manifest["taxonomy_scopes"],
+            "comment_total": job.get("comment_total"),
+            "comment_pending": job.get("comment_pending", 0),
+            "effective_scopes": job.get("effective_scopes", {}),
         }
         validated: dict[tuple[str, str], dict[str, Any]] = {}
         if not files:
@@ -886,8 +1055,16 @@ class HelixExchange:
                         "Narrativas idénticas tienen categorías diferentes entre lotes. Revisa el criterio; no se importó nada."
                     )
                 decisions[identity] = decision
+        accepted = category_saved = stale = unchanged = 0
+        processed = set(job.get("processed", []))
         with self.repository._connect() as db:
             for (mode, key), value in validated.items():
+                live = current_source.get(key)
+                original = source[key]
+                if live is None or live["description"] != original["description"]:
+                    stale += 1
+                    processed.add(key)
+                    continue
                 category = {k: v for k, v in value.items() if k not in {"links", "candidates"}}
                 previous = categories[mode].get(key)
                 if previous is not None:
@@ -899,8 +1076,10 @@ class HelixExchange:
                 links = {k: value[k] for k in ("links", "candidates")}
                 links["linking_version"] = HELIX_INSTRUCTIONS_VERSION
                 combined = {**category, **links}
+                link_applicable = live == original and not job.get("category_only", False)
                 if (
-                    key in existing[mode]
+                    link_applicable
+                    and key in existing[mode]
                     and combined != existing[mode][key]
                     and not manifest.get("reevaluate")
                 ):
@@ -917,25 +1096,42 @@ class HelixExchange:
                         encode(category).decode(),
                     ),
                 )
-                db.execute(
-                    "INSERT OR REPLACE INTO helix_incident_links VALUES (?, ?, ?, ?, ?)",
-                    (
-                        context_key(context),
-                        manifest["taxonomy_scopes"][mode],
-                        key,
-                        digest([category, source[key]]),
-                        encode(links).decode(),
-                    ),
-                )
-            if set(source).issubset(
-                set(existing[mode]) | {key for lens, key in validated if lens == mode}
-            ):
+                if link_applicable:
+                    if combined == existing[mode].get(key):
+                        unchanged += 1
+                    else:
+                        db.execute(
+                            "INSERT OR REPLACE INTO helix_incident_links VALUES (?, ?, ?, ?, ?)",
+                            (
+                                context_key(context),
+                                job.get("effective_scopes", {}).get(
+                                    key, manifest["taxonomy_scopes"][mode]
+                                ),
+                                key,
+                                digest([category, source[key]]),
+                                encode(links).decode(),
+                            ),
+                        )
+                        accepted += 1
+                else:
+                    category_saved += 1
+                processed.add(key)
+            if set(source).issubset(set(existing[mode]) | processed):
                 job["stage"] = "complete"
-                db.execute(
-                    "UPDATE helix_exchange SET payload=? WHERE id=?",
-                    (encode(job).decode(), manifest["job_id"]),
-                )
-        return self.status(context, frozen_inputs)
+            job["processed"] = sorted(processed)
+            db.execute(
+                "UPDATE helix_exchange SET payload=? WHERE id=?",
+                (encode(job).decode(), manifest["job_id"]),
+            )
+        return {
+            **self.status(context, frozen_inputs),
+            "import_summary": {
+                "evaluations_saved": accepted,
+                "categories_only": category_saved,
+                "stale": stale,
+                "unchanged": unchanged,
+            },
+        }
 
     def links(
         self,
@@ -950,7 +1146,7 @@ class HelixExchange:
         mode = inputs["modes"][0]
         current = self.current(context, inputs)[mode] if current is None else current
         incident_ids = set(incidents["Incident Number"].astype(str))
-        if not incident_ids or not incident_ids.issubset(current):
+        if inputs.get("comment_pending") or not incident_ids or not incident_ids.issubset(current):
             raise ValueError(
                 "Importa la respuesta Helix completa para la lente activa antes de usar vinculación semántica LLM."
             )

@@ -23,6 +23,32 @@ from nps_lens.ingest.helix_dates import (
 HELIX_REQUIRED = [OWNER_SUPPORT_COMPANY]
 
 
+def incident_number_series(df: pd.DataFrame) -> pd.Series:
+    ids = df.get("Incident Number", pd.Series("", index=df.index)).astype("string").fillna("").str.strip()
+    return ids.mask(ids.str.casefold().isin({"nan", "none", "null", "nat", "<na>"}), "")
+
+
+def deduplicate_helix_incidents(df: pd.DataFrame, *, keep: str = "first") -> pd.DataFrame:
+    """One incident per business identity; caller supplies upload precedence.
+
+    Auxiliary record IDs must not make a status update into a second incident.
+    Rows without a business ID remain available for operational/audit use; they
+    cannot be linked semantically. Do not invent an incident number.
+    """
+    if df.empty:
+        return df
+    if "Incident Number" not in df:
+        identity = [name for name in ("Record ID", "ID") if name in df]
+        return df.drop_duplicates(identity or None, keep=keep)
+    ids = incident_number_series(df)
+    duplicates = ids.ne("") & ids.duplicated(keep=keep)
+    if not duplicates.any() and ids.equals(df["Incident Number"]):
+        return df
+    result = df.loc[~duplicates].copy()
+    result["Incident Number"] = ids.loc[~duplicates]
+    return result
+
+
 def dataset_id_for(path: str, service_origin: str, service_origin_n1: str) -> str:
     h = sha1(f"{path}|{service_origin}|{service_origin_n1}|helix".encode("utf-8")).hexdigest()[:10]
     return f"helix_incidents:{service_origin}:{service_origin_n1}:{h}"

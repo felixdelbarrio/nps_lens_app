@@ -43,6 +43,7 @@ from nps_lens.analytics.linking_policy import (
     LINK_MIN_SIMILARITY,
     LINK_TOP_K_PER_INCIDENT,
     evaluation_diagnostic,
+    pairable_comment_mask,
 )
 from nps_lens.analytics.nps_gaps import nps_gaps, select_gap_population
 from nps_lens.analytics.nps_helix_link import (
@@ -50,6 +51,7 @@ from nps_lens.analytics.nps_helix_link import (
     build_incident_display_text,
     daily_aggregates,
     link_incidents_to_nps_topics,
+    missing_link_classification,
     nps_matchable_mask,
     weekly_aggregates,
 )
@@ -87,7 +89,7 @@ from nps_lens.domain.publication_scope import build_publication_scope
 from nps_lens.domain.record_identity import analytical_response_ids
 from nps_lens.ingest.base import ValidationIssue
 from nps_lens.ingest.helix_dates import incident_occurrence_dates
-from nps_lens.ingest.helix_incidents import read_helix_incidents_excel
+from nps_lens.ingest.helix_incidents import deduplicate_helix_incidents, read_helix_incidents_excel
 from nps_lens.platform.downloads import persist_download
 from nps_lens.platform.publication import (
     PUBLICATION_SCHEMA_VERSION,
@@ -332,16 +334,7 @@ class DashboardService:
             if not frames:
                 continue
             combined = pd.concat(frames, ignore_index=True, sort=False)
-            identity_columns = [
-                column
-                for column in ("Record ID", "Incident Number", "ID")
-                if column in combined.columns
-            ]
-            combined = (
-                combined.drop_duplicates(identity_columns, keep="last")
-                if identity_columns
-                else combined.drop_duplicates(keep="last")
-            )
+            combined = deduplicate_helix_incidents(combined, keep="last")
             canonical = DatasetContext(owner, "", "")
             self.helix_store.save_df(canonical, combined.reset_index(drop=True), "migración")
             for context in owner_contexts:
@@ -495,6 +488,7 @@ class DashboardService:
                 frame, pop_year=pop_year, pop_month=pop_month, max_days_apart=max_days_apart
             ),
             assignments,
+            comments=nps,
         )
         return nps, history, eligible, resolved
 
@@ -508,6 +502,21 @@ class DashboardService:
             return {"selected_engine": "rules"}
         return self.classification_status(kind, context, **scope)
 
+    def helix_classification_inputs(
+        self, context: UploadContext, handler: HelixExchange, **scope: Any
+    ) -> dict[str, Any]:
+        frame = self._load_nps_df(context)
+        channel = self._resolve_score_channel(frame, scope.get("score_channel"))
+        return handler.inputs(
+            context,
+            self._load_helix_df(context),
+            self.taxonomy.lens_override or self.taxonomy.state(context)["active"],
+            channel_assignments=self.settings.service_origin_n2_map.get(
+                context.service_origin, {}
+            ).get(channel, []),
+            **{**scope, "score_channel": channel},
+        )
+
     def classification_status(
         self,
         kind: str,
@@ -520,7 +529,7 @@ class DashboardService:
         max_days_apart: int = LINK_MAX_DAYS_APART,
     ) -> dict[str, Any]:
         state = self.taxonomy.state(context)
-        mode = state["active"]
+        mode = self.taxonomy.lens_override or state["active"]
         preference = "comment_engine" if kind == "comments" else "causal_engine"
         selected_engine = (
             "llm" if kind == "comments" and mode == "DISCOVERED" else state.get(preference, "rules")
@@ -528,6 +537,7 @@ class DashboardService:
         total = received = link_received = link_pending = 0
         linking_ready = False
         helix_horizon: dict[str, Any] | None = None
+        comment_total = comment_pending = excluded_without_temporal_pair = 0
         base_available = kind == "helix"
         reason = ""
         ready = False
@@ -557,19 +567,9 @@ class DashboardService:
                     )
                 else:
                     handler = HelixExchange(self.taxonomy, Path("."))
-                    inputs = handler.inputs(
-                        context,
-                        self._load_helix_df(context),
-                        mode,
-                        pop_year=pop_year,
-                        pop_month=pop_month,
-                        score_channel=self._resolve_score_channel(
-                            self._load_nps_df(context), score_channel
-                        ),
-                        max_days_apart=max_days_apart,
-                        channel_assignments=self.settings.service_origin_n2_map.get(
-                            context.service_origin, {}
-                        ).get(self._resolve_score_channel(frame, score_channel), []),
+                    inputs = self.helix_classification_inputs(
+                        context, handler, pop_year=pop_year, pop_month=pop_month,
+                        score_channel=score_channel, max_days_apart=max_days_apart,
                     )
                     coverage = handler.status(context, inputs)
                     total = coverage["total"]
@@ -577,18 +577,11 @@ class DashboardService:
                     link_received = coverage["link_received"]
                     link_pending = coverage["link_pending"]
                     helix_horizon = coverage["analysis_horizon"]
-                    if total and received == total:
-                        if (
-                            not inputs["comments"]
-                            or inputs["frame"].attrs["classification_pending"]
-                        ):
-                            reason = (
-                                "Completa la clasificación de los comentarios de la lente activa."
-                            )
-                        elif not coverage["ready"]:
-                            reason = "Evalúa los vínculos pendientes desde Clasifica incidencias."
-                        else:
-                            linking_ready = True
+                    comment_total = coverage["comment_total"]
+                    comment_pending = coverage["comment_pending"]
+                    excluded_without_temporal_pair = coverage["excluded_without_temporal_pair"]
+                    linking_ready = coverage["ready"]
+                    reason = coverage["reason"]
                 ready = total > 0 and received == total
             except ValueError as exc:
                 self.logger.warning(
@@ -613,6 +606,9 @@ class DashboardService:
                     "link_received": link_received,
                     "link_pending": link_pending,
                     "analysis_horizon": helix_horizon,
+                    "comment_total": comment_total,
+                    "comment_pending": comment_pending,
+                    "excluded_without_temporal_pair": excluded_without_temporal_pair,
                 }
                 if kind == "helix"
                 else {}
@@ -860,17 +856,8 @@ class DashboardService:
             self.helix_store.delete(context)
             return
         combined = pd.concat(frames, ignore_index=True, sort=False)
-        identity_columns = [
-            column
-            for column in ("Record ID", "Incident Number", "ID")
-            if column in combined.columns
-        ]
-        combined = (
-            # Upload history is newest-first: retain the latest operational state.
-            combined.drop_duplicates(identity_columns, keep="first")
-            if identity_columns
-            else combined.drop_duplicates(keep="last")
-        )
+        # Upload history is newest-first: retain the latest operational state.
+        combined = deduplicate_helix_incidents(combined)
         self.helix_store.save_df(context, combined.reset_index(drop=True), source="histórico Helix")
 
     def delete_helix_upload(self, upload_id: str, owner_support_company: str) -> dict[str, int]:
@@ -1328,22 +1315,11 @@ class DashboardService:
             else None
         )
         inputs = (
-            handler.inputs(
-                context,
-                self._load_helix_df(context),
-                llm_status["active"],
-                channel_assignments=self.settings.service_origin_n2_map.get(
-                    context.service_origin, {}
-                ).get(self._resolve_score_channel(active_frame, score_channel), []),
-                pop_year=pop_year,
-                pop_month=pop_month,
-                score_channel=self._resolve_score_channel(
-                    self._load_nps_df(context), score_channel
-                ),
-                max_days_apart=max_days_apart,
+            self.helix_classification_inputs(
+                context, handler, pop_year=pop_year, pop_month=pop_month,
+                score_channel=score_channel, max_days_apart=max_days_apart,
             )
-            if handler
-            else None
+            if handler else None
         )
         frame_signature = hashlib.sha256(
             pd.util.hash_pandas_object(
@@ -1405,6 +1381,30 @@ class DashboardService:
                 requested_channel, []
             )
             focus_group, focus_label = self._linking_focus_group(POP_ALL)
+            # A global historical flag is not an eligibility decision for this scope.
+            # For rules retain the active-lens requirement, but only for narratively
+            # and temporally relevant rows; LLM uses its canonical exchange status.
+            pending_labels = bool(
+                active_frame.attrs.get("taxonomy_mode") != (
+                    self.taxonomy.lens_override or self.taxonomy.state(context)["active"]
+                ) or (
+                    (active_frame.attrs.get("taxonomy_mode", "SOURCE") != "SOURCE"
+                    or active_frame.attrs.get("classification_engine") == "llm")
+                    and (
+                        missing_link_classification(nps_slice) & pairable_comment_mask(
+                            nps_slice.get("Fecha", pd.Series(pd.NaT, index=nps_slice.index)),
+                            incident_occurrence_dates(helix_window)[0], max_days_apart,
+                        )
+                    ).any()
+                )
+            )
+            if llm_status["selected_engine"] == "llm":
+                pending_labels = bool(llm_status.get("comment_pending"))
+            nps_slice = nps_slice.copy()
+            nps_slice.attrs["classification_pending"] = pending_labels
+            nps_slice["match_status"] = nps_matchable_mask(nps_slice).map(
+                {True: "matchable", False: "non_matchable"}
+            )
             focus_df = nps_slice.loc[focus_mask(nps_slice, focus_group=focus_group)].copy()
             helix_total = self._load_helix_df(context)
             helix_slice = helix_window
@@ -1414,7 +1414,7 @@ class DashboardService:
                 handler
                 and inputs
                 and current_links is not None
-                and not active_frame.attrs.get("classification_pending")
+                and not pending_labels
                 and not helix_slice.empty
             ):
                 current = current_links[inputs["modes"][0]]
@@ -1440,6 +1440,7 @@ class DashboardService:
                 "helix_slice": helix_slice,
                 "helix_window_rows": helix_window.attrs["window_total"],
                 "helix_excluded_quality": helix_window.attrs["window_total"] - len(helix_slice),
+                "helix_without_temporal_pair": helix_window.attrs["without_temporal_pair"],
                 "causal_engine": llm_status["selected_engine"],
                 "signal_quality": signal_quality(nps_slice),
             }
@@ -1449,19 +1450,11 @@ class DashboardService:
                 helix=helix_total,
                 scoped=helix_history,
                 period_total=helix_window.attrs["window_total"],
+                without_temporal_pair=helix_window.attrs["without_temporal_pair"],
                 eligible=helix_slice,
                 requested_scope=list(assignments),
             )
-            if active_frame.attrs.get("classification_pending") or (
-                (
-                    active_frame.attrs.get("taxonomy_mode", "SOURCE") != "SOURCE"
-                    or active_frame.attrs.get("classification_engine") == "llm"
-                )
-                and bool(
-                    focus_df["Palanca"].fillna("").eq("").any()
-                    | focus_df["Subpalanca"].fillna("").eq("").any()
-                )
-            ):
+            if pending_labels:
                 base["diagnostics"] = linking_diagnostics(**diagnostic_inputs, links=pd.DataFrame())
                 cast(dict[str, object], base["diagnostics"]).update(
                     evaluation_diagnostic(
@@ -1733,8 +1726,14 @@ class DashboardService:
         excluded_quality = int(cast(Any, analysis.get("helix_excluded_quality", 0) or 0))
         if excluded_quality:
             situation_notes.append(
-                f"Se excluyeron {excluded_quality} incidencias sin narrativa operativa válida; "
+                f"Se excluyeron {excluded_quality} incidencias sin narrativa operativa válida o identificador; "
                 "siguen visibles y auditables en Datos > Helix."
+            )
+        without_pair = int(cast(Any, analysis.get("helix_without_temporal_pair", 0) or 0))
+        if without_pair:
+            situation_notes.append(
+                f"{without_pair} incidencias de la ventana amplia no tienen ninguna pareja temporal "
+                "posible con un comentario interpretable. No requieren evaluación de vínculos."
             )
         if not show_all_groups and not overall_daily.empty:
             situation_notes.append(
@@ -1983,7 +1982,8 @@ class DashboardService:
                 score_channel=score_channel,
                 max_days_apart=max_days_apart,
             )
-            if not status.get("ready") or status.get("selected_engine") != "llm":
+            readiness = "linking_ready" if kind == "helix" else "ready"
+            if not status.get(readiness) or status.get("selected_engine") != "llm":
                 raise ReportCoherenceError(
                     f"Regenera la clasificación de {label} para la taxonomía y ámbito activos. {status.get('reason', '')}"
                 )
@@ -1993,21 +1993,9 @@ class DashboardService:
                 comment_date = artifact.get("created_at", "Fecha no disponible")
             else:
                 handler = HelixExchange(self.taxonomy, Path("."))
-                inputs = handler.inputs(
-                    context,
-                    self._load_helix_df(context),
-                    mode,
-                    pop_year=pop_year,
-                    pop_month=pop_month,
-                    score_channel=self._resolve_score_channel(
-                        self._load_nps_df(context), score_channel
-                    ),
-                    max_days_apart=max_days_apart,
-                    channel_assignments=self.settings.service_origin_n2_map.get(
-                        context.service_origin, {}
-                    ).get(
-                        self._resolve_score_channel(self._load_nps_df(context), score_channel), []
-                    ),
+                inputs = self.helix_classification_inputs(
+                    context, handler, pop_year=pop_year, pop_month=pop_month,
+                    score_channel=score_channel, max_days_apart=max_days_apart,
                 )
                 current = handler.current(context, inputs)[mode]
                 fingerprints = {row.get("taxonomy_fingerprint") for row in current.values()}
@@ -2886,7 +2874,9 @@ class DashboardService:
             if cached is not None:
                 self._frame_cache.move_to_end(key)
                 return cached
-            frame = self.taxonomy.registry(context).apply("helix", self.helix_store.load_df(stored))
+            frame = deduplicate_helix_incidents(
+                self.taxonomy.registry(context).apply("helix", self.helix_store.load_df(stored))
+            )
             return cast(
                 pd.DataFrame,
                 self._remember_bounded(

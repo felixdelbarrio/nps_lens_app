@@ -952,24 +952,10 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     ) -> tuple[HelixExchange, UploadContext, dict[str, Any]]:
         handler = exchange(request, dashboard_layer)
         context = taxonomy_context(request)
-        mode = dashboard_layer.taxonomy.state(context)["active"]
         helix = HelixExchange(dashboard_layer.taxonomy, handler.downloads)
-        scope = engine_scope(request)
-        scope["score_channel"] = dashboard_layer._resolve_score_channel(
-            dashboard_layer._load_nps_df(context), scope["score_channel"]
-        )
         return (
-            helix,
-            context,
-            helix.inputs(
-                context,
-                dashboard_layer._load_helix_df(context),
-                mode,
-                channel_assignments=dashboard_layer.settings.service_origin_n2_map.get(
-                    context.service_origin, {}
-                ).get(scope["score_channel"], []),
-                **scope,
-            ),
+            helix, context,
+            dashboard_layer.helix_classification_inputs(context, helix, **engine_scope(request)),
         )
 
     @app.get("/api/taxonomy/helix")
@@ -1066,8 +1052,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             state = dashboard_layer.taxonomy.state(context)
             state["comment_engine" if kind == "comments" else "causal_engine"] = engine
             dashboard_layer.taxonomy.save_state(context, state)
-            dashboard_layer._frame_cache.clear()
-            dashboard_layer.taxonomy.clear_source_cache()
+            dashboard_layer.clear_caches()
             return {**status, "selected_engine": engine}
 
     @app.put("/api/taxonomy/settings")
