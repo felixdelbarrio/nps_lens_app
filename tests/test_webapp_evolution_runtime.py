@@ -20,7 +20,11 @@ def test_saved_visibility_controls_newsletter_content_and_presentation():
         r"""
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const NPS_LENS = {version:'test',evolutionNpsVisibleProperty:'visible',selectedScopeProperty:'selected',newsletterSenderName:'NPS Lens',newsletterAuditSheet:'audit',newsletterDeliverySheet:'delivery',recipientsSheet:'recipients',maxActivityRows:50000};
+const NPS_LENS = {
+  version:'test',evolutionNpsVisibleProperty:'visible',selectedScopeProperty:'selected',
+  newsletterSenderName:'NPS Lens',newsletterAuditSheet:'audit',newsletterDeliverySheet:'delivery',
+  recipientsSheet:'recipients',maxActivityRows:50000
+};
 const properties = new Map([['selected','edition']]);
 function _property_(key){return properties.get(key)||'';}
 function _viewer_(){return {email:'admin@bbva.com',isAdmin:true};}
@@ -115,11 +119,17 @@ publicationRowsCache=[{scopeKey:'edition',audienceKey:'mx',slidesFileId:'full',o
   ..._surveyMetadata_('México',insight)}];
 properties.set(_compactSlidesProperty_('edition'),'compact');
 const original=JSON.stringify(insight);
+assert.equal(getNewsletterWorkspace('edition','grant').testVerified,false);
+assert.throws(()=>sendNewsletter('edition','grant'),/primero una prueba/);
 for(const visible of [false,true,false]){
   const saved=saveEvolutionNpsSettings(visible,'edition','grant');
   assert.equal(getEvolutionNpsSettings('grant').visible,visible);
   const report=visible?'full':'compact';
   assert.equal(saved.reportUrl,'https://docs.google.com/presentation/d/'+report+'/edit');
+  if(visible){
+    assert.equal(getNewsletterWorkspace('edition','grant').testVerified,false);
+    assert.throws(()=>sendNewsletter('edition','grant'),/primero una prueba/);
+  }
   const sent=testNewsletter('edition','grant');
   assert.ok(sentMessages.at(-1).subject.endsWith(' [PRUEBA]'));
   assert.equal(sentMessages.at(-1).to,'admin@bbva.com');
@@ -153,6 +163,9 @@ for(const visible of [false,true,false]){
   assert.equal(delivered[0].includes('INDICADORES'),visible);
   assert.equal(delivered[1].includes('<table class="metric-table"'),visible);
 }
+_viewer_=()=>({email:'other-admin@bbva.com',isAdmin:true});
+assert.equal(getNewsletterWorkspace('edition','grant').testVerified,false);
+assert.throws(()=>sendNewsletter('edition','grant'),/primero una prueba/);
 assert.equal(JSON.stringify(insight),original);
 assert.throws(()=>_newsletterHtml_({...insight,signals:[{label:"Tema",reason:"NPS -90"}]},"report","edition",true,"México"),/Regenera la publicación/);
 """

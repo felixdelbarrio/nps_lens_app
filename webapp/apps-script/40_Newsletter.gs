@@ -52,11 +52,11 @@ function revalidateNewsletterSender(adminContext) {
 
 function getNewsletterWorkspace(scopeKey, adminContext) {
   const viewer=_viewer_();_assertAdminContext_(viewer,adminContext);
-  return _newsletterWorkspace_(scopeKey?_publicationByKey_(scopeKey):_selectedPublication_());
+  return _newsletterWorkspace_(scopeKey?_publicationByKey_(scopeKey):_selectedPublication_(),viewer.email);
 }
-function _newsletterWorkspace_(publication) {
+function _newsletterWorkspace_(publication, email) {
   if (!publication) return {subject:'Importa un ámbito para construir el asunto',scope:null,
-    recipients:_newsletterSubscriptionDTOs_(_newsletterRecipients_(),_newsletterDeliveryRows_()),geographies:_newsletterOptions_(),activeCount:0,presentationUrl:'',sender:_newsletterSenderIdentity_(false)};
+    recipients:_newsletterSubscriptionDTOs_(_newsletterRecipients_(),_newsletterDeliveryRows_()),geographies:_newsletterOptions_(),activeCount:0,testVerified:false,presentationUrl:'',sender:_newsletterSenderIdentity_(false)};
   const recipients = _newsletterRecipients_();
   return {
     subject: _newsletterSubject_(publication),
@@ -64,6 +64,7 @@ function _newsletterWorkspace_(publication) {
     recipients: _newsletterSubscriptionDTOs_(recipients,_newsletterDeliveryRows_()),
     geographies: _newsletterOptions_(),
     activeCount: recipients.filter(item => item.active && item.audienceKey===publication.audienceKey).length,
+    testVerified: _newsletterTestWasSentBy_(publication.scopeKey,email),
     presentationUrl: _reportUrl_(publication.scopeKey,_evolutionNpsVisible_()),
     sender: _newsletterSenderIdentity_(false)
   };

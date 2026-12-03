@@ -812,7 +812,7 @@
     try{const value=await rpc('getNewsletterWorkspace',[scope]),sender=value.sender||{},ready=Boolean(sender.ready&&value.scope);if(!target.isConnected||scope!==newsletterScope)return;
       newsletterWorkspace=value;if(!newsletterScope&&value.scope?.scopeKey)newsletterScope=value.scope.scopeKey;
       $('newsletter-subject').value=value.subject||'';mountRecipientFilters();renderRecipients();$('newsletter-sender').innerHTML=`<strong>${sender.ready?'Buzón corporativo preparado':'Buzón corporativo pendiente'}</strong><br><span>${esc(sender.name||'EDC NPS Lens')} &lt;${esc(sender.effective||sender.requested||'nps-lens.group@bbva.com')}&gt;</span>${sender.ready?'':`<br><small>${esc(sender.message||'Verifica el alias corporativo.')}</small> <button id="newsletter-sender-refresh" class="button ghost" type="button">Revalidar buzón</button>`}`;
-      $('newsletter-test').disabled=!ready;$('newsletter-send').disabled=!ready||!value.activeCount;$('recipient-new').disabled=!rows(value.geographies).length;
+      $('newsletter-test').disabled=!ready;$('newsletter-send').disabled=!ready||!value.activeCount||value.testVerified!==true;$('recipient-new').disabled=!rows(value.geographies).length;
       if($('newsletter-sender-refresh'))$('newsletter-sender-refresh').onclick=async()=>{try{await rpc('revalidateNewsletterSender');if(target.isConnected)await loadNewsletter();}catch(error){status.textContent=error.message;}};
     }catch(error){if(target.isConnected)status.textContent=error.message||error;}
   }
@@ -824,7 +824,15 @@
     const select=$('newsletter-scope');if(!select)return;
     select.onchange=()=>{newsletterScope=select.value;recipientPage=0;newsletterWorkspace=null;$('recipient-export').disabled=true;$('recipient-editor').hidden=true;$('recipient-list').textContent='Cargando destinatarios…';void loadNewsletter();};
     $('recipient-new').onclick=()=>editSubscription(newsletterWorkspace,true);
-    for(const [id,operation] of [['newsletter-test','testNewsletter'],['newsletter-send','sendNewsletter']])$(id).onclick=async()=>{const button=$(id),status=$('newsletter-status'),scope=newsletterScope;if(operation==='sendNewsletter'&&!window.confirm('¿Enviar la newsletter a los destinatarios activos de esta edición?'))return;button.disabled=true;try{const result=await rpc(operation,[scope]);status.textContent=`Newsletter enviada: ${result.sent} destinatarios.`;queueActivity(operation==='testNewsletter'?'newsletter_test_sent':'newsletter_sent');}catch(error){status.textContent=error.message;}finally{if(button.isConnected&&scope===newsletterScope)button.disabled=false;}};
+    for(const [id,operation] of [['newsletter-test','testNewsletter'],['newsletter-send','sendNewsletter']])$(id).onclick=async()=>{
+      const button=$(id),status=$('newsletter-status'),scope=newsletterScope;
+      if(button.disabled)return;
+      if(operation==='sendNewsletter'&&!window.confirm('¿Enviar la newsletter a los destinatarios activos de esta edición?'))return;
+      $('newsletter-test').disabled=true;$('newsletter-send').disabled=true;select.disabled=true;
+      try{const result=await rpc(operation,[scope]);status.textContent=`Newsletter enviada: ${result.sent} destinatarios.`;queueActivity(operation==='testNewsletter'?'newsletter_test_sent':'newsletter_sent');}
+      catch(error){status.textContent=error.message||error;}
+      finally{if(button.isConnected&&scope===newsletterScope){select.disabled=false;await loadNewsletter();}}
+    };
     void loadNewsletter();
   }
   function wireContentActions() {
