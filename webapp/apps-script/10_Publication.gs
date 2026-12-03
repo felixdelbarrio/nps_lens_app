@@ -22,12 +22,30 @@ function _compactSlidesProperty_(scopeKey) {
 
 function _clearPublicationCache_() {
   publicationRowsCache = null;
-  CacheService.getScriptCache().remove(_cacheKey_('publications'));
+  CacheService.getScriptCache().remove(_cacheKey_('publications-survey-v1'));
+}
+
+// Keep the sheet contract unchanged: scope metadata travels in newsletter_insight.
+function _surveyMetadata_(owner, raw) {
+  let metadata={};
+  try { metadata=typeof raw==='string'?JSON.parse(raw||'{}'):raw||{}; } catch (_) {}
+  const country=String(owner||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toLowerCase().replace(/^bbva\s+/, '');
+  const legacy=country==='argentina'?'canal':country==='mexico'?'termico':'unassigned';
+  return {surveyType:['canal','termico'].includes(metadata.survey_type)?metadata.survey_type:legacy,
+    taxonomyChannel:String(metadata.taxonomy_channel||'Todos')};
+}
+function _surveyLabel_(type) {return {canal:'Canal',termico:'Térmico',unassigned:'Sin asignar'}[type]||'Sin asignar';}
+function _populationKey_(item) {return JSON.stringify([item.audienceKey,item.surveyType,item.taxonomyChannel.toLowerCase()]);}
+
+// Retired channels remain available by immutable edition key and in admin history.
+function _selectablePublication_(item) {
+  const channel=String(item.taxonomyChannel||'Todos').toLowerCase();
+  return ['todos','web','app'].includes(channel) || (channel==='bbva' && item.surveyType!=='canal');
 }
 
 function _publicationRows_() {
   if (publicationRowsCache) return publicationRowsCache;
-  const cacheKey = _cacheKey_('publications');
+  const cacheKey = _cacheKey_('publications-survey-v1');
   const cached = CacheService.getScriptCache().get(cacheKey);
   if (cached) {
     publicationRowsCache = JSON.parse(cached);
@@ -40,7 +58,7 @@ function _publicationRows_() {
       ownerSupportCompany: String(row[2]), year: String(row[3]), month: String(row[4]),
       causalMethod: String(row[5]), causalMethodLabel: String(row[6]), snapshotFileId: String(row[7]),
       pptxFileId: String(row[8]), slidesFileId: String(row[9]), newsletterInsight:String(row[10]||''),
-      generatedAt:String(row[11]),importedAt:row[12],importedBy:String(row[13])}));
+      generatedAt:String(row[11]),importedAt:row[12],importedBy:String(row[13]),..._surveyMetadata_(row[2],row[10])}));
   const serialized = JSON.stringify(publicationRowsCache);
   if (serialized.length < 90000) CacheService.getScriptCache().put(cacheKey, serialized, 300);
   return publicationRowsCache;
@@ -51,7 +69,8 @@ function _publicationByKey_(scopeKey) {
   const rows = _publicationRows_();
   if (!rows.length) return null;
   if (key) return rows.find(item => item.scopeKey === key) || null;
-  return _latestPublications_()[0] || null;
+  const latest=_latestPublications_().filter(_selectablePublication_);
+  return latest.find(item=>item.surveyType==='canal'&&item.taxonomyChannel==='Todos') || latest.find(item=>item.surveyType==='canal') || latest[0] || null;
 }
 
 function _latestPublications_() {
@@ -60,7 +79,8 @@ function _latestPublications_() {
     new Date(b.generatedAt || 0).getTime() - new Date(a.generatedAt || 0).getTime() ||
     new Date(b.importedAt || 0).getTime() - new Date(a.importedAt || 0).getTime());
   ordered.forEach(item => {
-    if (!latest.has(item.audienceKey)) latest.set(item.audienceKey, item);
+    const key=_populationKey_(item);
+    if (!latest.has(key)) latest.set(key,item);
   });
   return Array.from(latest.values());
 }
@@ -72,7 +92,7 @@ function _entryPublication_(scopeKey, newsletter) {
     if (!scopeKey) throw new Error('La newsletter no identifica su edición.');
     return requested;
   }
-  return requested ? _latestPublications_().find(item => item.audienceKey === requested.audienceKey) : null;
+  return requested ? _latestPublications_().find(item => _populationKey_(item) === _populationKey_(requested)) : null;
 }
 
 function _selectedPublication_() { return _publicationByKey_(_property_(NPS_LENS.selectedScopeProperty)); }
@@ -87,6 +107,16 @@ function _validateEdition_(payload) {
   ['key','audience_key','owner_support_company','year','month','causal_method','causal_method_label'].forEach(name => {
     if (!String(payload.scope[name] || '').trim()) throw new Error('Falta el dato de ámbito: '+name+'.');
   });
+  if (Object.prototype.hasOwnProperty.call(payload.scope,'analysis_channel')) {
+    const channel=String(payload.scope.analysis_channel||'');
+    if (channel!==payload.scope.taxonomy_channel || channel!==payload.filters?.analysis_channel || channel!==payload.filters?.score_channel || channel!==payload.filters?.causal_channel) throw new Error('Canal de análisis incoherente en la edición.');
+  }
+  if (Object.prototype.hasOwnProperty.call(payload.scope,'survey_type')) {
+    if (!['canal','termico'].includes(payload.scope.survey_type) || !String(payload.scope.taxonomy_channel||'').trim() ||
+        payload.filters?.survey_type!==payload.scope.survey_type || payload.filters?.taxonomy_channel!==payload.scope.taxonomy_channel) {
+      throw new Error('El tipo de NPS o la taxonomía no coinciden con el ámbito de la edición.');
+    }
+  }
   return payload;
 }
 
@@ -213,9 +243,9 @@ function _publicationFolder_() {
 
 function _publicationCatalog_(latestOnly) {
   const showEvolutionNps = _evolutionNpsVisible_();
-  return (latestOnly ? _latestPublications_() : _publicationRows_()).map(item => ({
-    scopeKey:item.scopeKey,audienceKey:item.audienceKey,label:[item.ownerSupportCompany,item.year,item.month,item.causalMethodLabel].join(' · '),
-    ownerSupportCompany:item.ownerSupportCompany,year:item.year,month:item.month,causalMethod:item.causalMethod,
+  return (latestOnly ? _latestPublications_().filter(_selectablePublication_) : _publicationRows_()).map(item => ({
+    scopeKey:item.scopeKey,audienceKey:item.audienceKey,label:[item.ownerSupportCompany,_surveyLabel_(item.surveyType),item.taxonomyChannel,item.year,item.month,item.causalMethodLabel].join(' · '),
+    ownerSupportCompany:item.ownerSupportCompany,surveyType:item.surveyType,taxonomyChannel:item.taxonomyChannel,year:item.year,month:item.month,causalMethod:item.causalMethod,
     causalMethodLabel:item.causalMethodLabel,generatedAt:item.generatedAt,presentationUrl:_reportUrl_(item.scopeKey,showEvolutionNps)
   }));
 }
@@ -340,7 +370,8 @@ function _storePublicationArchive_(archiveBlob, viewer) {
   const compactPptxProperty = _compactPptxProperty_(edition.scope.key);
   const compactSlidesProperty = _compactSlidesProperty_(edition.scope.key);
   const previousSelectedScope = _property_(NPS_LENS.selectedScopeProperty);
-  const newsletterInsight = JSON.stringify(_newsletterInsight_(edition));
+  const metadata=_surveyMetadata_(edition.scope.owner_support_company,edition.scope);
+  const newsletterInsight = JSON.stringify({..._newsletterInsight_(edition),survey_type:metadata.surveyType,taxonomy_channel:metadata.taxonomyChannel});
   let shellFileId='', pptxFileId='', slidesFileId='', compactPptxFileId='', compactSlidesFileId='', committed=false;
   try {
     const shellText = JSON.stringify(edition);

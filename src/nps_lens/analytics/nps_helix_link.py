@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Callable, List, Tuple
+from typing import Callable, Tuple
 
 import numpy as np
 import pandas as pd
@@ -23,6 +23,7 @@ from nps_lens.analytics.linking_policy import (
 from nps_lens.analytics.signal_quality import is_reserve_category
 from nps_lens.analytics.text_mining import STOPWORDS_ES, preprocess_text
 from nps_lens.core.nps_math import focus_mask, normalize_focus_group, valid_nps_scores
+from nps_lens.domain.comment_text import is_content_placeholder
 from nps_lens.domain.normalization import semantic_series
 from nps_lens.domain.record_identity import analytical_response_ids
 from nps_lens.ingest.helix_dates import incident_occurrence_dates
@@ -118,12 +119,22 @@ def build_nps_text(df: pd.DataFrame) -> pd.Series:
     return _txt_series(df, "Comment")
 
 
+def nps_narrative_mask(df: pd.DataFrame) -> pd.Series:
+    text = build_nps_text(df)
+    return text.str.contains(r"[^\W\d_]", regex=True, na=False) & ~text.map(is_content_placeholder)
+
+
+def missing_link_classification(df: pd.DataFrame) -> pd.Series:
+    """Only interpretable observations can require a category for semantic linking."""
+    return nps_narrative_mask(df) & (
+        _txt_series(df, "Palanca").eq("") | _txt_series(df, "Subpalanca").eq("")
+    )
+
+
 def nps_matchable_mask(df: pd.DataFrame) -> pd.Series:
     if df.attrs.get("classification_pending"):
         return pd.Series(False, index=df.index)
-    return build_nps_text(df).str.contains(r"[^\W\d_]", regex=True, na=False) & ~build_nps_topic(
-        df
-    ).map(is_reserve_category)
+    return nps_narrative_mask(df) & ~build_nps_topic(df).map(is_reserve_category)
 
 
 _DETAIL_LABEL = re.compile(
@@ -442,31 +453,50 @@ def retrieve_incident_candidates(
             incidence[:, specific_columns],
             responses[:, specific_columns],
         )
-    links: List[EvidenceLink] = []
     chunk = max(1, int(evidence_chunk_size))
     per_incident_k = max(1, int(top_k_per_incident))
     candidate_count = with_candidates = 0
     max_days = max(0, int(max_days_apart))
-    for start in range(0, word_inc.shape[0], chunk):
-        end = min(start + chunk, word_inc.shape[0])
-        sim_block = (word_inc[start:end] @ word_nps.T).tocsr()
+    delta = np.timedelta64(max_days, "D")
+    # Fit the exact same global vocabulary/IDF above. Only restrict sparse products
+    # to the union of possible comment days in a bounded chronological block.
+    # Grouping by date avoids a whole-history union when incidents arrive unsorted.
+    comment_days = nps_dates.astype("datetime64[D]")
+    incident_days = incident_dates.astype("datetime64[D]")
+    day_order = np.argsort(comment_days, kind="stable")
+    sorted_days = comment_days[day_order]
+    valid_incidents = np.flatnonzero(~np.isnat(incident_days))
+    incident_order = valid_incidents[np.argsort(incident_days[valid_incidents], kind="stable")]
+    by_incident: dict[int, list[EvidenceLink]] = {}
+    for start in range(0, len(incident_order), chunk):
+        incident_rows = incident_order[start : start + chunk]
+        block_days = incident_days[incident_rows]
+        first = np.searchsorted(sorted_days, block_days[0], side="left")
+        last = np.searchsorted(sorted_days, block_days[-1] + delta, side="right")
+        if first == last:
+            continue
+        full = last - first == len(nps)
+        columns = day_order[first:last] if full else np.sort(day_order[first:last])
+        nps_block = word_nps if full else word_nps[columns]
+        sim_block = (word_inc[incident_rows] @ nps_block.T).tocsr()
         if acceptance is not None:
-            shared = (incidence[start:end] @ responses.T).tocsr()
-            specific = (specific_incidence[start:end] @ specific_responses.T).tocsr()
+            response_block = responses if full else responses[columns]
+            specific_block = specific_responses if full else specific_responses[columns]
+            shared = (incidence[incident_rows] @ response_block.T).tocsr()
+            specific = (specific_incidence[incident_rows] @ specific_block.T).tocsr()
         sim_block.eliminate_zeros()
-        for bi in range(sim_block.shape[0]):
-            inc_row = start + bi
+        for bi, original_row in enumerate(incident_rows):
+            inc_row = int(original_row)
             inc_id = str(incident_ids[inc_row])
             inc_topic = str(incident_topics[inc_row])
             inc_date = incident_dates[inc_row]
             row = sim_block.getrow(bi)
-            candidate_idx = row.indices
+            candidate_idx = row.indices if full else columns[row.indices]
             candidate_vals = row.data
             if acceptance is None:
                 if np.isnat(inc_date):
                     eligible_idx = np.array([], dtype=int)
                 else:
-                    delta = np.timedelta64(max_days, "D")
                     lo = np.searchsorted(sorted_dates, inc_date, side="left")
                     hi = np.searchsorted(sorted_dates, inc_date + delta, side="right")
                     eligible_idx = date_order[lo:hi]
@@ -537,10 +567,11 @@ def retrieve_incident_candidates(
             order = np.lexsort((nps_ids[candidate_idx], -candidate_vals))
             idx, vals = candidate_idx[order], candidate_vals[order]
             if acceptance is not None:
+                local_idx = idx if full else np.searchsorted(columns, idx)
                 keep = acceptance(
                     vals,
-                    shared.getrow(bi)[:, idx].toarray().ravel(),
-                    specific.getrow(bi)[:, idx].toarray().ravel(),
+                    shared.getrow(bi)[:, local_idx].toarray().ravel(),
+                    specific.getrow(bi)[:, local_idx].toarray().ravel(),
                 )
                 idx, vals = idx[keep], vals[keep]
             idx, vals = idx[:per_incident_k], vals[:per_incident_k]
@@ -555,7 +586,7 @@ def retrieve_incident_candidates(
                         if " " not in feature
                     )
                 )
-                links.append(
+                by_incident.setdefault(inc_row, []).append(
                     EvidenceLink(
                         nps_id=str(nps_ids[j]),
                         incident_id=inc_id,
@@ -566,7 +597,12 @@ def retrieve_incident_candidates(
                     )
                 )
 
-    links_df = pd.DataFrame([e.__dict__ for e in links], columns=EvidenceLink.__dataclass_fields__)
+    # Restore the original emission order before the existing global sort. This
+    # preserves tie ordering/deduplication even when incidents were out of order.
+    links_df = pd.DataFrame(
+        [e.__dict__ for i in sorted(by_incident) for e in by_incident[i]],
+        columns=EvidenceLink.__dataclass_fields__,
+    )
     links_df = (
         links_df.sort_values("text_similarity", ascending=False)
         .drop_duplicates(["incident_id", "nps_id"])

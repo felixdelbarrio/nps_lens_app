@@ -18,6 +18,7 @@ from nps_lens.design.brand import (
     EMAIL_SIGNATURE,
 )
 from nps_lens.domain.privacy import redact_public_payload
+from nps_lens.domain.survey_scope import survey_label
 
 MAX_PUBLICATION_BYTES = 30 * 1024 * 1024
 MAX_PUBLICATION_JSON_BYTES = 20 * 1024 * 1024
@@ -83,6 +84,11 @@ def _newsletter(publication: dict[str, object], report_name: str) -> bytes:
     filters = publication.get("filters")
     owner = filters.get("service_origin", "") if isinstance(filters, dict) else ""
     report_href = html.escape(report_name, quote=True)
+    edition_label = (
+        f'{esc(owner)} · NPS {esc(survey_label(str(model.get("survey_type", "unassigned"))))}'
+        f' · {esc(model.get("taxonomy_channel") or "Todos")}'
+        f' · {esc(model.get("period") or "Periodo actualizado")}'
+    )
     return f"""<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 {EMAIL_LIGHT_META}
 <style>
@@ -106,7 +112,7 @@ td,th,p,h1,h2,div,a{{overflow-wrap:anywhere;word-break:normal}}img{{max-width:10
 {EMAIL_CORPORATE_HEADING}
 <h1 class="email-title" style="margin:22px 0 5px;font:700 42px Georgia,serif">{esc(model.get("product") or "EDC NPS Lens")}</h1>
 <div>{esc(model.get("promise") or "La voz del cliente conectada con la operación")}</div>{EMAIL_HERO_TEXT_CLOSE}</td></tr>
-<tr><td class="email-body" style="padding:32px 38px 20px"><div style="font-size:11px;letter-spacing:.7px;text-transform:uppercase;color:#004481">{esc(owner)} · {esc(model.get("period") or "Periodo actualizado")}</div>
+<tr><td class="email-body" style="padding:32px 38px 20px"><div style="font-size:11px;letter-spacing:.7px;text-transform:uppercase;color:#004481">{edition_label}</div>
 <h2 class="email-headline" style="margin:10px 0 0;font:700 31px Georgia,serif;line-height:1.12;color:#070e46">{esc(model.get("headline") or "La señal del cliente, conectada con la operación")}</h2>
 <p style="font-size:16px;line-height:1.55;color:#30375f">{esc(model.get("lead") or "Consulta la edición actualizada y su presentación ejecutiva.")}</p>
 <table class="metric-table" role="presentation" width="100%" cellspacing="6" style="margin:14px 0 22px"><tr>{metrics}</tr></table>

@@ -20,6 +20,7 @@ def linking_diagnostics(
     eligible: pd.DataFrame,
     links: pd.DataFrame,
     requested_scope: list[str],
+    without_temporal_pair: int = 0,
 ) -> dict[str, object]:
     def values(frame: pd.DataFrame, column: str) -> list[str]:
         text = semantic_series(frame.get(column, pd.Series("", index=frame.index)))
@@ -32,7 +33,8 @@ def linking_diagnostics(
         "nps_outside_focus": len(nps) - len(focus),
         "non_matchable": len(focus) - matchable,
         "helix_outside_scope": len(helix) - len(scoped),
-        "helix_outside_period_or_missing_date": len(scoped) - period_total,
+        "helix_outside_period_or_missing_date": len(scoped) - period_total - without_temporal_pair,
+        "helix_without_temporal_pair": without_temporal_pair,
         "helix_quality": period_total - len(eligible),
         "helix_without_evidence": len(eligible) - linked_incidents,
     }

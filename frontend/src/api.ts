@@ -1,3 +1,5 @@
+export type SurveyType = "canal" | "termico";
+
 export type Issue = {
   level: string;
   message: string;
@@ -14,6 +16,11 @@ export type UploadResult = {
   parser_version: string;
   status: string;
   service_origin: string;
+  survey_type?: SurveyType | "unassigned";
+  survey_channel?: string;
+  load_channel?: string;
+  channel_inferred?: boolean;
+  sheet_name?: string;
   service_origin_n1: string;
   service_origin_n2: string;
   total_rows: number;
@@ -53,6 +60,7 @@ export type DashboardConfig = {
   causal_method_options: CausalMethodOption[];
   preferences: PreferencesPayload;
   nps_dataset: DatasetStatus;
+  unassigned_nps_rows?: number;
   helix_dataset: DatasetStatus;
   access?: { email: string; role: "admin" | "viewer"; is_admin: boolean; allowed_domain: string; local?: boolean };
 };
@@ -250,6 +258,7 @@ export type UploadSelectionPayload = {
   file?: File;
   desktopFilePath?: string;
   desktopFileName?: string;
+  countryAttested?: boolean;
 };
 
 export type DesktopFileSelection = {
@@ -263,7 +272,10 @@ type DesktopBridgeApi = {
     filePath: string,
     serviceOrigin: string,
     serviceOriginN1: string,
-    serviceOriginN2: string
+    serviceOriginN2: string,
+    surveyType?: SurveyType,
+    countryAttested?: boolean,
+    surveyChannel?: string
   ) => Promise<UploadResult>;
   upload_helix_file?: (
     filePath: string,
@@ -286,6 +298,8 @@ export type DashboardQuery = {
   service_origin: string;
   service_origin_n1: string;
   service_origin_n2: string;
+  survey_type?: SurveyType;
+  taxonomy_channel?: string;
   pop_year: string;
   pop_month: string;
   nps_group: string;
@@ -355,6 +369,8 @@ export type ExportQuery = {
   service_origin: string;
   service_origin_n1: string;
   service_origin_n2: string;
+  survey_type?: SurveyType;
+  taxonomy_channel?: string;
   pop_year: string;
   pop_month: string;
   nps_group: string;
@@ -431,6 +447,8 @@ export async function fetchConfig(params: {
   service_origin?: string;
   service_origin_n1?: string;
   service_origin_n2?: string;
+  survey_type?: SurveyType;
+  taxonomy_channel?: string;
 }): Promise<DashboardConfig> {
   return parseResponse<DashboardConfig>(await fetch(buildUrl("/api/dashboard/context", params)));
 }
@@ -439,6 +457,8 @@ export async function fetchUploads(params: {
   service_origin?: string;
   service_origin_n1?: string;
   service_origin_n2?: string;
+  survey_type?: SurveyType;
+  taxonomy_channel?: string;
 }): Promise<UploadResult[]> {
   return parseResponse<UploadResult[]>(await fetch(buildUrl("/api/uploads", params)));
 }
@@ -457,6 +477,8 @@ export async function fetchLinkingDashboard(params: {
   service_origin: string;
   service_origin_n1: string;
   service_origin_n2: string;
+  survey_type?: SurveyType;
+  taxonomy_channel?: string;
   pop_year: string;
   pop_month: string;
   nps_group: string;
@@ -475,6 +497,8 @@ export async function fetchDatasetTable(
     service_origin: string;
     service_origin_n1: string;
     service_origin_n2: string;
+  survey_type?: SurveyType;
+  taxonomy_channel?: string;
     pop_year: string;
     pop_month: string;
     nps_group: string;
@@ -494,6 +518,9 @@ export async function uploadNpsFile(payload: {
   serviceOrigin: string;
   serviceOriginN1: string;
   serviceOriginN2: string;
+  surveyType?: SurveyType;
+  countryAttested?: boolean;
+  surveyChannel?: string;
 }): Promise<UploadResult> {
   const bridge = getDesktopBridge();
   if (payload.desktopFilePath && bridge?.upload_nps_file) {
@@ -501,7 +528,10 @@ export async function uploadNpsFile(payload: {
       payload.desktopFilePath,
       payload.serviceOrigin,
       payload.serviceOriginN1,
-      payload.serviceOriginN2
+      payload.serviceOriginN2,
+      payload.surveyType || "canal",
+      Boolean(payload.countryAttested),
+      payload.surveyChannel || (payload.surveyType === "termico" ? "Todos" : "Web")
     );
   }
   if (!payload.file) {
@@ -512,6 +542,9 @@ export async function uploadNpsFile(payload: {
   formData.set("service_origin", payload.serviceOrigin);
   formData.set("service_origin_n1", payload.serviceOriginN1);
   formData.set("service_origin_n2", payload.serviceOriginN2);
+  formData.set("survey_type", payload.surveyType || "canal");
+  formData.set("survey_channel", payload.surveyChannel || (payload.surveyType === "termico" ? "Todos" : "Web"));
+  formData.set("country_attested", String(Boolean(payload.countryAttested)));
   return parseResponse<UploadResult>(
     await fetch("/api/uploads/nps", {
       method: "POST",
@@ -528,10 +561,40 @@ export async function replaceNpsUpload(uploadId: string): Promise<UploadResult> 
   );
 }
 
-export async function deleteNpsUpload(uploadId: string, serviceOrigin: string): Promise<void> {
+export type NpsDeletionInventory = {
+  total_uploads: number;
+  total_records: number;
+  offset: number;
+  limit: number;
+  unscoped_uploads: number;
+  uploads: UploadResult[];
+};
+
+export type NpsDeletionResult = {
+  removed_uploads: number;
+  removed_records: number;
+  restored_records: number;
+  retained_records: number;
+  unscoped_uploads: number;
+  files_pending_cleanup: number;
+};
+
+export async function fetchNpsDeletionInventory(owner: string, kind: SurveyType, channel: string, offset = 0): Promise<NpsDeletionInventory> {
+  return parseResponse<NpsDeletionInventory>(await fetch(buildUrl("/api/data/nps", {
+    service_origin: owner, survey_type: kind, channel, offset, limit: 50
+  })));
+}
+
+export async function deleteNpsScope(owner: string, kind: SurveyType, channel: string, uploadId?: string, expectedUploads?: number): Promise<NpsDeletionResult> {
+  return parseResponse<NpsDeletionResult>(await fetch(buildUrl("/api/data/nps", {
+    service_origin: owner, survey_type: kind, channel, upload_id: uploadId, expected_uploads: expectedUploads
+  }), { method: "DELETE" }));
+}
+
+export async function deleteNpsUpload(uploadId: string, serviceOrigin: string, surveyType?: SurveyType): Promise<void> {
   await parseResponse<Record<string, number>>(
     await fetch(buildUrl(`/api/uploads/nps/${encodeURIComponent(uploadId)}`, {
-      service_origin: serviceOrigin
+      service_origin: serviceOrigin, survey_type: surveyType
     }), { method: "DELETE" })
   );
 }
@@ -586,6 +649,8 @@ export async function reprocessSummary(params: {
   service_origin: string;
   service_origin_n1: string;
   service_origin_n2: string;
+  survey_type?: SurveyType;
+  taxonomy_channel?: string;
 }): Promise<ReprocessSummary> {
   return parseResponse<ReprocessSummary>(
     await fetch(buildUrl("/api/reprocess", params), {
@@ -696,8 +761,7 @@ async function downloadArtifact(
 export function downloadWebPublication(
   params: Omit<ExportQuery, "score_channel"> & Partial<Pick<ExportQuery, "score_channel">>
 ) {
-  const { score_channel: omittedChannel, ...publicationParams } = params;
-  void omittedChannel;
+  const publicationParams = params;
   return downloadArtifact(
     "/api/dashboard/publication.zip",
     publicationParams,
@@ -717,6 +781,8 @@ export function downloadExecutiveReport(params: {
   service_origin: string;
   service_origin_n1: string;
   service_origin_n2: string;
+  survey_type?: SurveyType;
+  taxonomy_channel?: string;
   pop_year: string;
   pop_month: string;
   nps_group: string;

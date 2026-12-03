@@ -23,6 +23,11 @@ class UploadResponse(BaseModel):
     parser_version: str
     status: str
     service_origin: str
+    survey_type: str = "canal"
+    survey_channel: str = ""
+    load_channel: str = ""
+    channel_inferred: bool = False
+    sheet_name: str = ""
     service_origin_n1: str
     service_origin_n2: str
     total_rows: int
@@ -72,6 +77,7 @@ class ContextOptionsResponse(BaseModel):
     causal_method_options: list[CausalMethodOption] = Field(default_factory=list)
     preferences: dict[str, Any] = Field(default_factory=dict)
     nps_dataset: dict[str, Any] = Field(default_factory=dict)
+    unassigned_nps_rows: int = 0
     helix_dataset: dict[str, Any] = Field(default_factory=dict)
     access: dict[str, Any] = Field(default_factory=dict)
 

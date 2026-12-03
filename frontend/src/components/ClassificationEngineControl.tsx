@@ -4,10 +4,10 @@ import { taxonomyRequest, taxonomyUrl, type TaxonomyContext, type TaxonomyMode }
 import { TAXONOMY_NAMES } from "../utils/taxonomy";
 import { formatVolume } from "../utils/numberFormat";
 
-export type EngineStatus = {selected_engine:"rules"|"llm";base_available:boolean;ready:boolean;linking_ready:boolean;reason:string;active:TaxonomyMode;received:number;total:number;link_received?:number};
+export type EngineStatus = {selected_engine:"rules"|"llm";base_available:boolean;ready:boolean;linking_ready:boolean;reason:string;active:TaxonomyMode;received:number;total:number;link_received?:number;link_pending?:number;comment_total?:number;comment_pending?:number;excluded_without_temporal_pair?:number};
 export function ClassificationEngineControl({kind, context, disabled, onChange}: {kind:"comments"|"helix";context:TaxonomyContext;disabled:boolean;onChange:()=>Promise<void>}) {
   const path = `/${kind}/engine`;
-  const {data, error, mutate} = useSWR(taxonomyUrl(path,context),()=>taxonomyRequest<EngineStatus>(path,context),{revalidateOnFocus:false});
+  const {data, error, mutate, isValidating} = useSWR(taxonomyUrl(path,context),()=>taxonomyRequest<EngineStatus>(path,context),{revalidateOnFocus:true});
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState("");
   async function change(engine: string) {
@@ -17,7 +17,7 @@ export function ClassificationEngineControl({kind, context, disabled, onChange}:
     finally {setBusy(false);}
   }
   const llmRequired = kind === "comments" && data?.active === "DISCOVERED";
-  const locked = disabled || busy || !data;
+  const locked = disabled || busy || !data || isValidating;
   return <div className="classification-engine">
     {kind === "helix" ? <>
       <span>Método de vinculación</span>
@@ -33,6 +33,9 @@ export function ClassificationEngineControl({kind, context, disabled, onChange}:
     {llmRequired ? <p className="field-hint">Clasificación LLM requerida para DISCOVERED.</p> : null}
     {data ? <p className="field-hint">Marco: {TAXONOMY_NAMES[data.active]}. {formatVolume(data.received)} de {formatVolume(data.total)} {kind === "helix" ? "incidencias elegibles del periodo" : "comentarios del horizonte analítico"} procesados. {data.reason}</p> : null}
     {kind === "helix" && typeof data?.link_received === "number" ? <p className="field-hint">Evaluación LLM vigente: {formatVolume(data.link_received)} de {formatVolume(data.total)} incidencias elegibles del periodo.</p> : null}
+    {kind === "helix" && typeof data?.comment_total === "number" ? <p className="field-hint">Comentarios interpretables con pareja temporal posible: {formatVolume(data.comment_total - (data.comment_pending || 0))} de {formatVolume(data.comment_total)} con categoría. Solo cuentan los del ámbito de vinculación.</p> : null}
+    {kind === "helix" && Boolean(data?.excluded_without_temporal_pair) ? <p className="field-hint">{formatVolume(data?.excluded_without_temporal_pair || 0)} incidencias de la ventana amplia sin pareja temporal posible no bloquean la activación.</p> : null}
+    {kind === "helix" && !data?.linking_ready && data?.selected_engine === "llm" ? <p role="status">El método LLM sigue seleccionado; el análisis de este ámbito está pendiente. No se sustituye por TF-IDF automáticamente.</p> : null}
     {message || error ? <p role="status">{message || error.message}</p> : null}
   </div>;
 }

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from dotenv import dotenv_values
 from test_iteration28_taxonomy_helix import discover, helix_response
 from test_iteration28_taxonomy_helix import helix_fixture as helix_fixture
@@ -11,7 +13,7 @@ from test_taxonomy_exchange import (
 
 from nps_lens.domain.models import UploadContext
 from nps_lens.services.helix_exchange import HelixExchange
-from nps_lens.services.taxonomy_service import TaxonomyService
+from nps_lens.services.taxonomy_service import TaxonomyService, context_key
 
 
 def test_framework_persists_per_owner_and_drives_analysis_and_snapshot(exchange, monkeypatch):
@@ -26,7 +28,9 @@ def test_framework_persists_per_owner_and_drives_analysis_and_snapshot(exchange,
     tax.save_manual(other, [{"lever": "Manual", "sublevers": ["Propia"]}], template="NONE")
     tax.configure(other, {"active": "COMPLETED"})
     assert dotenv_values(path)["UNRELATED_SETTING"] == "preserved"
-    assert '"Bank": "SOURCE"' in dotenv_values(path)["NPS_LENS_CLASSIFICATION_FRAMEWORKS"]
+    frameworks = json.loads(dotenv_values(path)["NPS_LENS_CLASSIFICATION_FRAMEWORKS"])
+    assert frameworks[context_key(ctx)] == "SOURCE"
+    assert frameworks[context_key(other)] == "COMPLETED"
     restarted = TaxonomyService(tax.repository, tax.equivalences_path, path)
     monkeypatch.setattr(restarted, "source", lambda context: frame.copy())
     assert restarted.state(ctx)["active"] == "SOURCE"

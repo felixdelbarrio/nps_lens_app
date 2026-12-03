@@ -11,6 +11,9 @@ def test_linking_diagnostics_render_empty_results_and_escape_scope() -> None:
     shared = (ROOT / "webapp/apps-script/FilterControls.html").read_text()
     shared = shared.removeprefix("<script>\n").removesuffix("</script>\n")
     helpers = source.split("  const rows =", 1)[1].split("  const summaryViews", 1)[0]
+    population_helpers = source.split("  const ownerOf =", 1)[1].split(
+        "  function renderGeographies", 1
+    )[0]
     functions = []
     for name in [
         "tableFrame",
@@ -31,6 +34,8 @@ def test_linking_diagnostics_render_empty_results_and_escape_scope() -> None:
             + shared
             + "\nconst rows ="
             + helpers
+            + "\nconst ownerOf ="
+            + population_helpers
             + "\n".join(functions)
             + r"""
 const assert = require('node:assert/strict');
@@ -61,7 +66,8 @@ const linkingViews = [];
 const contentTabs = () => '';
 const hero = (title, copy, options) => title + copy + (options.body || '');
 // The method now lives in the shared screen filter context, not in the hero.
-const publication = {scope:{causal_method_label:'Recorridos rotos'},filters:{year:'2026',month:'03'}};
+const publication = {scope:{key:'edition',owner_support_company:'BBVA Argentina',survey_type:'canal',taxonomy_channel:'Web',causal_method_label:'Recorridos rotos'},filters:{year:'2026',month:'03',causal_channel:'App'}};
+const viewer={causalMethodLocked:true};const scopeCatalog=[];const filterOptions=values=>values.map(value=>({value,label:value}));
 const monthLabels = {'03':'Marzo'};
 const state = {area:'insights',section:'linking',view:'situation',evidenceTopic:''};
 const filterRoot = {};
@@ -79,10 +85,12 @@ window.NpsUI.mountFilters = (root,config) => {
 function assertLinkingScope(){
   renderScreenFilters();
   assert.equal(filterRoot.hidden,false);
-  assert.equal(filterConfig.values.channel,'Web');
+  assert.equal(filterConfig.values.channel,'App');
+  assert.equal(filterConfig.values.survey,'canal');
+  assert.equal(filterConfig.values.taxonomy,'Web');
   assert.equal(filterConfig.values.method,'Recorridos rotos');
   assert.deepEqual(filterConfig.fields.map(field=>[field.key,field.fixed]),
-    [['year',true],['month',true],['channel',true],['method',true]]);
+    [['survey',true],['taxonomy',true],['year',true],['month',true],['channel',true],['method',true]]);
 }
 let linking = {available:false, diagnostics};
 const empty = linkingView('situation');
@@ -99,6 +107,22 @@ linking = {available:true};
 assert.ok(!linkingView('situation').includes('Diagnóstico del cruce'));
 linking = {available:false};
 assert.ok(!linkingView('situation').includes('Diagnóstico del cruce'));
+// Thermal filters include only available supported channels, never retired Other.
+viewer.causalMethodLocked=false;
+publication.scope={key:'mx-all',owner_support_company:'BBVA México',survey_type:'termico',taxonomy_channel:'Todos'};
+scopeCatalog.push(...['Todos','Web','App','BBVA','Otros Canales'].map(channel=>({
+  scopeKey:'mx-'+channel,ownerSupportCompany:'BBVA México',surveyType:'termico',taxonomyChannel:channel
+})));
+const comments={controls:{channels:['Todos','Web','App','BBVA','Otros Canales'],groups:['Todos']}};
+state.section='nps-analysis';state.view='topics';state.scoreChannel='Todos';state.npsGroup='Todos';
+renderScreenFilters();
+const channelOptions=key=>filterConfig.fields.find(field=>field.key===key).options.map(option=>option.value);
+assert.deepEqual(channelOptions('taxonomy'),['Todos','Web','App','BBVA']);
+assert.deepEqual(channelOptions('channel'),['Todos','Web','App','BBVA']);
+publication.scope={...publication.scope,key:'mx-legacy',taxonomy_channel:'Otros Canales',analysis_channel:'Otros Canales'};
+state.scoreChannel='Otros Canales';renderScreenFilters();
+assert.equal(filterConfig.fields.find(field=>field.key==='taxonomy').fixed,true);
+assert.equal(filterConfig.values.taxonomy,'Otros Canales');
 """,
         ],
         check=True,

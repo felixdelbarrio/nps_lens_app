@@ -33,7 +33,7 @@ publicationRowsCache = [
  {scopeKey:'ar-old',audienceKey:'ar',ownerSupportCompany:'Argentina',generatedAt:'2026-08-01',importedAt:'2026-10-01',slidesFileId:'old-report'},
  {scopeKey:'mx',audienceKey:'mx',ownerSupportCompany:'México',generatedAt:'2026-09-01',importedAt:'2026-09-01',slidesFileId:'mx-report'},
  {scopeKey:'ar-new',audienceKey:'ar',ownerSupportCompany:'Argentina',generatedAt:'2026-09-30',importedAt:'2026-09-30',slidesFileId:'new-report'},
-];
+].map(row => ({...row,..._surveyMetadata_(row.ownerSupportCompany,row.newsletterInsight)}));
 const initial = JSON.stringify(publicationRowsCache);
 function open(parameters, admin=false){
   currentViewer={isAdmin:admin,role:admin?'admin':'viewer'};
@@ -119,4 +119,5 @@ assert.equal(appended.length,1);
 
 """
     )
-    subprocess.run(["node", "-e", script], check=True, capture_output=True, text=True)
+    result = subprocess.run(["node"], input=script, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

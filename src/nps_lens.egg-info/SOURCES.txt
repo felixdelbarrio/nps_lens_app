@@ -123,6 +123,7 @@ tests/test_editorial_thread.py
 tests/test_evidence_highlights.py
 tests/test_executive_newsletter.py
 tests/test_helix_ingest_filtering.py
+tests/test_helix_llm_scope_regressions.py
 tests/test_helix_operational_metrics.py
 tests/test_helix_period_reuse.py
 tests/test_historic_changes_single_source.py

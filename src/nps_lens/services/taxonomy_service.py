@@ -5,7 +5,7 @@ import uuid
 from collections import OrderedDict
 from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from hashlib import sha256
 from io import StringIO
@@ -25,6 +25,7 @@ from nps_lens.analytics.taxonomy import (
 )
 from nps_lens.domain.models import UploadContext
 from nps_lens.domain.normalization import EquivalenceRegistry, semantic_series
+from nps_lens.domain.survey_scope import canonical_channels, taxonomy_scope_key
 from nps_lens.repositories.sqlite_repository import SqliteNpsRepository
 from nps_lens.services.classification_protocol import category_catalog, digest, taxonomy_fingerprint
 from nps_lens.services.taxonomy_discovery import TaxonomyResponse
@@ -35,7 +36,7 @@ POLICIES = ("ACTIVE_ONLY", "SOURCE_AND_ACTIVE", "ALL_AVAILABLE")
 
 
 def context_key(context: UploadContext) -> str:
-    return context.service_origin
+    return taxonomy_scope_key(context.service_origin, context.survey_type)
 
 
 def original_labels(frame: pd.DataFrame) -> pd.DataFrame:
@@ -98,6 +99,7 @@ class TaxonomyResolver:
         if mode == "DISCOVERED" and artifact and artifact.get("mode", mode) == "DISCOVERED":
             complete = out["Palanca"].str.strip().ne("") & out["Subpalanca"].str.strip().ne("")
             out.loc[~complete, ["Palanca", "Subpalanca"]] = ""
+        out["Canal"] = canonical_channels(out["Canal"])
         out.attrs["taxonomy_mode"] = mode
         return out
 
@@ -127,22 +129,17 @@ class TaxonomyService:
         self._source_frame = pd.DataFrame()
         self._cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
 
-    def _source_revision(self) -> tuple[object, ...]:
-        revisions = []
-        for path in (self.repository.db_path, Path(f"{self.repository.db_path}-wal")):
-            try:
-                stat = path.stat()
-                revisions.append((stat.st_mtime_ns, stat.st_size))
-            except FileNotFoundError:
-                revisions.append((0, 0))
-        return tuple(revisions)
-
     def state(self, context: UploadContext) -> dict[str, Any]:
         key = context_key(context)
-        revision = self._source_revision()
+        revision = (
+            self.repository.analysis_revision(context, "taxonomy"),
+            self.frameworks.get(key),
+        )
         cached = self._state_cache.get(key)
         if cached and cached[0] == revision:
             return deepcopy(cached[1])
+        if cached:
+            self._cache.clear()
         with self.repository._connect() as connection:
             row = connection.execute(
                 "SELECT payload FROM taxonomy_state WHERE context = ?", (context_key(context),)
@@ -240,14 +237,24 @@ class TaxonomyService:
         # Share one corpus load across dashboard, Studio and equivalence requests.
         # Keep only the latest owner/revision; callers receive independent frames.
         with self._source_lock:
-            key = (context_key(context), self._source_revision())
+            # Capture before reading the source, so a concurrent commit cannot
+            # label an older restored snapshot with a newer revision.
+            records_revision = self.repository.analysis_revision(context, "records")
+            state_revision = self.repository.analysis_revision(context, "taxonomy")
+            restored = self.state(context).get("restored")
+            key = (
+                context_key(context),
+                state_revision if restored else records_revision,
+                bool(restored),
+            )
             if key != self._source_key:
-                restored = self.state(context).get("restored")
                 if restored:
                     frame = pd.read_json(StringIO(json.dumps(restored["records"])), orient="table")
                     frame["Fecha"] = pd.to_datetime(frame["Fecha"], errors="coerce")
                 else:
-                    frame = self.repository.load_records_df(context)
+                    frame = self.repository.load_records_df(
+                        replace(context, taxonomy_channel="Todos")
+                    )
                 self._source_frame = frame
                 self._source_key = key
             return self._source_frame.copy()
@@ -397,7 +404,9 @@ class TaxonomyService:
             # Use the same validated assignments as progress/export, including exact
             # fingerprint and canonical text reuse after a new ingestion.
             resolved = original_labels(frame)
-            resolved["Canal"] = registry.normalize_series("nps.Canal", resolved["Canal"])
+            resolved["Canal"] = canonical_channels(
+                registry.normalize_series("nps.Canal", resolved["Canal"])
+            )
             return cast(
                 pd.DataFrame, TaxonomyExchange(self, Path(".")).apply(context, resolved, selected)
             )
@@ -993,6 +1002,13 @@ class TaxonomyService:
         ).hexdigest()
         return payload
 
+    @staticmethod
+    def _legacy_snapshot_type(owner: str) -> str:
+        from nps_lens.domain.survey_scope import normalized_label
+        from nps_lens.repositories.survey_migration import DEFAULT_LEGACY_TYPES
+
+        return DEFAULT_LEGACY_TYPES.get(normalized_label(owner), "unassigned")
+
     def restore(self, context: UploadContext, payload: dict[str, Any]) -> None:
         checksum = payload.get("checksum")
         body = {k: v for k, v in payload.items() if k != "checksum"}
@@ -1002,6 +1018,19 @@ class TaxonomyService:
             != checksum
         ):
             raise ValueError("Snapshot inválido o alterado.")
+        saved_context = payload.get("context", {})
+        if (
+            saved_context.get("service_origin") != context.service_origin
+            or (
+                saved_context.get("survey_type")
+                or self._legacy_snapshot_type(context.service_origin)
+            )
+            != context.survey_type
+            or saved_context.get("taxonomy_channel", "Todos").casefold() != "todos"
+        ):
+            raise ValueError(
+                "El snapshot no corresponde al país, tipo y canal de taxonomía seleccionados. Los snapshots sin tipo deben revisarse antes de restaurar."
+            )
         if payload.get("active") not in payload.get("taxonomies", {}):
             raise ValueError("Faltan las asignaciones de la lente activa.")
         frame = pd.read_json(StringIO(json.dumps(payload["records"])), orient="table")

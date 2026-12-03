@@ -19,6 +19,7 @@ from nps_lens.services.classification_protocol import (
 )
 from nps_lens.services.helix_exchange import HelixExchange
 from nps_lens.services.taxonomy_exchange import TaxonomyExchange
+from nps_lens.services.taxonomy_service import context_key
 
 
 def test_selected_llm_pending_can_be_disabled_without_artifacts(helix, monkeypatch):
@@ -212,7 +213,8 @@ def test_one_time_migration_preserves_categories_and_drops_combined_table(helix)
             "INSERT INTO helix_classifications VALUES (?, ?, ?, ?, ?)",
             [
                 (
-                    ctx.service_origin,
+                    # SQLite survey migration runs before this Helix migration.
+                    context_key(ctx),
                     inputs["scopes"]["SOURCE"],
                     row["id"],
                     digest([row["description"], row["date"]]),
@@ -312,6 +314,13 @@ def test_imported_llm_empty_decision_distinguishes_no_match_from_not_evaluated(
     if not with_candidates:
         frame["Comment"] = ""
     inputs = handler.inputs(ctx, incidents, "SOURCE")
+    if not with_candidates:
+        assert not inputs["incidents"]
+        assert handler.export(ctx, inputs)["saved_paths"] == []
+        assert not handler.status(ctx, inputs)["ready"]
+        with pytest.raises(ValueError, match="Importa"):
+            handler.links(ctx, inputs, inputs["frame"], incidents)
+        return
     request = exported(handler.export(ctx, inputs)["saved_paths"])
     response = helix_response(request, "not-a-candidate")
     handler.import_response(ctx, inputs, zipped(response))
