@@ -1,13 +1,19 @@
 function doGet(event) {
   const viewer = _viewer_();
   _assertViewer_(viewer);
-  const requestedScope = String(event && event.parameter && event.parameter.scope || '').trim();
-  viewer.causalMethodLocked = String(event && event.parameter && event.parameter.source || '') === 'newsletter';
+  const params=event?.parameter||{};
+  const requestedScope = String(params.scope||'').trim();
+  let delivery=null;
+  if(params.edition){delivery=_newsletterEdition_(String(params.edition),viewer.email);if(delivery.scope_key!==requestedScope)throw new Error('La edición no corresponde al enlace.');viewer.newsletterEdition=String(delivery.id);viewer.newsletterFeedback=['positive','negative'].includes(params.feedback)?params.feedback:'';if(viewer.newsletterFeedback)viewer.feedbackImages=Object.fromEntries([..._newsletterFeedbackImages_()].map(([key,data])=>[key.slice(9),data]));}
+  if(params.view==='subscriptions'){viewer.initialView='subscriptions';viewer.unsubscribe=String(params.unsubscribe||'').slice(0,80);}
+  viewer.causalMethodLocked = Boolean(delivery)||String(params.source||'')==='newsletter';
+  viewer.webAppUrl=ScriptApp.getService().getUrl();
   const publication = _entryPublication_(requestedScope, viewer.causalMethodLocked);
   viewer.scopeKey = publication ? publication.scopeKey : '';
   viewer.surveyType=publication?.surveyType||'unassigned';
   viewer.taxonomyChannel=publication?.taxonomyChannel||'Todos';
   viewer.evolutionNpsVisible = _evolutionNpsVisible_();
+  if(delivery)viewer.evolutionNpsVisible=delivery.report_variant==='full';
   viewer.reportUrl = publication ? _reportUrl_(publication.scopeKey,viewer.evolutionNpsVisible) : '';
   viewer.shellDeferred = Boolean(publication);
   viewer.publicationCatalog = viewer.causalMethodLocked ? [] : _publicationCatalog_(true);
@@ -33,13 +39,15 @@ function doGet(event) {
     .addMetaTag('viewport', 'width=device-width, initial-scale=1, viewport-fit=cover');
 }
 
-function getPublishedShell(scopeKey, compressed) {
+function getPublishedShell(scopeKey, compressed, newsletterEdition) {
   const viewer = _viewer_(); _assertViewer_(viewer);
   const publication = _publicationByKey_(scopeKey);
   if (!publication) throw new Error('El ámbito solicitado no está publicado.');
   const fileId = _property_(_publicationShellProperty_(publication.scopeKey));
   if (!fileId) throw new Error('Esta edición debe volver a publicarse para aplicar la carga optimizada.');
-  const visible = _evolutionNpsVisible_();
+  const delivery=newsletterEdition?_newsletterEdition_(newsletterEdition,viewer.email):null;
+  if(delivery&&delivery.scope_key!==publication.scopeKey)throw new Error('La edición no corresponde al enlace.');
+  const visible = delivery?delivery.report_variant==='full':_evolutionNpsVisible_();
   let payload;
   if (publication.snapshotFileId === fileId) {
     payload=compressed?_encodedSnapshot_(fileId):_webShellProjection_(_loadSnapshot_(fileId));

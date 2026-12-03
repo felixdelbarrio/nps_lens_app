@@ -5,7 +5,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_activity_details_keep_operations_and_discard_free_text() -> None:
-    source = (ROOT / "webapp/apps-script/20_Activity.gs").read_text()
+    source = "\n".join(
+        (ROOT / "webapp/apps-script" / name).read_text()
+        for name in ("20_Activity.gs", "41_NewsletterEngagement.gs")
+    )
     subprocess.run(
         [
             "node",
