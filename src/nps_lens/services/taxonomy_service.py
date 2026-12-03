@@ -25,7 +25,7 @@ from nps_lens.analytics.taxonomy import (
 )
 from nps_lens.domain.models import UploadContext
 from nps_lens.domain.normalization import EquivalenceRegistry, semantic_series
-from nps_lens.domain.survey_scope import canonical_channel, taxonomy_scope_key
+from nps_lens.domain.survey_scope import canonical_channels, taxonomy_scope_key
 from nps_lens.repositories.sqlite_repository import SqliteNpsRepository
 from nps_lens.services.classification_protocol import category_catalog, digest, taxonomy_fingerprint
 from nps_lens.services.taxonomy_discovery import TaxonomyResponse
@@ -99,7 +99,7 @@ class TaxonomyResolver:
         if mode == "DISCOVERED" and artifact and artifact.get("mode", mode) == "DISCOVERED":
             complete = out["Palanca"].str.strip().ne("") & out["Subpalanca"].str.strip().ne("")
             out.loc[~complete, ["Palanca", "Subpalanca"]] = ""
-        out["Canal"] = out["Canal"].fillna("").astype(str).map(canonical_channel)
+        out["Canal"] = canonical_channels(out["Canal"])
         out.attrs["taxonomy_mode"] = mode
         return out
 
@@ -399,7 +399,9 @@ class TaxonomyService:
             # Use the same validated assignments as progress/export, including exact
             # fingerprint and canonical text reuse after a new ingestion.
             resolved = original_labels(frame)
-            resolved["Canal"] = registry.normalize_series("nps.Canal", resolved["Canal"]).map(canonical_channel)
+            resolved["Canal"] = canonical_channels(
+                registry.normalize_series("nps.Canal", resolved["Canal"])
+            )
             return cast(
                 pd.DataFrame, TaxonomyExchange(self, Path(".")).apply(context, resolved, selected)
             )

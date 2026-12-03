@@ -32,7 +32,7 @@ from nps_lens.analytics.nps_helix_link import (
 from nps_lens.analytics.taxonomy import MODES
 from nps_lens.domain.models import UploadContext
 from nps_lens.domain.record_identity import analytical_response_ids
-from nps_lens.domain.survey_scope import canonical_channel, filter_channels
+from nps_lens.domain.survey_scope import canonical_channels, filter_channels
 from nps_lens.ingest.helix_dates import incident_occurrence_dates
 from nps_lens.ingest.helix_incidents import deduplicate_helix_incidents
 from nps_lens.services.analysis_horizon import analysis_horizon, eligible_helix
@@ -417,9 +417,11 @@ class HelixExchange:
             source = source.loc[horizon.link_comment_mask(source["Fecha"])]
         # The VoC selection is independent of whether Helix has an explicit N1/N2 mapping.
         source = source.copy()
-        source["Canal"] = self.taxonomy.registry(context).normalize_series(
-            "nps.Canal", source.get("source_channel", source.get("Canal", pd.Series("", index=source.index)))
-        ).map(canonical_channel)
+        source["Canal"] = canonical_channels(
+            self.taxonomy.registry(context).normalize_series(
+                "nps.Canal", source.get("source_channel", source.get("Canal", pd.Series("", index=source.index)))
+            )
+        )
         source = filter_channels(source, scope.get("score_channel"))
         all_incidents = deduplicate_helix_incidents(incidents)
         _, incidents = eligible_helix(

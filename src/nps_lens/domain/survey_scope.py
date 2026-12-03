@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import unicodedata
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 import pandas as pd
 
@@ -91,6 +91,13 @@ def canonical_channel(value: str) -> str:
     return _CHANNEL_ALIASES.get(normalized_label(label), label)
 
 
+def canonical_channels(values: pd.Series[Any]) -> pd.Series[Any]:
+    """Normalize each distinct source label once, including categorical inputs."""
+    labels = values.astype("string").fillna("")
+    mapping = {str(value): canonical_channel(str(value)) for value in labels.drop_duplicates().tolist()}
+    return labels.map(mapping).astype(object)
+
+
 def upload_channel(kind: str, value: str) -> str:
     channel = canonical_channel(value)
     if channel not in ("Todos", *CHANNELS_BY_SURVEY[survey_type(kind)]):
@@ -125,5 +132,5 @@ def filter_channels(frame: pd.DataFrame, channel: str | None) -> pd.DataFrame:
     if "Canal" not in frame:
         return frame.iloc[:0]
     return frame.loc[
-        frame["Canal"].fillna("").astype(str).map(canonical_channel).str.casefold().eq(selected.casefold())
+        canonical_channels(frame["Canal"]).str.casefold().eq(selected.casefold())
     ]

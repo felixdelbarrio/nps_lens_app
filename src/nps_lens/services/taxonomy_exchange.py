@@ -773,6 +773,14 @@ class TaxonomyExchange:
             "analysis_horizon": horizon.payload() if horizon else None,
             "corpus": self._corpus(context, full_frame),
             "groups": {str(i): keys for i, keys in enumerate(groups.values(), 1)},
+            # A classifier categorizes the frozen texts, not unrelated additions
+            # to the country. Keep the full manifest hash for provenance.
+            "comment_hashes": {
+                key: comment_classification_fingerprint(comment)
+                for key, comment in zip(
+                    frame["_business_key"], frame["Comment"].fillna(""), strict=True
+                )
+            } if pending else {},
             "mode": mode,
             "manual_revision": revision,
             "batches": batches,
@@ -916,9 +924,25 @@ class TaxonomyExchange:
             raise ValueError("Exporta un nuevo intercambio con la lente LLM seleccionada.")
         allowed_batches = validate_manifest(manifest, self._manifest(job, "classifier"))
         legacy_context = job.get("legacy_channel_context")
-        corpus_frame = filter_channels(frame, legacy_context.rsplit(":channel:", 1)[1]) if legacy_context else frame
-        if self._corpus(context, corpus_frame, legacy_context or job.get("legacy_corpus_context")) != job["corpus"]:
-            raise ValueError("El corpus ha cambiado. Exporta un nuevo ZIP; no se importó nada.")
+        frozen_hashes = job.get("comment_hashes")
+        if frozen_hashes is not None:
+            # Validate precisely the observations sent for classification. A new
+            # ingestion in another channel must not invalidate an in-flight ZIP.
+            submitted = frame.loc[frame["_business_key"].isin(frozen_hashes)]
+            current_hashes = {
+                key: comment_classification_fingerprint(comment)
+                for key, comment in zip(
+                    submitted["_business_key"], submitted["Comment"].fillna(""), strict=True
+                )
+            }
+            corpus_matches = current_hashes == frozen_hashes
+        else:
+            # Legacy manifests have no per-comment evidence; keep their original
+            # strict validation rather than silently accepting changed texts.
+            corpus_frame = filter_channels(frame, legacy_context.rsplit(":channel:", 1)[1]) if legacy_context else frame
+            corpus_matches = self._corpus(context, corpus_frame, legacy_context or job.get("legacy_corpus_context")) == job["corpus"]
+        if not corpus_matches:
+            raise ValueError("El corpus de comentarios enviado ha cambiado. Exporta un nuevo ZIP; no se importó nada.")
         if legacy_context and taxonomy_fingerprint(self.taxonomy.catalog(context, mode)) != taxonomy_fingerprint(job["taxonomy"]):
             raise ValueError("El ZIP usa una taxonomía histórica de canal distinta del catálogo común activo.")
         if job["taxonomy"] is None:
@@ -952,13 +976,17 @@ class TaxonomyExchange:
                     ]
                 }
             ).decode()
-        prior_artifact = self.taxonomy.classification_artifact(
-            context, mode, fingerprint=taxonomy_fingerprint(job["taxonomy"])
-        )
-        retained = self._compatible_assignments(
-            context, frame, mode, taxonomy_fingerprint(job["taxonomy"]), prior_artifact
-        )
+        fingerprint = taxonomy_fingerprint(job["taxonomy"])
         with self.repository._connect() as db:
+            # Merge against the latest committed artifact, not the snapshot
+            # observed before another concurrent import committed its batch.
+            db.execute("BEGIN IMMEDIATE")
+            prior_artifact = self.taxonomy.classification_artifact(
+                context, mode, fingerprint=fingerprint
+            )
+            retained = self._compatible_assignments(
+                context, frame, mode, fingerprint, prior_artifact
+            )
             existing = dict(
                 db.execute(
                     "SELECT batch, payload FROM taxonomy_exchange_batches WHERE job=?", (job["id"],)

@@ -81,20 +81,6 @@ def _resolve_context(
     )
 
 
-def _optional_context(
-    service_origin: Optional[str],
-    service_origin_n1: Optional[str],
-    service_origin_n2: Optional[str],
-) -> Optional[UploadContext]:
-    if not service_origin:
-        return None
-    return UploadContext(
-        service_origin=service_origin,
-        service_origin_n1="",
-        service_origin_n2="",
-    )
-
-
 def _authenticated_email(request: Request) -> str:
     value = request.headers.get("X-Goog-Authenticated-User-Email", "").strip()
     if ":" in value:

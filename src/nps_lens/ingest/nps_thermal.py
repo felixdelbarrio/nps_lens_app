@@ -13,7 +13,7 @@ from nps_lens.domain.column_aliases import ColumnAliasRegistry
 from nps_lens.domain.record_identity import business_keys, hash_rows, resolve_response_identity
 from nps_lens.domain.survey_scope import (
     CHANNELS_BY_SURVEY,
-    canonical_channel,
+    canonical_channels,
     normalized_label,
     survey_type,
     upload_channel,
@@ -343,7 +343,7 @@ def read_nps_thermal_excel(
 
     if survey_channel:
         declared = upload_channel(survey_kind, survey_channel)
-        actual = work["Canal"].fillna("").astype(str).map(canonical_channel)
+        actual = canonical_channels(work["Canal"])
         if declared == "Todos":
             # A thermal file represents the complete sample, including responses
             # without a declared channel. Keep those responses in Todos only.

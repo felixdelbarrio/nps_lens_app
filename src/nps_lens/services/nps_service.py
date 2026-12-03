@@ -118,9 +118,7 @@ class NpsService:
         if completed is None:
             raise ValueError("No se encontró la carga completada que se debe reemplazar.")
 
-        stored_files = list((self.settings.data_dir / "uploads").glob(f"{upload_id}__*"))
-        if len(stored_files) != 1:
-            raise ValueError("No se encontró la copia local del fichero que se debe reingestar.")
+        stored_path = self._verified_upload_path(duplicate)
 
         uploaded_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         return self._process_stored_upload(
@@ -129,7 +127,7 @@ class NpsService:
             file_hash=str(duplicate["file_hash"]),
             uploaded_at=uploaded_at,
             context=context,
-            stored_path=stored_files[0],
+            stored_path=stored_path,
             sheet_name=str(duplicate.get("sheet_name", "")) or None,
             replaced_upload_id=str(completed["upload_id"]),
             validate_company=True,
@@ -188,13 +186,11 @@ class NpsService:
                 missing_optional_columns=missing_optional_columns,
                 issues=result.issues,
             )
-            self.repository.persist_upload_attempt(attempt)
+            self.repository.persist_failed_upload(attempt)
             self.logger.warning(
                 "Upload failed during parsing",
                 extra={
                     "upload_id": upload_id,
-                    "upload_filename": filename,
-                    "file_hash": file_hash,
                 },
             )
             return self._serialize_attempt(attempt)
@@ -218,47 +214,26 @@ class NpsService:
             missing_optional_columns=missing_optional_columns,
             issues=result.issues,
         )
-        self.repository.persist_upload_attempt(processing_attempt)
-
         try:
-            if replaced_upload_id is None:
-                inserted_rows, updated_rows, duplicate_historical_rows = (
-                    self.repository.upsert_records(
-                        upload_id=upload_id,
-                        uploaded_at=uploaded_at,
-                        frame=result.df,
-                    )
-                )
-            else:
-                (
-                    inserted_rows,
-                    updated_rows,
-                    duplicate_historical_rows,
-                    removed_rows,
-                ) = self.repository.replace_upload_records(
-                    replaced_upload_id=replaced_upload_id,
-                    replacement_upload_id=upload_id,
-                    uploaded_at=uploaded_at,
-                    frame=result.df,
-                )
-                result.issues.append(
-                    ValidationIssue(
-                        level="INFO",
-                        code="previous_upload_replaced",
-                        message="La carga anterior se sustituyó por el fichero reprocesado con las reglas actuales.",
-                        details={
-                            "replaced_upload_id": replaced_upload_id,
-                            "removed_rows": removed_rows,
-                        },
-                    )
-                )
+            attempt = self.repository.complete_upload(
+                processing_attempt,
+                result.df,
+                replaced_upload_id=replaced_upload_id,
+                load_history=self._load_retained_upload,
+            )
         except Exception as exc:
+            # Keep the original completed upload and the duplicate available
+            # for retry when a replacement cannot be committed.
+            if replaced_upload_id is not None:
+                if isinstance(exc, ValueError):
+                    raise
+                raise ValueError("No se pudo reemplazar la carga; no se modificaron los datos.") from exc
             issues = list(result.issues) + [
                 ValidationIssue(
                     level="ERROR",
                     code="storage_error",
                     message="La carga falló al persistir los registros en el repositorio local.",
-                    details={"error_type": type(exc).__name__, "error": str(exc)},
+                    details={"error_type": type(exc).__name__},
                 )
             ]
             attempt = UploadAttempt(
@@ -280,57 +255,25 @@ class NpsService:
                 missing_optional_columns=missing_optional_columns,
                 issues=issues,
             )
-            self.repository.persist_upload_attempt(attempt)
-            self.logger.exception(
+            self.repository.persist_failed_upload(attempt)
+            self.logger.error(
                 "Upload failed during persistence",
                 extra={
                     "upload_id": upload_id,
-                    "upload_filename": filename,
-                    "file_hash": file_hash,
+                    "error_type": type(exc).__name__,
                 },
             )
             return self._serialize_attempt(attempt)
 
-        if updated_rows:
-            result.issues.append(
-                ValidationIssue(
-                    level="WARN",
-                    code="historical_records_updated",
-                    message=f"Se actualizaron {updated_rows} registros históricos porque la misma clave de negocio reapareció con payload distinto.",
-                    details={"rows": updated_rows},
-                )
-            )
-
-        attempt = UploadAttempt(
-            upload_id=upload_id,
-            filename=Path(filename).name,
-            file_hash=file_hash,
-            uploaded_at=uploaded_at,
-            parser_version=PARSER_VERSION,
-            sheet_name=sheet_name or "",
-            context=context,
-            status="completed",
-            total_rows=raw_rows,
-            normalized_rows=normalized_rows,
-            inserted_rows=inserted_rows,
-            updated_rows=updated_rows,
-            duplicate_in_file_rows=duplicate_in_file_rows,
-            duplicate_historical_rows=duplicate_historical_rows,
-            extra_columns=extra_columns,
-            missing_optional_columns=missing_optional_columns,
-            issues=result.issues,
-        )
-        self.repository.persist_upload_attempt(attempt)
         self.logger.info(
             "Upload processed",
             extra={
                 "upload_id": upload_id,
-                "upload_filename": filename,
-                "file_hash": file_hash,
-                "inserted_rows": inserted_rows,
-                "updated_rows": updated_rows,
-                "duplicate_historical_rows": duplicate_historical_rows,
-                "duplicate_in_file_rows": duplicate_in_file_rows,
+                "status": attempt.status,
+                "inserted_rows": attempt.inserted_rows,
+                "updated_rows": attempt.updated_rows,
+                "duplicate_historical_rows": attempt.duplicate_historical_rows,
+                "duplicate_in_file_rows": attempt.duplicate_in_file_rows,
             },
         )
         return self._serialize_attempt(attempt)
@@ -338,23 +281,28 @@ class NpsService:
     def list_uploads(self) -> list[dict[str, object]]:
         return self.repository.list_uploads()
 
-    def _load_retained_upload(self, upload: dict[str, Any]) -> pd.DataFrame:
-        """Recover a historical response only from its intact original workbook."""
+    def _verified_upload_path(self, upload: dict[str, Any]) -> Path:
+        """Read only the intact original source; never replay a modified workbook."""
         retained_id = str(upload["upload_id"])
         paths = list((self.settings.data_dir / "uploads").glob(f"{retained_id}__*"))
         if len(paths) != 1:
             raise ValueError(
                 "Falta el fichero original de una versión que debe conservarse. "
-                "No se ha borrado ningún dato."
+                "No se ha modificado ningún dato."
             )
         try:
             with paths[0].open("rb") as source:
                 if hashlib.file_digest(source, "sha256").hexdigest() != upload["file_hash"]:
-                    raise ValueError("El fichero histórico necesario ha cambiado. No se ha borrado ningún dato.")
+                    raise ValueError("El fichero histórico necesario ha cambiado. No se ha modificado ningún dato.")
         except OSError as exc:
-            raise ValueError("No se puede leer el fichero histórico. No se ha borrado ningún dato.") from exc
+            raise ValueError("No se puede leer el fichero histórico. No se ha modificado ningún dato.") from exc
+        return paths[0]
+
+    def _load_retained_upload(self, upload: dict[str, Any]) -> pd.DataFrame:
+        """Recover a historical response only from its intact original workbook."""
+        path = self._verified_upload_path(upload)
         parsed = read_nps_thermal_excel(
-            str(paths[0]),
+            str(path),
             service_origin=str(upload["service_origin"]),
             service_origin_n1="",
             service_origin_n2="",
@@ -401,18 +349,6 @@ class NpsService:
             raise ValueError("La ingesta no pertenece a la geografía seleccionada.")
         selected = survey_type(kind or str(target["survey_type"]))
         return self.delete_scoped_uploads(owner_support_company, selected, channel, upload_id=upload_id)
-
-    def delete_owner_data(self, owner_support_company: str) -> dict[str, int]:
-        upload_ids = [
-            str(upload["upload_id"])
-            for upload in self.repository.list_uploads(limit=100_000)
-            if str(upload["service_origin"]) == owner_support_company
-        ]
-        result = self.repository.delete_owner_data(owner_support_company)
-        for upload_id in upload_ids:
-            for path in (self.settings.data_dir / "uploads").glob(f"{upload_id}__*"):
-                path.unlink(missing_ok=True)
-        return result
 
     def summary(self, context: Optional[UploadContext] = None) -> dict[str, object]:
         snapshot = self.repository.build_summary(context)
