@@ -625,7 +625,7 @@ class TaxonomyExchange:
         frame, horizon = required_comments(full_frame, **scope)
         frame = filter_channels(frame, scope.get("score_channel"))
         state = self.taxonomy.state(context)
-        mode = self.taxonomy.state(context)["active"]
+        mode = state["active"]
         catalog = self.taxonomy.catalog(context, mode)
         assignments = self.assignments(context, frame, mode) if catalog["taxonomy"] else {}
         received = len(assignments)
@@ -1154,5 +1154,4 @@ class TaxonomyExchange:
         return sig
 
     def _clear_caches(self) -> None:
-        self.taxonomy._state_cache.clear()
-        self.taxonomy._cache.clear()
+        self.taxonomy.clear_artifact_caches()

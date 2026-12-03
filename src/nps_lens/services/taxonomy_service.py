@@ -4,6 +4,7 @@ import json
 import uuid
 from collections import OrderedDict
 from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import asdict, replace
 from datetime import datetime, timezone
@@ -122,9 +123,12 @@ class TaxonomyService:
         self.equivalences_path = equivalences_path
         self.resolver = TaxonomyResolver()
         EquivalenceRegistry.load(equivalences_path)
-        self.lens_override: Optional[str] = None
+        self._lens_override: ContextVar[Optional[str]] = ContextVar(
+            "taxonomy_lens_override", default=None
+        )
         self._state_cache: dict[str, tuple[tuple[object, ...], dict[str, Any]]] = {}
         self._source_lock = RLock()
+        self._cache_lock = RLock()
         self._source_key: Optional[tuple[object, ...]] = None
         self._source_frame = pd.DataFrame()
         self._cache: OrderedDict[str, dict[str, Any]] = OrderedDict()
@@ -135,11 +139,12 @@ class TaxonomyService:
             self.repository.analysis_revision(context, "taxonomy"),
             self.frameworks.get(key),
         )
-        cached = self._state_cache.get(key)
-        if cached and cached[0] == revision:
-            return deepcopy(cached[1])
-        if cached:
-            self._cache.clear()
+        with self._cache_lock:
+            cached = self._state_cache.get(key)
+            if cached and cached[0] == revision:
+                return deepcopy(cached[1])
+            if cached:
+                self._cache.clear()
         with self.repository._connect() as connection:
             row = connection.execute(
                 "SELECT payload FROM taxonomy_state WHERE context = ?", (context_key(context),)
@@ -158,9 +163,10 @@ class TaxonomyService:
             state["active"] = self.frameworks[key]
         if state.get("active") not in MODES:
             state["active"] = "SOURCE"
-        if len(self._state_cache) >= 4:
-            self._state_cache.clear()
-        self._state_cache[key] = (revision, state)
+        with self._cache_lock:
+            if len(self._state_cache) >= 4:
+                self._state_cache.clear()
+            self._state_cache[key] = (revision, state)
         return deepcopy(state)
 
     def save_state(self, context: UploadContext, state: dict[str, Any]) -> None:
@@ -184,8 +190,7 @@ class TaxonomyService:
             raise ValueError("Vuelve al dataset local para modificar conceptos.")
         state["equivalences"] = registry.to_dict()
         self.save_state(context, state)
-        self._state_cache.clear()
-        self._cache.clear()
+        self.clear_artifact_caches()
 
     def classification_artifact(
         self, context: UploadContext, mode: str, *, fingerprint: str | None = None
@@ -259,10 +264,26 @@ class TaxonomyService:
                 self._source_key = key
             return self._source_frame.copy()
 
-    def artifact(self, sig: str) -> Optional[dict[str, Any]]:
-        if sig in self._cache:
+    def clear_artifact_caches(self) -> None:
+        with self._cache_lock:
+            self._state_cache.clear()
+            self._cache.clear()
+
+    def _remember_artifact(self, sig: str, value: dict[str, Any]) -> None:
+        with self._cache_lock:
+            self._cache[sig] = value
             self._cache.move_to_end(sig)
-            return self._cache[sig]
+            while len(self._cache) > 2:
+                self._cache.popitem(last=False)
+
+    def artifact(self, sig: str) -> Optional[dict[str, Any]]:
+        if not sig:
+            return None
+        with self._cache_lock:
+            cached = self._cache.get(sig)
+            if cached is not None:
+                self._cache.move_to_end(sig)
+                return cached
         with self.repository._connect() as connection:
             row = connection.execute(
                 "SELECT payload FROM taxonomy_artifacts WHERE signature = ?", (sig,)
@@ -270,9 +291,7 @@ class TaxonomyService:
         if not row:
             return None
         value = cast(dict[str, Any], json.loads(row[0]))
-        self._cache[sig] = value
-        while len(self._cache) > 2:
-            self._cache.popitem(last=False)
+        self._remember_artifact(sig, value)
         return value
 
     def available(
@@ -366,7 +385,7 @@ class TaxonomyService:
                     "INSERT OR IGNORE INTO taxonomy_artifacts VALUES (?, ?, ?, ?)",
                     (sig, context_key(context), selected, json.dumps(payload, ensure_ascii=False)),
                 )
-            self._cache[sig] = payload
+            self._remember_artifact(sig, payload)
         resolved.attrs["classification_signature"] = sig
         resolved.attrs["classification_engine"] = engine
         return resolved
@@ -681,8 +700,7 @@ class TaxonomyService:
                 "INSERT OR REPLACE INTO taxonomy_state VALUES (?, ?)",
                 (context_key(context), json.dumps(state, ensure_ascii=False)),
             )
-        self._cache.clear()
-        self._state_cache.clear()
+        self.clear_artifact_caches()
         if inherited_assignments:
             exchange = TaxonomyExchange(self, Path("."))
             with self.repository._connect() as db:
@@ -1059,12 +1077,17 @@ class TaxonomyService:
         state["active"] = self.frameworks.get(context_key(context), "SOURCE")
         self.save_state(context, state)
 
+    @property
+    def lens_override(self) -> Optional[str]:
+        return self._lens_override.get()
+
     @contextmanager
     def snapshot_lens(self, context: UploadContext) -> Iterator[None]:
-        previous = self.lens_override
-        self.lens_override = self.state(context)["active"]
+        # A publication pins its lens only for its own execution, not other requests.
+        mode = self.state(context)["active"]
+        token = self._lens_override.set(mode)
         try:
-            self.resolve(context, mode=self.lens_override)
+            self.resolve(context, mode=mode)
             yield
         finally:
-            self.lens_override = previous
+            self._lens_override.reset(token)

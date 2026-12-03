@@ -802,7 +802,10 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     def taxonomy_studio(
         request: Request, dashboard_layer: DashboardService = Depends(get_dashboard_service)
     ) -> dict[str, Any]:
-        result = dashboard_layer.taxonomy.studio(taxonomy_context(request))
+        context = taxonomy_context(request)
+        result = dashboard_layer.taxonomy_metadata(
+            context, "taxonomy-studio", (), lambda: dashboard_layer.taxonomy.studio(context)
+        )
         result["discovery_local_available"] = (
             cast(Settings, request.app.state.settings).auth_mode == "local"
         )
@@ -1016,9 +1019,18 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     def classification_progress(
         request: Request, dashboard_layer: DashboardService = Depends(get_dashboard_service)
     ) -> dict[str, Any]:
+        require_admin(request)
+        require_local_taxonomy(request)
+        context = taxonomy_context(request)
+        scope = engine_scope(request)
         try:
-            return exchange(request, dashboard_layer).progress(
-                taxonomy_context(request), **engine_scope(request)
+            return dashboard_layer.taxonomy_metadata(
+                context,
+                "taxonomy-progress",
+                tuple(scope.items()),
+                lambda: TaxonomyExchange(dashboard_layer.taxonomy, Path(".")).progress(
+                    context, **scope
+                ),
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -1030,8 +1042,13 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         require_admin(request)
         require_local_taxonomy(request)
         try:
-            return dashboard_layer.taxonomy.manual_info(
-                taxonomy_context(request), request.query_params.get("template", "CURRENT")
+            context = taxonomy_context(request)
+            template = request.query_params.get("template", "CURRENT")
+            return dashboard_layer.taxonomy_metadata(
+                context,
+                "taxonomy-manual",
+                (template,),
+                lambda: dashboard_layer.taxonomy.manual_info(context, template),
             )
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -1085,9 +1102,12 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     def helix_exchange_status(
         request: Request, dashboard_layer: DashboardService = Depends(get_dashboard_service)
     ) -> dict[str, Any]:
+        require_admin(request)
+        require_local_taxonomy(request)
         try:
-            handler, context, inputs = helix_exchange(request, dashboard_layer)
-            return handler.status(context, inputs)
+            return dashboard_layer.helix_exchange_status(
+                taxonomy_context(request), **engine_scope(request)
+            )
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
 
@@ -1150,9 +1170,10 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         require_local_taxonomy(request)
         if kind not in ("comments", "helix"):
             raise HTTPException(404, "Motor desconocido.")
-        return dashboard_layer.classification_status(
-            kind, taxonomy_context(request), **engine_scope(request)
-        )
+        with dashboard_layer._analytics_lock:
+            return dashboard_layer.classification_status(
+                kind, taxonomy_context(request), **engine_scope(request)
+            )
 
     @app.put("/api/taxonomy/{kind}/engine")
     def set_classification_engine(

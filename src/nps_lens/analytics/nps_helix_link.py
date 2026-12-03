@@ -659,6 +659,7 @@ def _period_aggregates(
     focus_group: str = "detractor",
     *,
     frequency: str,
+    include_topics: bool = True,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     nps = nps_df.copy()
     helix = helix_df.copy()
@@ -702,6 +703,9 @@ def _period_aggregates(
     overall[["responses", "focus_count", "incidents"]] = overall[
         ["responses", "focus_count", "incidents"]
     ].fillna(0)
+
+    if not include_topics:
+        return overall, pd.DataFrame()
 
     # By topic (NPS topics)
     nps["nps_topic"] = build_nps_topic(nps)
@@ -772,6 +776,8 @@ def daily_aggregates(
     date_col_nps: str = "Fecha",
     date_col_helix: str = "Fecha",
     focus_group: str = "detractor",
+    *,
+    include_topics: bool = True,
 ) -> Tuple[pd.DataFrame, pd.DataFrame]:
     return _period_aggregates(
         nps_df,
@@ -781,4 +787,5 @@ def daily_aggregates(
         date_col_helix,
         focus_group,
         frequency="D",
+        include_topics=include_topics,
     )
