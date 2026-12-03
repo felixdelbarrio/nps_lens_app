@@ -447,7 +447,10 @@ describe("App", () => {
         if (url.includes("/api/dashboard/context")) {
           return new Response(JSON.stringify(contextPayload));
         }
-        if (url.includes("/api/uploads") && init?.method !== "POST") {
+        if (new URL(url, "http://localhost").pathname === "/api/uploads/helix") {
+          return new Response(JSON.stringify([]));
+        }
+        if (new URL(url, "http://localhost").pathname === "/api/uploads" && init?.method !== "POST") {
           return new Response(JSON.stringify(currentUploads));
         }
         if (url.includes("/api/uploads/nps/") && url.endsWith("/replace") && init?.method === "POST") {
@@ -622,16 +625,19 @@ describe("App", () => {
     expect(screen.getByTestId("generate-report-button").nextElementSibling).toBe(screen.getByRole("button", { name: "Administración" }));
     expect(screen.getByTestId("generate-report-button").closest("nav")).toHaveClass("main-nav");
     await clickReady(user, "tab", "Logs");
-    expect(screen.queryByRole("combobox", { name: /^Compañía$/ })).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Registro"), "history");
-    expect(screen.getByRole("combobox", { name: /^Compañía$/ })).toHaveValue("BBVA México");
+    expect(screen.queryByRole("group", { name: "Geografías" })).not.toBeInTheDocument();
     expect(screen.queryByTestId("analysis-filters")).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Registro"), "history");
+    expect(screen.getByRole("button", { name: /^México$/, pressed: true })).toBeEnabled();
+    expect(screen.getByRole("button", { name: /^Argentina$/, pressed: false })).toBeEnabled();
+    expect(screen.queryByRole("combobox", { name: /^Compañía$/ })).not.toBeInTheDocument();
+    expect(filterControl("Tipo de NPS")).toHaveValue("canal");
+    expect(filterControl("Año")).toBeNull();
+    expect(filterControl("Mes")).toBeNull();
     await clickReady(user, "tab", "Datos");
-    const company = screen.getByRole("combobox", { name: /^Compañía$/ });
-    await waitFor(() => expect(company).toBeEnabled());
-    await user.selectOptions(company, "BBVA Argentina");
+    await clickReady(user, "button", /^Argentina$/);
     await waitFor(() => {
-      expect(company).toHaveValue("BBVA Argentina");
+      expect(screen.getByRole("button", { name: /^Argentina$/, pressed: true })).toBeEnabled();
       expect(filterControl("Mes")).toHaveValue("08");
       expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
       expect(fetchMock.mock.calls.some(([input]) => {
@@ -640,7 +646,8 @@ describe("App", () => {
           url.searchParams.get("service_origin") === "BBVA Argentina" && url.searchParams.get("pop_month") === "08";
       })).toBe(true);
     });
-    expect(screen.queryByRole("button", { name: /^Argentina$/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^México$/, pressed: false })).toBeEnabled();
+    expect(screen.queryByRole("combobox", { name: /^Compañía$/ })).not.toBeInTheDocument();
     await clickReady(user, "button", "Informes: Generar reporte en PowerPoint");
     await waitFor(() => {
       expect(fetchMock.mock.calls.some(([input]) => {
@@ -657,8 +664,9 @@ describe("App", () => {
     expect(screen.queryByRole("combobox", { name: /^Compañía$/ })).not.toBeInTheDocument();
     await clickReady(user, "button", "Administración");
     await waitFor(() => {
-      expect(screen.getByRole("combobox", { name: /^Compañía$/ })).toHaveValue("BBVA Argentina");
+      expect(screen.getByRole("button", { name: /^Argentina$/, pressed: true })).toBeEnabled();
       expect(filterControl("Mes")).toHaveValue("08");
+      expect(screen.getByRole("tab", { name: "Datos", selected: true })).toBeEnabled();
     });
   });
 
@@ -691,11 +699,19 @@ describe("App", () => {
       expect(filterControl("Año")!).toHaveValue("2026");
       expect(filterControl("Mes")!).toHaveValue("03");
     });
-    expect(
-      fetchMock.mock.calls.filter(([input]) =>
-        String(input).includes("/api/dashboard/context")
-      )
-    ).toHaveLength(1);
+    // Bootstrap resolves the persisted default; hydration then requests the
+    // explicit population. Assert both scopes, not an unrestricted call count.
+    const contextRequests = fetchMock.mock.calls
+      .map(([input]) => new URL(String(input), "http://localhost"))
+      .filter(url => url.pathname === "/api/dashboard/context")
+      .map(url => ({
+        owner: url.searchParams.get("service_origin"),
+        survey: url.searchParams.get("survey_type")
+      }));
+    expect(contextRequests).toEqual([
+      { owner: null, survey: "canal" },
+      { owner: "BBVA México", survey: "canal" }
+    ]);
     expect(
       filterControl("Mes")!.querySelector('option[value="03"]')
     ).toHaveTextContent("Marzo");
@@ -745,7 +761,8 @@ describe("App", () => {
     await applyFilter(user, "Canal", "App");
     await waitFor(() => {
       expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);
-      expect(screen.getByTestId("analysis-filters")).toHaveTextContent("Canal: App");
+      expect(screen.getByTestId("analysis-filters")).toHaveTextContent("Canal: Móvil");
+      expect(filterControl("Canal")).toHaveValue("App");
       expect(screen.getByRole("tab", { name: "Brechas NPS", selected: true })).toBeEnabled();
     });
     await clickReady(user, "button", "Evidencia Helix ↔ VoC");
@@ -775,14 +792,23 @@ describe("App", () => {
     expect(screen.getByTestId("selected-issues-list")).toHaveTextContent(
       "extra_columns_detected"
     );
-    await clickReady(user, "tab", "Configuración de negocio");
-    await user.selectOptions(screen.getByLabelText("Catálogo"), "ingest");
+    await clickReady(user, "tab", "Ingesta");
     await clickReady(user, "tab", "Publicación Web");
+    expect(filterControl("Tipo de NPS")).toHaveValue("canal");
+    expect(filterControl("Canal")).toHaveValue("App");
     expect(screen.getByRole("heading", { name: "Preparar la edición para la WebApp" })).toBeInTheDocument();
     expect(screen.getByText("30 MB")).toBeInTheDocument();
     expect(screen.getByText("Incluida")).toBeInTheDocument();
     await clickReady(user, "button", "Generar y descargar edición");
-    await waitFor(() => expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/dashboard/publication.zip"))).toBe(true));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([input]) => {
+      const url = new URL(String(input), "http://localhost");
+      return url.pathname === "/api/dashboard/publication.zip" &&
+        url.searchParams.get("service_origin") === "BBVA México" &&
+        url.searchParams.get("survey_type") === "canal" &&
+        url.searchParams.get("score_channel") === "App" &&
+        url.searchParams.get("pop_year") === "2026" &&
+        url.searchParams.get("pop_month") === "03";
+    })).toBe(true));
     await waitFor(() => {
       expect(screen.getByTestId("status-copy")).toHaveTextContent("Publicación Web descargada correctamente.");
       expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/);

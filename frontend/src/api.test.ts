@@ -15,11 +15,17 @@ describe("artifact downloads", () => {
   });
 
   it.each([
-    ["presentation", downloadExecutiveReport, "/api/dashboard/report/pptx", "informe.pptx"],
-    ["WebApp publication", downloadWebPublication, "/api/dashboard/publication.zip", "edicion.zip"]
-  ])(
+    ["presentation", downloadExecutiveReport, "/api/dashboard/report/pptx", "informe.pptx", "canal", "Web"],
+    ["WebApp publication (Web)", downloadWebPublication, "/api/dashboard/publication.zip", "edicion.zip", "canal", "Web"],
+    ["WebApp publication (Canal · Móvil)", downloadWebPublication, "/api/dashboard/publication.zip", "edicion.zip", "canal", "App"],
+    ["WebApp publication (Canal · Todos)", downloadWebPublication, "/api/dashboard/publication.zip", "edicion.zip", "canal", "Todos"],
+    ["WebApp publication (Térmico · Web)", downloadWebPublication, "/api/dashboard/publication.zip", "edicion.zip", "termico", "Web"],
+    ["WebApp publication (Térmico · Móvil)", downloadWebPublication, "/api/dashboard/publication.zip", "edicion.zip", "termico", "App"],
+    ["WebApp publication (Térmico · BBVA)", downloadWebPublication, "/api/dashboard/publication.zip", "edicion.zip", "termico", "BBVA"],
+    ["WebApp publication (Térmico · Todos)", downloadWebPublication, "/api/dashboard/publication.zip", "edicion.zip", "termico", "Todos"]
+  ] as const)(
     "downloads the %s response in a local browser even when the API persisted a copy",
-    async (_, requestArtifact, endpoint, fileName) => {
+    async (_, requestArtifact, endpoint, fileName, surveyType, channel) => {
       const fetchMock = vi.fn(async (_input: RequestInfo | URL) =>
         new Response("artifact-content", {
           headers: {
@@ -47,7 +53,8 @@ describe("artifact downloads", () => {
         pop_year: "2026",
         pop_month: "03",
         nps_group: "Detractores",
-        score_channel: "Web",
+        survey_type: surveyType,
+        score_channel: channel,
         min_similarity: 0.15,
         max_days_apart: 90,
         touchpoint_source: "executive_journeys",
@@ -55,10 +62,15 @@ describe("artifact downloads", () => {
       };
       if (endpoint.includes("publication")) params.min_n = 200;
       const savedPath = await (requestArtifact as (params: Record<string, string | number>) => Promise<string>)(params);
-      expect(String(fetchMock.mock.calls[0]?.[0])).toContain(endpoint);
-      if (endpoint.includes("publication")) {
-        expect(String(fetchMock.mock.calls[0]?.[0])).not.toContain("score_channel");
-      }
+      expect(fetchMock).toHaveBeenCalledOnce();
+      const url = new URL(String(fetchMock.mock.calls[0]?.[0]));
+      expect(url.pathname).toBe(endpoint);
+      expect(url.searchParams.get("service_origin")).toBe(params.service_origin);
+      expect(url.searchParams.get("survey_type")).toBe(surveyType);
+      expect(url.searchParams.get("score_channel")).toBe(channel);
+      expect(url.searchParams.get("pop_year")).toBe(params.pop_year);
+      expect(url.searchParams.get("pop_month")).toBe(params.pop_month);
+      expect(url.searchParams.get("min_n")).toBe(endpoint.includes("publication") ? "200" : null);
       expect(savedPath).toBe("");
       expect(createObjectUrl).toHaveBeenCalledOnce();
       expect(click).toHaveBeenCalledOnce();
