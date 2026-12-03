@@ -26,14 +26,14 @@ function runtime(){
   const sheets=new Map(), properties=new Map(), accepted=[], cache=new Map();let email='admin@bbva.com',admin=true,failAt=Infinity;
   const geography=[{scopeKey:'scope-ar',audienceKey:'ar',ownerSupportCompany:'BBVA Argentina',year:'2026',month:'08',surveyType:'canal',taxonomyChannel:'Todos',causalMethodLabel:'Journeys rotos'}, {scopeKey:'scope-mx',audienceKey:'mx',ownerSupportCompany:'BBVA México',year:'2026',month:'08',surveyType:'termico',taxonomyChannel:'Todos',causalMethodLabel:'Journeys rotos'}];
   const book={getSheetByName:n=>sheets.get(n)||null,insertSheet:n=>{const sheet=new Sheet([]);sheet.data=[];sheets.set(n,sheet);return sheet;},getId:()=> 'sheet',getUrl:()=> 'https://example.test/sheet'};
-  const env={Date,Map,Set,console:{log(){}},BRAND:{newsletter_prefix:'[bIA]',initiative_logo:'YWJj',email_dark_css:'',email_light_meta:'',email_hero_color:'#000',email_hero_style:'',email_hero_text_open:'',email_hero_text_close:'',email_corporate_heading:'',email_signature:'',initiative_credit:'Impulsado por',initiative:'bIA',initiative_name:'Banca Inteligente y Autónoma'},
+  const env={Date,Map,Set,console:{log(){}},
     Utilities:{getUuid:()=>crypto.randomUUID(),DigestAlgorithm:{SHA_256:'sha256'},Charset:{UTF_8:'utf8'},computeDigest:(algorithm,value)=>crypto.createHash(algorithm).update(value).digest(),base64EncodeWebSafe:value=>Buffer.from(value).toString('base64url'),base64Encode:value=>Buffer.from(value).toString('base64'),formatDate:d=>d.toISOString().slice(0,10)},
     LockService:{getScriptLock:()=>({waitLock(){},releaseLock(){}})},CacheService:{getScriptCache:()=>({get:k=>cache.get(k),put:(k,v)=>cache.set(k,v),remove:k=>cache.delete(k),getAll:()=>({}),putAll(){}})},
     PropertiesService:{getScriptProperties:()=>({getProperty:k=>properties.get(k),setProperties:obj=>Object.entries(obj).forEach(([k,v])=>properties.set(k,v))})},
     ScriptApp:{requireAllScopes(){},AuthMode:{FULL:'full'},getService:()=>({getUrl:()=> 'https://example.test/app'})},Session:{getScriptTimeZone:()=> 'UTC',getEffectiveUser:()=>({getEmail:()=>email})},SpreadsheetApp:{openById:()=>book,flush(){}},Gmail:{Users:{Messages:{send({raw}){if(accepted.length===failAt)throw Error('failure');accepted.push(Buffer.from(raw,'base64url').toString('utf8'));return {id:String(accepted.length)};}}}},
     _publicationRows_:()=>geography,_selectablePublication_:()=>true,_publicationByKey_:key=>geography.find(item=>item.scopeKey===key)||null,_surveyLabel_:x=>x,_reportUrl_:()=> 'https://docs.google.com/presentation/d/example/edit',_latestPublications_:()=>geography};
   vm.createContext(env);
-  for(const name of ['00_Config.gs','20_Activity.gs','30_Administration.gs','40_Newsletter.gs','41_NewsletterEngagement.gs'])vm.runInContext(fs.readFileSync(path.join(root,name),'utf8'),env,{filename:name});
+  for(const name of ['00_Config.gs','00_Brand.gs','20_Activity.gs','30_Administration.gs','40_Newsletter.gs','41_NewsletterEngagement.gs'])vm.runInContext(fs.readFileSync(path.join(root,name),'utf8'),env,{filename:name});
   const read=code=>vm.runInContext(code,env);
   env._viewer_=()=>({email,isAdmin:admin,role:admin?'admin':'viewer',domainAllowed:email.endsWith('@bbva.com'),adminSource:'configured'});
   env._assertAdminContext_=(viewer,token)=>{env._assertAdmin_(viewer);if(token!=='grant')throw Error('no grant');};
@@ -42,7 +42,6 @@ function runtime(){
   env._newsletterSenderIdentity_=()=>({ready:true,effective:'nps-lens.group@bbva.com'});
   env._publishedNewsletterInsight_=()=>({scorecard:[],quotes:[],signals:[],product:'NPS',period:'2026-08'});
   env._evolutionNpsVisible_=()=>true;
-  env._newsletterFeedbackImages_=()=>new Map();
   properties.set('NPS_LENS_ADMIN_EMAILS','admin@bbva.com');properties.set('NPS_LENS_SPREADSHEET_ID','sheet');
   for(const [name,headers] of read('[[NPS_LENS.recipientsSheet,NEWSLETTER_RECIPIENT_HEADERS],[NPS_LENS.newsletterDeliverySheet,NEWSLETTER_DELIVERY_HEADERS],[NPS_LENS.newsletterFeedbackSheet,NEWSLETTER_FEEDBACK_HEADERS],[NPS_LENS.newsletterEventSheet,NEWSLETTER_EVENT_HEADERS],[NPS_LENS.newsletterAuditSheet,NEWSLETTER_AUDIT_HEADERS],[NPS_LENS.activitySheet,ACTIVITY_HEADERS]]'))sheets.set(name,new Sheet(headers));
   env.PUBLICATION_HEADERS=['scope_key'];sheets.set('PUBLICACIONES_NPS',new Sheet(env.PUBLICATION_HEADERS));
@@ -134,4 +133,20 @@ test('bulk send requires a real accepted test for the same scope, admin and repo
   assert.throws(()=>r.env.sendNewsletter('scope-ar','grant'),/primero una prueba/);
   r.env.testNewsletter('scope-ar','grant');assert.equal(workspace('scope-ar').testVerified,true);
   assert.equal(r.env.sendNewsletter('scope-ar','grant').sent,1);
+});
+
+
+test('original feedback images are embedded without Drive configuration; missing artwork blocks delivery',()=>{
+  const r=runtime();
+  const images=r.env._newsletterFeedbackImages_();
+  assert.equal(images.size,2);
+  for(const [cid,file] of [['feedback-positive','thumbs-up-right.png'],['feedback-negative','thumbs-down-right.png']]){
+    const expected=fs.readFileSync(path.join(__dirname,'../frontend/public/assets/brand',file));
+    assert.deepEqual(Buffer.from(images.get(cid),'base64'),expected);
+  }
+  r.read("delete BRAND.newsletter_feedback_images['feedback-negative']");
+  assert.throws(()=>r.env.testNewsletter('scope-ar','grant'),/Faltan los iconos corporativos/);
+  assert.equal(r.accepted.length,0);
+  assert.equal(r.sheets.get('HISTORICO_ENVIOS_NPS').data.length,1);
+  assert.equal(r.sheets.get('NewsletterEnvios').data.length,1);
 });

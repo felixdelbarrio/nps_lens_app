@@ -19,6 +19,7 @@ def test_saved_visibility_controls_newsletter_content_and_presentation():
     script = (
         r"""
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const NPS_LENS = {version:'test',evolutionNpsVisibleProperty:'visible',selectedScopeProperty:'selected',newsletterSenderName:'NPS Lens',newsletterAuditSheet:'audit',newsletterDeliverySheet:'delivery',recipientsSheet:'recipients',maxActivityRows:50000};
 const properties = new Map([['selected','edition']]);
 function _property_(key){return properties.get(key)||'';}
@@ -66,10 +67,22 @@ const Gmail = {Users:{Messages:{send:message=>{
   assert.ok(mime.includes('Content-Type: multipart/related;'));
   delivered=[...mime.matchAll(/Content-Transfer-Encoding: base64\r\n\r\n([\s\S]*?)\r\n--/g)]
     .map(match=>Buffer.from(match[1],'base64'));
-  assert.equal(delivered.length,3);
+  assert.equal(delivered.length,5);
   assert.ok(!mime.includes("Content-ID: <bbva-logo>"));
   assert.ok(delivered[2].subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])));
   assert.equal(delivered[2].toString('base64'), BRAND.initiative_logo);
+  for (const [index, cid, file, rating] of [
+    [3,'feedback-positive','thumbs-up-right.png','positive'],
+    [4,'feedback-negative','thumbs-down-right.png','negative']
+  ]) {
+    assert.ok(mime.includes('Content-ID: <'+cid+'>'));
+    assert.ok(mime.includes('Content-Disposition: inline; filename="'+cid+'.png"'));
+    assert.deepEqual(delivered[index],fs.readFileSync('frontend/public/assets/brand/'+file));
+    assert.ok(delivered[1].toString().includes('src="cid:'+cid+'" width="32" height="32"'));
+    assert.ok(delivered[1].toString().includes('feedback='+rating));
+  }
+  assert.ok(!delivered[1].toString().includes('>Útil</a>'));
+  assert.ok(!delivered[1].toString().includes('>Mejorable</a>'));
   delivered=delivered.slice(0,2).map(value=>value.toString());
   assert.ok(delivered[1].includes('src="cid:bia-logo"'));
   assert.ok(delivered[1].includes(BRAND.email_corporate_heading));

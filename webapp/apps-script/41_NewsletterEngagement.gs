@@ -25,7 +25,7 @@ function _newsletterOptions_() {
   return [...audiences.values()].sort((a,b)=>a.name.localeCompare(b.name));
 }
 function _newsletterDeliveryRows_(){return _newsletterRows_(NPS_LENS.newsletterDeliverySheet,NEWSLETTER_DELIVERY_HEADERS);}
-function _newsletterDeliveryDTO_(row){return {id:String(row.id),subscriptionId:String(row.subscription_id),email:String(row.email),owner:String(row.owner_support_company),scopeKey:String(row.scope_key),period:String(row.period),subject:String(row.subject),language:String(row.language),mode:String(row.mode),variant:String(row.report_variant),at:_newsletterDate_(row.sent_at),status:String(row.status)};}
+function _newsletterDeliveryDTO_(row){return {id:String(row.id),subscriptionId:String(row.subscription_id),email:String(row.email),owner:String(row.owner_support_company),audienceKey:String(row.audience_key),scopeKey:String(row.scope_key),period:String(row.period),subject:String(row.subject),language:String(row.language),mode:String(row.mode),variant:String(row.report_variant),at:_newsletterDate_(row.sent_at),status:String(row.status)};}
 function _newsletterSubscriptionDTOs_(items,deliveries){
   const latest=new Map();deliveries.filter(row=>row.mode==='send').forEach(row=>latest.set(String(row.subscription_id),row));
   return items.map(({row,...item})=>({...item,ultimaEntrega:latest.has(item.id)&&latest.get(item.id).email===item.email?_newsletterDeliveryDTO_(latest.get(item.id)):null}));
@@ -46,7 +46,7 @@ function _saveNewsletterSubscription_(payload,viewer,admin){
   return _newsletterLocked_(()=>{
     const sheet=_sheet_(NPS_LENS.recipientsSheet),items=_newsletterRecipients_(),id=String(payload?.id||'');
     const existing=id?items.find(item=>item.id===id):items.find(item=>item.email===email&&item.audienceKey===audienceKey);
-    if(id&&(!existing||(!admin&&existing.email!==viewer.email)))throw new Error('Suscripción no disponible.');
+    if(id&&(!existing||(!admin&&(existing.email!==viewer.email||existing.audienceKey!==audienceKey))))throw new Error('Suscripción no disponible para esta geografía.');
     if(items.some(item=>item.email===email&&item.audienceKey===audienceKey&&item.id!==existing?.id))throw new Error('Ya existe una suscripción para este correo y geografía.');
     const now=new Date(),stableId=existing?.id||Utilities.getUuid(),active=payload?.active!==false;
     if(existing){const created=sheet.getRange(existing.row,5,1,2).getValues()[0];sheet.getRange(existing.row,1,1,NEWSLETTER_RECIPIENT_HEADERS.length).setValues([[audienceKey,geography.name,email,active,created[0],created[1],now,viewer.email,language,stableId]]);}
@@ -101,23 +101,23 @@ function getNewsletterAdoption(query,adminContext){const viewer=_viewer_();_asse
 function getNewsletterAccess(query,adminContext){const viewer=_viewer_();_assertAdminContext_(viewer,adminContext);const data=_newsletterAccessSelection_(query,false),groups=new Map();for(const row of data.selected){const delivery=data.editions.get(row.edition);if(!groups.has(row.edition))groups.set(row.edition,{edition:String(row.edition),email:String(row.email),subject:String(delivery.subject),period:String(delivery.period),owner:String(delivery.owner_support_company),at:_newsletterDate_(delivery.sent_at),accesses:0,reads:0,exports:0});const group=groups.get(row.edition);if(row.event==='acceso')group.accesses++;else if(row.event==='lectura')group.reads++;else if(row.event==='exportacion')group.exports++;}return [...groups.values()].sort((a,b)=>b.at.localeCompare(a.at)).slice(0,1000);}
 function getNewsletterDeliveryLog(adminContext){const viewer=_viewer_();_assertAdminContext_(viewer,adminContext);return _newsletterDeliveryRows_().slice(-1000).reverse().map(_newsletterDeliveryDTO_);}
 
-// Port of News Radar newsletterVisualAsset_: configured PNGs and bounded cache chunks.
+// Original News Radar feedback artwork, bundled by scripts/prepare_brand.py.
+// Both PNGs are required: never silently replace the icons with visible text.
 function _newsletterFeedbackImages_(){
-  const images=new Map();let configured={};try{configured=JSON.parse(_property_('NEWSLETTER_VISUAL_ASSETS')||'{}');}catch(error){return images;}
+  const assets=BRAND.newsletter_feedback_images||{},images=new Map();
   for(const name of ['feedback-positive','feedback-negative']){
-    try{const fileId=String(configured[name]||'');if(!/^[\w-]{20,100}$/.test(fileId))continue;
-      const cache=CacheService.getScriptCache(),key=_cacheKey_('newsletter-visual-'+name+'-'+fileId),stored=cache.getAll([key+'-count',...Array.from({length:5},(_,i)=>key+'-'+i)]),chunks=Number(stored[key+'-count']||0);let data='';
-      if(chunks>0&&chunks<=5){const parts=Array.from({length:chunks},(_,i)=>stored[key+'-'+i]);if(parts.every(part=>typeof part==='string'&&part.length))data=parts.join('');}
-      if(!data){const blob=DriveApp.getFileById(fileId).getBlob();if(blob.getContentType()!=='image/png')continue;const bytes=blob.getBytes();if(!bytes.length||bytes.length>200000)continue;data=Utilities.base64Encode(bytes);const parts=data.match(/.{1,80000}/g)||[];if(parts.length<=5){const values={[key+'-count']:String(parts.length)};parts.forEach((part,i)=>values[key+'-'+i]=part);cache.putAll(values,21600);}}
-      images.set(name,data);
-    }catch(error){} // The original News Radar text fallback is used if PNG is unavailable.
-  }return images;
+    const data=assets[name];
+    if(typeof data!=='string'||!data.startsWith('iVBORw0KGgo'))throw new Error('Faltan los iconos corporativos de feedback. Actualiza 00_Brand.gs.');
+    images.set(name,data);
+  }
+  return images;
 }
 function _newsletterFooter_(editionLink,delivery,images){
+  if(!images?.has('feedback-positive')||!images.has('feedback-negative'))throw new Error('Faltan los iconos corporativos de feedback. Actualiza 00_Brand.gs.');
   const base=ScriptApp.getService().getUrl(),manage=base+'?view=subscriptions',unsubscribe=manage+(delivery.subscriptionId?'&unsubscribe='+encodeURIComponent(delivery.subscriptionId):''),e=_newsletterEscape_;
   // News Radar newsletter.css tokens resolved to inline CSS for email clients.
   const management='<p class="newsletter-meta newsletter-management" style="margin:24px 0"><a href="'+e(manage)+'">Gestiona tu suscripción</a> · <a href="'+e(unsubscribe)+'">Dar de baja</a></p>';
   const brand='<table role="presentation" class="newsletter-brand" width="100%" style="border-top:1px solid #e2e6ea;font-size:12px;margin-top:24px"><tr><td class="newsletter-brand-logo" style="width:80px;padding:24px 8px;vertical-align:middle;background-color:#fff"><img src="cid:bia-logo" width="80" alt="bIA · Banca Inteligente y Autónoma"></td><td class="newsletter-brand-cell" style="padding:24px 16px;line-height:24px;vertical-align:middle">Impulsado por<br><strong>Banca Inteligente y Autónoma</strong><br>BBVA · Banca de Empresas e Instituciones</td></tr></table>';
-  const feedback='<table role="presentation" class="newsletter-feedback" width="100%" style="margin-top:16px;background-color:#f7f8f8"><tr><td class="newsletter-feedback-cell" style="text-align:center;padding:16px;background-color:#f7f8f8"><p>¿Te ha resultado útil?</p><p>'+['positive','negative'].map(value=>{const name='feedback-'+value,alt=value==='positive'?'Útil':'Mejorable';return '<a class="newsletter-feedback-cta" aria-label="'+alt+'" href="'+e(editionLink+'&feedback='+value)+'" style="display:inline-block;min-width:64px;padding:16px;border:1px solid #e2e6ea;border-radius:8px;font-weight:700;line-height:24px;background-color:#fff;color:#001391;text-decoration:none">'+(images?.has(name)?'<img class="newsletter-feedback-icon" src="cid:'+name+'" width="32" height="32" alt="'+alt+'" style="display:inline-block;vertical-align:middle;max-width:32px;max-height:32px">':alt)+'</a>';}).join(' ')+'</p></td></tr></table>';
+  const feedback='<table role="presentation" class="newsletter-feedback" width="100%" style="margin-top:16px;background-color:#f7f8f8"><tr><td class="newsletter-feedback-cell" style="text-align:center;padding:16px;background-color:#f7f8f8"><p>¿Te ha resultado útil?</p><p>'+['positive','negative'].map(value=>{const name='feedback-'+value,alt=value==='positive'?'Útil':'Mejorable';return '<a class="newsletter-feedback-cta" aria-label="'+alt+'" href="'+e(editionLink+'&feedback='+value)+'" style="display:inline-block;min-width:64px;padding:16px;border:1px solid #e2e6ea;border-radius:8px;font-weight:700;line-height:24px;background-color:#fff;color:#001391;text-decoration:none"><img class="newsletter-feedback-icon" src="cid:'+name+'" width="32" height="32" alt="'+alt+'" style="display:inline-block;vertical-align:middle;max-width:32px;max-height:32px"></a>';}).join(' ')+'</p></td></tr></table>';
   return management+brand+feedback;
 }
