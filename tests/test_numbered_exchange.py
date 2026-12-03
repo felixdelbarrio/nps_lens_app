@@ -95,7 +95,18 @@ def test_all_numbered_files_survive_restart_and_import_out_of_order(numbered):
         restart()
         content = response(result["saved_paths"][index])
         status = receive(content)
-        assert receive(content) == status
+        retry = receive(content)
+        if kind == "helix":
+            initial_summary = status.pop("import_summary")
+            retry_summary = retry.pop("import_summary")
+            assert initial_summary["evaluations_saved"] > 0
+            assert retry_summary == {
+                "evaluations_saved": 0,
+                "categories_only": 0,
+                "stale": 0,
+                "unchanged": initial_summary["evaluations_saved"],
+            }
+        assert retry == status
     assert export()["saved_paths"] == []
     progress = status["progress"] if kind == "classifier" else status
     assert progress["received"] == 9 and progress["pending"] == 0

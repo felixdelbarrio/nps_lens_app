@@ -78,7 +78,7 @@ const BUSINESS_CATALOGS = SETTINGS_TABS.filter(tab => tab.id !== "telemetry");
 const SURVEY_OPTIONS = [{value:"canal",label:"Canal"},{value:"termico",label:"Térmico"}];
 const ANALYSIS_CHANNELS = {
   canal: [{value:"Todos",label:"Todos"},{value:"Web",label:"Web"},{value:"App",label:"Móvil"}],
-  termico: [{value:"Todos",label:"Todos"},{value:"Web",label:"Web"},{value:"App",label:"Móvil"},{value:"BBVA",label:"BBVA en general"},{value:"Otros Canales",label:"Otros Canales"}]
+  termico: [{value:"Todos",label:"Todos"},{value:"Web",label:"Web"},{value:"App",label:"Móvil"},{value:"BBVA",label:"BBVA"}]
 };
 // Canal is ingested in separate files; Térmico is a complete multi-channel file.
 const UPLOAD_CHANNELS = {

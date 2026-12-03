@@ -59,7 +59,11 @@ def migrate_survey_schema(db: sqlite3.Connection, assignments: Mapping[str, str]
         for table in CONTEXT_TABLES:
             if table not in tables:
                 continue
-            old = (owner,taxonomy_scope_key(owner,"unassigned")) if kind != "unassigned" else (owner,)
+            old: tuple[str, ...] = (
+                (str(owner), taxonomy_scope_key(owner, "unassigned"))
+                if kind != "unassigned"
+                else (str(owner),)
+            )
             if target in old:
                 old = tuple(x for x in old if x != target)
             for previous in old:
@@ -79,7 +83,12 @@ def migrate_survey_schema(db: sqlite3.Connection, assignments: Mapping[str, str]
                                 data["legacy_survey_type"] = kind
                             db.execute(f"UPDATE {table} SET payload=? WHERE rowid=?",(json.dumps(data,ensure_ascii=False),rowid))
                     db.execute(f"UPDATE {table} SET context=? WHERE context=?", (target,previous))
-    db.execute("INSERT OR IGNORE INTO nps_response_identity(owner,survey_type,base_key,business_key) SELECT service_origin,survey_type,business_key,business_key FROM records WHERE NOT EXISTS (SELECT 1 FROM nps_response_identity i WHERE i.business_key=records.business_key)")
+    db.execute(
+        "INSERT OR IGNORE INTO nps_response_identity(owner,survey_type,base_key,business_key) "
+        "SELECT service_origin,survey_type,business_key,business_key FROM records "
+        "WHERE NOT EXISTS (SELECT 1 FROM nps_response_identity i "
+        "WHERE i.business_key=records.business_key)"
+    )
     # A single approved historical channel catalog can seed the common catalog if
     # no common state exists. Keep the original scope and all of its artifacts.
     # Never promote a frozen or proposed-only catalog or decide between competing catalogs.

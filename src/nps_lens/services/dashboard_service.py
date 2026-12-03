@@ -84,10 +84,10 @@ from nps_lens.domain.helix_links import (
     resolve_helix_incident_url,
 )
 from nps_lens.domain.models import UploadContext
-from nps_lens.domain.survey_scope import canonical_channel, filter_channels, survey_label
 from nps_lens.domain.privacy import redact_operational_snippet, redact_public_payload
 from nps_lens.domain.publication_scope import build_publication_scope
 from nps_lens.domain.record_identity import analytical_response_ids
+from nps_lens.domain.survey_scope import analysis_channels, canonical_channel, filter_channels, survey_label
 from nps_lens.ingest.base import ValidationIssue
 from nps_lens.ingest.helix_dates import incident_occurrence_dates
 from nps_lens.ingest.helix_incidents import deduplicate_helix_incidents, read_helix_incidents_excel
@@ -686,9 +686,6 @@ class DashboardService:
                 "periods": sorted(
                     set(zip(dates.dt.strftime("%Y"), dates.dt.strftime("%m"), strict=False))
                 ),
-                "score_channels": self.taxonomy.resolve(context, frame)["Canal"]
-                .drop_duplicates()
-                .tolist(),
             }
 
         periods = cast(list[tuple[str, str]], profile["periods"])
@@ -706,7 +703,7 @@ class DashboardService:
         causal_default_year, causal_default_month = self._latest_common_period_values(
             periods, helix_periods
         )
-        score_channels = [POP_ALL, *cast(list[str], profile["score_channels"])]
+        score_channels = analysis_channels(context.survey_type)
         latest_upload = self.repository.list_uploads(limit=1, context=context)
         nps_rows = cast(int, profile["rows"])
         nps_columns = cast(int, profile["columns"])
@@ -2000,7 +1997,7 @@ class DashboardService:
             if kind == "comments":
                 artifact = self.taxonomy.classification_artifact(context, mode)
                 # The status is computed against current semantic fingerprint and exact text, including compatible archived assignments.
-                artifact_fingerprint = fingerprint
+                artifact_fingerprint: str | None = fingerprint
                 comment_date = artifact.get("created_at", "Fecha no disponible")
             else:
                 handler = HelixExchange(self.taxonomy, Path("."))
@@ -2827,8 +2824,10 @@ class DashboardService:
     def _available_score_channels(self, frame: pd.DataFrame) -> list[str]:
         if frame.empty or "Canal" not in frame.columns:
             return _DEFAULT_SCORE_CHANNELS.copy()
-        values = _unique_string_values(frame["Canal"].tolist())
-        return [POP_ALL] + values if values else _DEFAULT_SCORE_CHANNELS.copy()
+        # Legacy multi-channel snapshots only expose supported observed channels.
+        # Do not change raw channel labels or filter historical classification jobs.
+        values = {canonical_channel(value) for value in _unique_string_values(frame["Canal"].tolist())}
+        return [POP_ALL, *(channel for channel in analysis_channels("termico")[1:] if channel in values)]
 
     def _helix_dataset_status(self, context: UploadContext) -> dict[str, object]:
         stored = self.helix_store.get(self._helix_context(context))

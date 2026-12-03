@@ -6,14 +6,15 @@ import json
 from dataclasses import replace
 
 import pandas as pd
+import pytest
 from fastapi.testclient import TestClient
 
 from nps_lens.api.app import create_app
 from nps_lens.domain.models import UploadContext
 from nps_lens.domain.publication_scope import build_publication_scope
 from nps_lens.repositories.survey_migration import migrate_survey_schema
-from nps_lens.services.taxonomy_service import context_key
 from nps_lens.services.helix_exchange import HelixExchange
+from nps_lens.services.taxonomy_service import context_key
 from nps_lens.settings import Settings
 
 
@@ -36,7 +37,21 @@ def row(owner="Argentina", channel="Web", id="1", score=2, **extra):
 
 def upload(client, rows, country="BBVA Argentina", kind="canal", attested=False, channel=None):
     channel = channel or ("Todos" if kind == "termico" else "Web")
-    result=client.post("/api/uploads/nps",data={"service_origin":country,"survey_type":kind,"survey_channel":channel,"country_attested":str(attested).lower()},files={"file":("test.xlsx",workbook(rows),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
+    result = client.post(
+        "/api/uploads/nps",
+        data={
+            "service_origin": country,
+            "survey_type": kind,
+            "survey_channel": channel,
+            "country_attested": str(attested).lower(),
+        },
+        files={
+            "file": (
+                "test.xlsx", workbook(rows),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
     assert result.status_code==200,result.text
     return result.json()
 
@@ -59,7 +74,8 @@ def test_scope_ingestion_dedup_validation_and_replay(tmp_path,monkeypatch):
     assert any(issue["code"]=="company_mismatch" for issue in mixed["issues"])
     invalid=upload(client,[row(**{"Tipo de NPS":"Térmico"})])
     assert invalid["status"]=="failed"
-    missing=row(id="3");del missing["País"]
+    missing = row(id="3")
+    del missing["País"]
     assert upload(client,[missing])["status"]=="failed"
     assert upload(client,[missing],attested=True)["status"]=="completed"
     assert upload(client,[row(channel="App",id="2")],channel="App")["status"]=="completed"
@@ -68,7 +84,9 @@ def test_scope_ingestion_dedup_validation_and_replay(tmp_path,monkeypatch):
     taxonomy=client.app.state.dashboard_service.taxonomy
     assert len(taxonomy.source(canal))==3
     assert len(taxonomy.source(thermal))==1
-    state=taxonomy.state(canal);state["survey_test_marker"]=True;taxonomy.save_state(canal,state)
+    state = taxonomy.state(canal)
+    state["survey_test_marker"] = True
+    taxonomy.save_state(canal, state)
     assert "survey_test_marker" not in taxonomy.state(thermal)
     assert taxonomy.state(UploadContext(country,taxonomy_channel="Web"))["survey_test_marker"] is True
     params={"service_origin":country,"survey_type":"termico"}
@@ -129,6 +147,10 @@ def test_publication_identity_isolated_by_type_and_channel():
     scopes=[build_publication_scope(**base,survey_kind=kind,taxonomy_channel=channel) for kind,channel in [("canal","Todos"),("termico","Todos"),("canal","Web")]]
     assert len({scope["key"] for scope in scopes})==3
     assert len({scope["audience_key"] for scope in scopes})==1
+    with pytest.raises(ValueError, match="Canal de análisis no válido"):
+        build_publication_scope(**base, survey_kind="termico", taxonomy_channel="Otros Canales")
+    with pytest.raises(ValueError, match="Canal de análisis no válido"):
+        build_publication_scope(**base, survey_kind="canal", taxonomy_channel="BBVA")
 
 
 def test_webapp_publication_catalog_does_not_replace_other_survey_types():
@@ -141,9 +163,19 @@ def test_webapp_publication_catalog_does_not_replace_other_survey_types():
     script="function _surveyMetadata_"+metadata+"function _publicationByKey_"+selection+r"""
 const assert=require('node:assert/strict');
 const make=(scopeKey,ownerSupportCompany,survey_type,taxonomy_channel,generatedAt)=>({scopeKey,ownerSupportCompany,audienceKey:ownerSupportCompany,generatedAt,..._surveyMetadata_(ownerSupportCompany,{survey_type,taxonomy_channel})});
-const rows=[make('a','BBVA Argentina','canal','Todos','2026-01-01'),make('b','BBVA Argentina','canal','Todos','2026-02-01'),make('c','BBVA Argentina','termico','Todos','2026-03-01'),make('d','BBVA Argentina','canal','Web','2026-04-01'),make('e','BBVA México',undefined,undefined,'2026-05-01')];
+const rows=[
+  make('a','BBVA Argentina','canal','Todos','2026-01-01'),
+  make('b','BBVA Argentina','canal','Todos','2026-02-01'),
+  make('c','BBVA Argentina','termico','Todos','2026-03-01'),
+  make('d','BBVA Argentina','canal','Web','2026-04-01'),
+  make('e','BBVA México',undefined,undefined,'2026-05-01'),
+  make('retired','BBVA México','termico','Otros Canales','2026-06-01')
+];
 function _publicationRows_(){return rows;}
-assert.deepEqual(_latestPublications_().map(x=>x.scopeKey),['e','d','c','b']);
+assert.deepEqual(_latestPublications_().map(x=>x.scopeKey),['retired','e','d','c','b']);
+assert.deepEqual(_latestPublications_().filter(_selectablePublication_).map(x=>x.scopeKey),['e','d','c','b']);
+assert.equal(_entryPublication_('retired',true).taxonomyChannel,'Otros Canales');
+assert.equal(_entryPublication_('retired',false).scopeKey,'retired');
 assert.equal(_entryPublication_('a',false).scopeKey,'b');
 assert.equal(_entryPublication_('a',true).scopeKey,'a');
 assert.equal(_publicationByKey_('').scopeKey,'b');

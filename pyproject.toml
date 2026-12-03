@@ -95,7 +95,7 @@ ignore = [ "PLR0913", "PLR2004", "UP007",]
 "src/nps_lens/api/app.py" = ["B008"]
 
 [tool.pytest.ini_options]
-addopts = "-q --cov=src/nps_lens --cov-report=term-missing --cov-fail-under=80"
+addopts = "-q --cov=src/nps_lens --cov-config=pyproject.toml --cov-branch --cov-report=term-missing --cov-fail-under=80"
 testpaths = [ "tests",]
 [tool.coverage.run]
 branch = true

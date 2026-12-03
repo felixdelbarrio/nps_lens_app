@@ -104,6 +104,22 @@ linking = {available:true};
 assert.ok(!linkingView('situation').includes('Diagnóstico del cruce'));
 linking = {available:false};
 assert.ok(!linkingView('situation').includes('Diagnóstico del cruce'));
+// Thermal filters include only available supported channels, never retired Other.
+viewer.causalMethodLocked=false;
+publication.scope={key:'mx-all',owner_support_company:'BBVA México',survey_type:'termico',taxonomy_channel:'Todos'};
+scopeCatalog.push(...['Todos','Web','App','BBVA','Otros Canales'].map(channel=>({
+  scopeKey:'mx-'+channel,ownerSupportCompany:'BBVA México',surveyType:'termico',taxonomyChannel:channel
+})));
+const comments={controls:{channels:['Todos','Web','App','BBVA','Otros Canales'],groups:['Todos']}};
+state.section='nps-analysis';state.view='topics';state.scoreChannel='Todos';state.npsGroup='Todos';
+renderScreenFilters();
+const channelOptions=key=>filterConfig.fields.find(field=>field.key===key).options.map(option=>option.value);
+assert.deepEqual(channelOptions('taxonomy'),['Todos','Web','App','BBVA']);
+assert.deepEqual(channelOptions('channel'),['Todos','Web','App','BBVA']);
+publication.scope={...publication.scope,key:'mx-legacy',taxonomy_channel:'Otros Canales',analysis_channel:'Otros Canales'};
+state.scoreChannel='Otros Canales';renderScreenFilters();
+assert.equal(filterConfig.fields.find(field=>field.key==='taxonomy').fixed,true);
+assert.equal(filterConfig.values.taxonomy,'Otros Canales');
 """,
         ],
         check=True,

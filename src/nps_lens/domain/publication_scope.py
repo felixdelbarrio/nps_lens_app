@@ -5,7 +5,7 @@ import json
 from typing import Any
 
 from nps_lens.domain.causal_methods import get_causal_method_spec
-from nps_lens.domain.survey_scope import survey_type, survey_label
+from nps_lens.domain.survey_scope import publication_channel, survey_label, survey_type
 
 
 def build_publication_scope(
@@ -21,7 +21,7 @@ def build_publication_scope(
         "causal_method": str(causal_method).strip(),
         "edition_id": str(edition_id).strip(),
         "survey_type": survey_type(survey_kind),
-        "taxonomy_channel": str(taxonomy_channel).strip() or "Todos",
+        "taxonomy_channel": publication_channel(survey_kind, str(taxonomy_channel).strip() or "Todos"),
     }
     missing = [
         key

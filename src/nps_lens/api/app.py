@@ -33,8 +33,8 @@ from nps_lens.core.store import DatasetContext
 from nps_lens.core.telemetry import RequestTimer, TelemetryCollector
 from nps_lens.domain.column_aliases import ColumnAliasRegistry
 from nps_lens.domain.models import UploadContext
-from nps_lens.domain.survey_scope import deletion_channel, ingest_scope_channel, survey_type
 from nps_lens.domain.normalization import CATEGORICAL_DIMENSIONS, EquivalenceRegistry
+from nps_lens.domain.survey_scope import deletion_channel, ingest_scope_channel, survey_type
 from nps_lens.platform.downloads import persist_download
 from nps_lens.reports.taxonomy_excel import taxonomy_excel
 from nps_lens.repositories.sqlite_repository import SqliteNpsRepository

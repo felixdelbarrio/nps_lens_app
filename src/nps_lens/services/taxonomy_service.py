@@ -24,8 +24,8 @@ from nps_lens.analytics.taxonomy import (
     signature,
 )
 from nps_lens.domain.models import UploadContext
-from nps_lens.domain.survey_scope import canonical_channel, taxonomy_scope_key
 from nps_lens.domain.normalization import EquivalenceRegistry, semantic_series
+from nps_lens.domain.survey_scope import canonical_channel, taxonomy_scope_key
 from nps_lens.repositories.sqlite_repository import SqliteNpsRepository
 from nps_lens.services.classification_protocol import category_catalog, digest, taxonomy_fingerprint
 from nps_lens.services.taxonomy_discovery import TaxonomyResponse

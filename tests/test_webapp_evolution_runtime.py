@@ -60,7 +60,7 @@ const Gmail = {Users:{Messages:{send:message=>{
   delivered=delivered.slice(0,2).map(value=>value.toString());
   assert.ok(delivered[1].includes('src="cid:bia-logo"'));
   assert.ok(delivered[1].includes(BRAND.email_corporate_heading));
-  assert.ok(delivered[1].includes("México · Agosto"));
+  assert.ok(delivered[1].includes("México · NPS Térmico · Todos · Agosto"));
   assert.ok(delivered[1].includes(BRAND.email_hero_style));
   assert.ok(delivered[1].includes(BRAND.email_light_meta));
   assert.ok(delivered[1].includes(BRAND.email_dark_css));
@@ -89,7 +89,8 @@ const insight={brand:'BBVA',product:'NPS Lens',promise:'Escucha del cliente',per
     {label:'Atención',reason:'NPS 29,17',reason_color:'#42a64c'}
   ]};
 publicationRowsCache=[{scopeKey:'edition',slidesFileId:'full',ownerSupportCompany:'México',
-  year:'2026',month:'10',causalMethodLabel:'LLM',newsletterInsight:JSON.stringify(insight)}];
+  year:'2026',month:'10',causalMethodLabel:'LLM',newsletterInsight:JSON.stringify(insight),
+  ..._surveyMetadata_('México',insight)}];
 properties.set(_compactSlidesProperty_('edition'),'compact');
 const original=JSON.stringify(insight);
 for(const visible of [false,true,false]){
@@ -133,4 +134,5 @@ assert.equal(JSON.stringify(insight),original);
 assert.throws(()=>_newsletterHtml_({...insight,signals:[{label:"Tema",reason:"NPS -90"}]},"report","edition",true,"México"),/Regenera la publicación/);
 """
     )
-    subprocess.run(["node"], input=script, check=True, capture_output=True, text=True)
+    result = subprocess.run(["node"], input=script, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr

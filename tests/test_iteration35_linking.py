@@ -147,7 +147,7 @@ def test_llm_low_overlap_export_import_and_independent_scores(helix):
     assert len(core["links_df"]) == len(accepted)
 
 
-def test_source_does_not_satisfy_pending_discovered_and_export_is_diagnosed(helix):
+def test_source_does_not_satisfy_pending_discovered_and_export_is_diagnosed(helix, monkeypatch):
     handler, ctx, _, incidents, client = helix
     from nps_lens.services.taxonomy_exchange import TaxonomyExchange
 
@@ -162,6 +162,10 @@ def test_source_does_not_satisfy_pending_discovered_and_export_is_diagnosed(heli
     active = service._load_nps_df(ctx)
     assert active.attrs["classification_pending"]
     assert active.match_status.eq("non_matchable").all()
+    # Pending labels do not block scopes without temporally relevant incidents.
+    assert service.linking_dashboard(context=ctx)["diagnostics"]["evaluation_reason"] == "no_candidates"
+    monkeypatch.setattr(service, "_load_helix_df", lambda *a, **kw: incidents)
+    service.clear_caches()
     payload = service.linking_dashboard(context=ctx)
     assert payload["diagnostics"]["evaluation_state"] == "NOT_EVALUATED"
     assert payload["diagnostics"]["evaluation_reason"] == "classification_pending"

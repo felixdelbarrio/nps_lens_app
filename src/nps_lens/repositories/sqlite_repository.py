@@ -543,7 +543,10 @@ class SqliteNpsRepository:
         _connection: Optional[sqlite3.Connection] = None,
         _track_upload_events: bool = True,
     ) -> tuple[int, int, int]:
-        rows = frame.to_dict(orient="records")
+        rows = [
+            {str(key): value for key, value in row.items()}
+            for row in frame.to_dict(orient="records")
+        ]
         if not rows:
             return 0, 0, 0
 

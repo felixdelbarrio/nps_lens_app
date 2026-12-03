@@ -10,8 +10,14 @@ import pandas as pd
 from nps_lens import PIPELINE_VERSION
 from nps_lens.core.nps_math import classify_nps_scores, normalize_nps_scores
 from nps_lens.domain.column_aliases import ColumnAliasRegistry
-from nps_lens.domain.survey_scope import CHANNELS_BY_SURVEY, canonical_channel, normalized_label, survey_type, upload_channel
 from nps_lens.domain.record_identity import business_keys, hash_rows, resolve_response_identity
+from nps_lens.domain.survey_scope import (
+    CHANNELS_BY_SURVEY,
+    canonical_channel,
+    normalized_label,
+    survey_type,
+    upload_channel,
+)
 from nps_lens.ingest.base import IngestResult, ValidationIssue, require_columns
 from nps_lens.ingest.features import add_precomputed_features
 
@@ -281,13 +287,31 @@ def read_nps_thermal_excel(
             if country_attested:
                 issues.append(ValidationIssue(level="WARN", code="country_attested", message="El fichero no contiene país: se registra la confirmación expresa del operador."))
             else:
-                issues.append(ValidationIssue(level="ERROR", code="missing_company_evidence", message="El fichero no identifica el país. Añade Service Origin, Owner Support Company, País o Country, o confirma expresamente el país de origen."))
+                issues.append(
+                    ValidationIssue(
+                        level="ERROR",
+                        code="missing_company_evidence",
+                        message=(
+                            "El fichero no identifica el país. Añade Service Origin, "
+                            "Owner Support Company, País o Country, o confirma expresamente "
+                            "el país de origen."
+                        ),
+                    )
+                )
         else:
             expected = normalized_label(str(service_origin)).removeprefix("bbva ")
             for column in company_columns:
                 actual = df[column].fillna("").astype(str).map(lambda value: normalized_label(value).removeprefix("bbva "))
                 if not actual.eq(expected).all():
-                    issues.append(ValidationIssue(level="ERROR", code="company_mismatch", message="El fichero contiene filas sin país o de un país distinto al seleccionado.", column=str(column), details={"mismatched_rows":int((~actual.eq(expected)).sum())}))
+                    issues.append(
+                        ValidationIssue(
+                            level="ERROR",
+                            code="company_mismatch",
+                            message="El fichero contiene filas sin país o de un país distinto al seleccionado.",
+                            column=str(column),
+                            details={"mismatched_rows": int((~actual.eq(expected)).sum())},
+                        )
+                    )
             if not any(issue.level == "ERROR" for issue in issues):
                 df["service_origin"] = str(service_origin)
         for column in df.columns:
@@ -321,10 +345,26 @@ def read_nps_thermal_excel(
         declared = upload_channel(survey_kind, survey_channel)
         actual = work["Canal"].fillna("").astype(str).map(canonical_channel)
         if declared == "Todos":
-            # Todos describes the upload, never an individual response. Each row
-            # must identify an allowed channel; do not infer missing channels.
+            # A thermal file represents the complete sample, including responses
+            # without a declared channel. Keep those responses in Todos only.
+            missing_channel = actual.eq("")
             mismatch = ~actual.isin(CHANNELS_BY_SURVEY[survey_type(survey_kind)])
-            message = "Para cargar Todos, cada fila debe identificar un canal válido para el tipo de NPS."
+            if survey_kind == "termico":
+                mismatch &= ~missing_channel
+                if bool(missing_channel.any()):
+                    issues.append(
+                        ValidationIssue(
+                            level="WARN",
+                            code="thermal_channel_missing",
+                            message=(
+                                "Hay respuestas térmicas sin canal informado. "
+                                "Se conservan en Todos sin asignarles un canal."
+                            ),
+                            column="Canal",
+                            details={"rows": int(missing_channel.sum())},
+                        )
+                    )
+            message = "El fichero contiene un canal no válido para el tipo de NPS."
         else:
             mismatch = actual.ne("") & actual.ne(declared)
             message = "El fichero contiene un canal distinto al seleccionado."

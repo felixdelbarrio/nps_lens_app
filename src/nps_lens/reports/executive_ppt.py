@@ -47,8 +47,8 @@ from nps_lens.design.tokens import (
 from nps_lens.domain.analysis_labels import TOPIC_METRIC_CAPTION, negative_gap_headline
 from nps_lens.domain.causal_methods import get_causal_method_spec
 from nps_lens.domain.privacy import redact_operational_snippet, redact_public_payload
-from nps_lens.domain.topic_labels import topic_paths
 from nps_lens.domain.survey_scope import survey_label
+from nps_lens.domain.topic_labels import topic_paths
 from nps_lens.platform.resources import resource_root
 from nps_lens.reports.chart_renderer import render_png
 from nps_lens.reports.coherence import (

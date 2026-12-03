@@ -63,6 +63,8 @@ def test_api_uploads_and_returns_accumulative_summary(tmp_path: Path) -> None:
             "/api/uploads/nps",
             data={
                 "service_origin": "BBVA México",
+                "survey_type": "termico",
+                "country_attested": "true",
                 "service_origin_n1": "Senda",
                 "service_origin_n2": "",
             },
@@ -80,8 +82,8 @@ def test_api_uploads_and_returns_accumulative_summary(tmp_path: Path) -> None:
     assert payload["status"] == "completed"
     assert any(issue["code"] == "extra_columns_detected" for issue in payload["issues"])
 
-    summary = client.get("/api/summary").json()
-    uploads = client.get("/api/uploads").json()
+    summary = client.get("/api/summary", params={"survey_type": "termico"}).json()
+    uploads = client.get("/api/uploads", params={"survey_type": "termico"}).json()
 
     assert summary["total_records"] == payload["inserted_rows"] + payload["updated_rows"]
     assert uploads[0]["upload_id"] == payload["upload_id"]
@@ -97,6 +99,8 @@ def test_api_replaces_a_duplicate_upload_on_explicit_request(tmp_path: Path) -> 
                 "/api/uploads/nps",
                 data={
                     "service_origin": "BBVA México",
+                    "survey_type": "termico",
+                    "country_attested": "true",
                     "service_origin_n1": "Senda",
                     "service_origin_n2": "",
                 },
@@ -105,13 +109,13 @@ def test_api_replaces_a_duplicate_upload_on_explicit_request(tmp_path: Path) -> 
         assert response.status_code == 200
         upload_ids.append(response.json()["upload_id"])
 
-    before = client.get("/api/summary").json()["total_records"]
+    before = client.get("/api/summary", params={"survey_type": "termico"}).json()["total_records"]
     response = client.post(f"/api/uploads/nps/{upload_ids[1]}/replace")
 
     assert response.status_code == 200
     assert response.json()["status"] == "completed"
-    assert client.get("/api/summary").json()["total_records"] == before
-    uploads = {upload["upload_id"]: upload for upload in client.get("/api/uploads").json()}
+    assert client.get("/api/summary", params={"survey_type": "termico"}).json()["total_records"] == before
+    uploads = {upload["upload_id"]: upload for upload in client.get("/api/uploads", params={"survey_type": "termico"}).json()}
     assert uploads[upload_ids[0]]["status"] == "replaced"
 
 
@@ -149,7 +153,7 @@ def test_api_returns_clear_failure_for_missing_critical_columns(tmp_path: Path) 
     assert any(issue["code"] == "missing_required_column" for issue in payload["issues"])
 
 
-def test_api_deletes_one_nps_ingestion_and_all_owner_data(tmp_path: Path) -> None:
+def test_api_deletes_one_nps_ingestion_and_blocks_global_owner_deletion(tmp_path: Path) -> None:
     client = TestClient(create_app(_settings(tmp_path)))
     source = tmp_path / "nps.xlsx"
     pd.DataFrame(
@@ -164,9 +168,15 @@ def test_api_deletes_one_nps_ingestion_and_all_owner_data(tmp_path: Path) -> Non
     with source.open("rb") as handle:
         upload = client.post(
             "/api/uploads/nps",
-            data={"service_origin": "BBVA México"},
+            data={
+                "service_origin": "BBVA México",
+                "country_attested": "true",
+                "survey_type": "canal",
+                "survey_channel": "App",
+            },
             files={"file": (source.name, handle, "application/vnd.ms-excel")},
         ).json()
+    assert upload["status"] == "completed"
     assert (
         client.get("/api/summary", params={"service_origin": "BBVA México"}).json()["total_records"]
         == 1
@@ -180,8 +190,18 @@ def test_api_deletes_one_nps_ingestion_and_all_owner_data(tmp_path: Path) -> Non
     assert deleted.json()["removed_records"] == 1
 
     cleared = client.delete("/api/data", params={"service_origin": "BBVA México"})
-    assert cleared.status_code == 200
-    assert cleared.json()["owner_support_company"] == "BBVA México"
+    assert cleared.status_code == 409
+    scoped = client.delete(
+        "/api/data/nps",
+        params={
+            "service_origin": "BBVA México",
+            "survey_type": "canal",
+            "channel": "App",
+            "expected_uploads": 0,
+        },
+    )
+    assert scoped.status_code == 200
+    assert scoped.json()["removed_records"] == 0
 
 
 def test_api_deletes_a_specific_incident_ingestion(tmp_path: Path) -> None:

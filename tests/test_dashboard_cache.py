@@ -126,6 +126,7 @@ def test_empty_linking_dashboard_exposes_scope_funnel(tmp_path: Path, monkeypatc
         }
     )
     nps.attrs["classification_signature"] = "source-test"
+    nps.attrs["taxonomy_mode"] = "SOURCE"
     monkeypatch.setattr(service, "_load_nps_df", lambda _: nps)
     monkeypatch.setattr(
         service,

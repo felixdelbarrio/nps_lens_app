@@ -37,6 +37,12 @@ function _surveyMetadata_(owner, raw) {
 function _surveyLabel_(type) {return {canal:'Canal',termico:'Térmico',unassigned:'Sin asignar'}[type]||'Sin asignar';}
 function _populationKey_(item) {return JSON.stringify([item.audienceKey,item.surveyType,item.taxonomyChannel.toLowerCase()]);}
 
+// Retired channels remain available by immutable edition key and in admin history.
+function _selectablePublication_(item) {
+  const channel=String(item.taxonomyChannel||'Todos').toLowerCase();
+  return ['todos','web','app'].includes(channel) || (channel==='bbva' && item.surveyType!=='canal');
+}
+
 function _publicationRows_() {
   if (publicationRowsCache) return publicationRowsCache;
   const cacheKey = _cacheKey_('publications-survey-v1');
@@ -63,7 +69,7 @@ function _publicationByKey_(scopeKey) {
   const rows = _publicationRows_();
   if (!rows.length) return null;
   if (key) return rows.find(item => item.scopeKey === key) || null;
-  const latest=_latestPublications_();
+  const latest=_latestPublications_().filter(_selectablePublication_);
   return latest.find(item=>item.surveyType==='canal'&&item.taxonomyChannel==='Todos') || latest.find(item=>item.surveyType==='canal') || latest[0] || null;
 }
 
@@ -237,7 +243,7 @@ function _publicationFolder_() {
 
 function _publicationCatalog_(latestOnly) {
   const showEvolutionNps = _evolutionNpsVisible_();
-  return (latestOnly ? _latestPublications_() : _publicationRows_()).map(item => ({
+  return (latestOnly ? _latestPublications_().filter(_selectablePublication_) : _publicationRows_()).map(item => ({
     scopeKey:item.scopeKey,audienceKey:item.audienceKey,label:[item.ownerSupportCompany,_surveyLabel_(item.surveyType),item.taxonomyChannel,item.year,item.month,item.causalMethodLabel].join(' · '),
     ownerSupportCompany:item.ownerSupportCompany,surveyType:item.surveyType,taxonomyChannel:item.taxonomyChannel,year:item.year,month:item.month,causalMethod:item.causalMethod,
     causalMethodLabel:item.causalMethodLabel,generatedAt:item.generatedAt,presentationUrl:_reportUrl_(item.scopeKey,showEvolutionNps)

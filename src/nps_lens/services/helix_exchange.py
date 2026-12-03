@@ -31,8 +31,8 @@ from nps_lens.analytics.nps_helix_link import (
 )
 from nps_lens.analytics.taxonomy import MODES
 from nps_lens.domain.models import UploadContext
-from nps_lens.domain.survey_scope import canonical_channel, filter_channels
 from nps_lens.domain.record_identity import analytical_response_ids
+from nps_lens.domain.survey_scope import canonical_channel, filter_channels
 from nps_lens.ingest.helix_dates import incident_occurrence_dates
 from nps_lens.ingest.helix_incidents import deduplicate_helix_incidents
 from nps_lens.services.analysis_horizon import analysis_horizon, eligible_helix

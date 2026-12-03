@@ -178,7 +178,7 @@ def test_funnel_accounts_for_each_population():
             "evidence_pairs",
         ]
     ] == [4, 3, 2, 5, 4, 3, 2, 1, 2, 2]
-    assert result["exclusions"] == dict.fromkeys(
+    assert result["exclusions"] == {**dict.fromkeys(
         [
             "nps_outside_focus",
             "non_matchable",
@@ -188,7 +188,7 @@ def test_funnel_accounts_for_each_population():
             "helix_without_evidence",
         ],
         1,
-    )
+    ), "helix_without_temporal_pair": 0}
     assert result["scope_found_n2"] == ["App", "Web"]
     assert result["matchable_coverage_pct"] == 100
 

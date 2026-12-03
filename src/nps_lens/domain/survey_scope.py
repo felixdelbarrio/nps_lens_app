@@ -1,4 +1,5 @@
 """Canonical survey population and independent taxonomy scope."""
+
 from __future__ import annotations
 
 import unicodedata
@@ -12,7 +13,9 @@ DEFAULT_SURVEY_TYPE: SurveyType = "canal"
 
 
 def normalized_label(value: str) -> str:
-    return " ".join(unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode().casefold().split())
+    return " ".join(
+        unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode().casefold().split()
+    )
 
 
 def survey_type(value: str) -> SurveyType:
@@ -24,7 +27,10 @@ def survey_type(value: str) -> SurveyType:
 
 def taxonomy_scope_key(owner: str, kind: str, channel: str = "Todos") -> str:
     # The historic owner key is migrated explicitly, never used as a fallback.
-    return f"{owner}:survey:{kind}" + (f":channel:{channel.strip().casefold()}" if channel.strip().casefold() not in {"", "todos"} else "")
+    normalized = channel.strip().casefold()
+    return f"{owner}:survey:{kind}" + (
+        f":channel:{normalized}" if normalized not in {"", "todos"} else ""
+    )
 
 
 def survey_label(kind: str) -> str:
@@ -32,25 +38,65 @@ def survey_label(kind: str) -> str:
 
 
 # Keep App as the existing wire/data value; the UI presents it as Móvil.
-CHANNELS_BY_SURVEY = {"canal": ("Web", "App"), "termico": ("BBVA", "Web", "App", "Otros Canales")}
-_CHANNEL_ALIASES = {
-    "web": "Web", "app": "App", "movil": "App", "mobile": "App",
-    "banca movil": "App", "bbva movil": "App", "app movil": "App",
-    "app bbva": "App", "bbva app": "App", "banca web": "Web", "bbva web": "Web", "bbva": "BBVA",
-    "bbva en general": "BBVA", "general": "BBVA",
-    "otros": "Otros Canales", "otros canales": "Otros Canales",
-    "todos": "Todos", "all": "Todos",
+# Analysis choices and source values are different contracts: thermal surveys
+# retain historical Other rows, but those rows are only presented within Todos.
+_ANALYSIS_CHANNELS = {
+    "canal": ("Todos", "Web", "App"),
+    "termico": ("Todos", "Web", "App", "BBVA"),
 }
+CHANNELS_BY_SURVEY = {
+    "canal": _ANALYSIS_CHANNELS["canal"][1:],
+    "termico": (*_ANALYSIS_CHANNELS["termico"][1:], "Otros Canales"),
+}
+
+
+def analysis_channels(kind: str) -> list[str]:
+    return list(_ANALYSIS_CHANNELS[survey_type(kind)])
+
+
+def publication_channel(kind: str, value: str) -> str:
+    """New editions must use an active analysis choice, never relabel old data."""
+    channel = canonical_channel(value)
+    if channel not in analysis_channels(kind):
+        raise ValueError(
+            "Canal de análisis no válido para publicar: selecciona un canal disponible o Todos."
+        )
+    return channel
+
+
+_CHANNEL_ALIASES = {
+    "web": "Web",
+    "app": "App",
+    "movil": "App",
+    "mobile": "App",
+    "banca movil": "App",
+    "bbva movil": "App",
+    "app movil": "App",
+    "app bbva": "App",
+    "bbva app": "App",
+    "banca web": "Web",
+    "bbva web": "Web",
+    "bbva": "BBVA",
+    "bbva en general": "BBVA",
+    "general": "BBVA",
+    "otros": "Otros Canales",
+    "otros canales": "Otros Canales",
+    "todos": "Todos",
+    "all": "Todos",
+}
+
 
 def canonical_channel(value: str) -> str:
     label = str(value or "").strip()
     return _CHANNEL_ALIASES.get(normalized_label(label), label)
+
 
 def upload_channel(kind: str, value: str) -> str:
     channel = canonical_channel(value)
     if channel not in ("Todos", *CHANNELS_BY_SURVEY[survey_type(kind)]):
         raise ValueError("El canal seleccionado no es válido para este tipo de NPS.")
     return channel
+
 
 def ingest_scope_channel(kind: str, value: str = "") -> str:
     """Canal imports are single-channel; thermal imports retain the whole file."""
@@ -78,4 +124,6 @@ def filter_channels(frame: pd.DataFrame, channel: str | None) -> pd.DataFrame:
         return frame
     if "Canal" not in frame:
         return frame.iloc[:0]
-    return frame.loc[frame["Canal"].fillna("").astype(str).map(canonical_channel).str.casefold().eq(selected.casefold())]
+    return frame.loc[
+        frame["Canal"].fillna("").astype(str).map(canonical_channel).str.casefold().eq(selected.casefold())
+    ]

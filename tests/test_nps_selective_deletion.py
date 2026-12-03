@@ -80,8 +80,23 @@ def test_thermal_full_load_and_four_analysis_channels(tmp_path, monkeypatch):
     assert result["status"] == "completed", result
     assert result["load_channel"] == "Todos"
     assert len(frame(client, MX, "termico")) == 4
-    for channel in ["BBVA", "Web", "App", "Otros Canales"]:
+    for channel in ["BBVA", "Web", "App"]:
         assert len(frame(client, MX, "termico", channel)) == 1
+    # The historical source channel is retained, but is no longer a selectable filter.
+    assert frame(client, MX, "termico", "Otros Canales").ID.tolist() == ["3"]
+    thermal_params = {"service_origin": MX, "survey_type": "termico"}
+    thermal_options = client.get("/api/dashboard/context", params=thermal_params).json()
+    assert thermal_options["score_channels"] == ["Todos", "Web", "App", "BBVA"]
+    canal_options = client.get(
+        "/api/dashboard/context", params={**thermal_params, "survey_type": "canal"}
+    ).json()
+    assert canal_options["score_channels"] == ["Todos", "Web", "App"]
+    service = client.app.state.dashboard_service
+    context = UploadContext(MX, survey_type="termico")
+    history, _ = service._comment_analysis_frame(context)
+    assert set(service.comments_scope(history, score_channel="Todos", nps_group="Todos").ID) == set("0123")
+    assert service.comments_scope(history, score_channel="BBVA", nps_group="Todos").ID.tolist() == ["0"]
+    assert service._available_score_channels(history) == ["Todos", "Web", "App", "BBVA"]
     response = client.get("/api/data/nps", params=params(owner=MX, kind="termico", channel="Web"))
     assert response.status_code == 422
     for kind, channel in (("canal", "Todos"), ("termico", "Web")):
@@ -90,6 +105,29 @@ def test_thermal_full_load_and_four_analysis_channels(tmp_path, monkeypatch):
     assert delete(client, owner=MX, kind="termico", upload_id=result["upload_id"])["removed_records"] == 4
     assert frame(client, MX, "termico").empty
 
+
+
+def test_thermal_missing_channel_remains_in_complete_population(tmp_path, monkeypatch):
+    client = client_for(tmp_path, monkeypatch)
+    rows = [
+        row("Mexico", channel="Web", id="web"),
+        row("Mexico", channel="", id="unknown"),
+        row("Mexico", channel="Otros", id="other"),
+    ]
+    result = upload(client, rows, country=MX, kind="termico")
+    assert result["status"] == "completed", result
+    assert any(issue["code"] == "thermal_channel_missing" for issue in result["issues"])
+    assert set(frame(client, MX, "termico").ID) == {"web", "unknown", "other"}
+    assert frame(client, MX, "termico", "Web").ID.tolist() == ["web"]
+    assert frame(client, MX, "termico", "Otros Canales").ID.tolist() == ["other"]
+    assert frame(client, MX, "termico", "App").empty
+    assert frame(client, MX, "termico", "BBVA").empty
+    invalid = upload(
+        client, [row("Mexico", channel="No reconocido", id="bad")], country=MX, kind="termico"
+    )
+    assert invalid["status"] == "failed"
+    assert any(issue["code"] == "survey_channel_mismatch" for issue in invalid["issues"])
+    assert len(frame(client, MX, "termico")) == 3
 
 def test_deleting_one_load_retains_identical_response_without_replaying(tmp_path, monkeypatch):
     client = client_for(tmp_path, monkeypatch)
@@ -113,14 +151,14 @@ def test_restore_only_previous_changed_version(tmp_path, monkeypatch):
     previous = upload(client, [row(id="shared", score=2)])
     unrelated = upload(client, [row(id="unrelated", score=9)])
     later = upload(client, [row(id="shared", score=8), row(id="new")])
-    keys_before = dict(zip(frame(client).ID, frame(client)._business_key))
+    keys_before = dict(zip(frame(client).ID, frame(client)._business_key, strict=True))
     source(tmp_path, unrelated).unlink()
     result = delete(client, channel="Web", upload_id=later["upload_id"])
     assert result["restored_records"] == 1
     assert result["removed_records"] == 1
     actual = frame(client)
-    assert dict(zip(actual.ID, actual.NPS)) == {"shared": 2.0, "unrelated": 9.0}
-    assert dict(zip(actual.ID, actual._business_key)) == {k:v for k,v in keys_before.items() if k != "new"}
+    assert dict(zip(actual.ID, actual.NPS, strict=True)) == {"shared": 2.0, "unrelated": 9.0}
+    assert dict(zip(actual.ID, actual._business_key, strict=True)) == {k:v for k,v in keys_before.items() if k != "new"}
     assert source(tmp_path, previous).exists()
 
 
@@ -145,6 +183,7 @@ def test_upgrade_infers_only_proven_historical_uploads(tmp_path, monkeypatch, ve
     mobile = upload(client, [row(channel="Móvil", id="app")], channel="App")
     unknown = upload(client, [row(id="unknown")])
     thermal = upload(client, [row("Mexico", channel="BBVA en general", id="thermal")], country=MX, kind="termico")
+    assert thermal["status"] == "completed"
     with repo._connect() as db:
         db.execute("UPDATE uploads SET survey_channel='' ")
         db.execute("UPDATE upload_records SET record_fingerprint='unverifiable' WHERE upload_id=?", (unknown["upload_id"],))

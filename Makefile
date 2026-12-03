@@ -234,7 +234,7 @@ typecheck:
 
 test:
 	@test -x "$(PYTEST)" || "$(MAKE)" python-dev
-	$(PYTEST) --override-ini addopts="" -q --cov=src/nps_lens --cov-report=term-missing --cov-fail-under=80
+	$(PYTEST) --override-ini addopts="" -q --cov=src/nps_lens --cov-config="$(CURDIR)/pyproject.toml" --cov-branch --cov-report=term-missing --cov-fail-under=80
 ci:
 	@test -x "$(PY)" && test -x "$(RUFF)" && test -x "$(BLACK)" || "$(MAKE)" python-dev
 	$(RUFF) check --no-fix .

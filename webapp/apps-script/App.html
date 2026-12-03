@@ -52,6 +52,10 @@
   const activeSurvey=()=>publication.scope?.survey_type||viewer.surveyType||'unassigned';
   const activeTaxonomy=()=>publication.scope?.taxonomy_channel||viewer.taxonomyChannel||'Todos';
   const sameTaxonomy=(left,right)=>String(left||'Todos').toLowerCase()===String(right||'Todos').toLowerCase();
+  const selectableChannel=(type,value)=>['todos','web','app'].includes(String(value).toLowerCase())||
+    (type!=='canal'&&String(value).toLowerCase()==='bbva');
+  const channelLabel=value=>String(value).toLowerCase()==='app'?'Móvil':String(value).toLowerCase()==='bbva'?'BBVA':value;
+  const legacyCommentChannels=()=>rows(comments.controls?.channels).filter(value=>selectableChannel(activeSurvey(),value));
   function populationEntries(){
     const current={scopeKey:publication.scope?.key||viewer.scopeKey,ownerSupportCompany:ownerOf(publication),surveyType:activeSurvey(),taxonomyChannel:activeTaxonomy()};
     return viewer.causalMethodLocked?[current]:[...scopeCatalog,...(scopeCatalog.some(item=>item.scopeKey===current.scopeKey)?[]:[current])].filter(item=>publishedOwner(item));
@@ -135,9 +139,13 @@
     comments=publication.screens?.comments||{};
     const defaults=comments.controls?.defaults||{};
     const initial={channel:defaults.channel||defaultView.score_channel,group:defaults.group||defaultView.nps_group,dimension:defaults.dimension||'Palanca'};
-    if(!initialCommentFilters)initialCommentFilters=initial;
     const keep=(value,options,fallback)=>preserveFilters&&rows(options).includes(value)?value:fallback;
-    state.scoreChannel=publication.scope?.analysis_channel||keep(state.scoreChannel,comments.controls?.channels,initial.channel);
+    const retiredEdition=!selectableChannel(activeSurvey(),activeTaxonomy());
+    const availableChannels=retiredEdition?rows(comments.controls?.channels):legacyCommentChannels();
+    const initialChannel=availableChannels.includes(initial.channel)?initial.channel:
+      (availableChannels.find(value=>sameTaxonomy(value,'Todos'))||availableChannels[0]||initial.channel);
+    if(!initialCommentFilters)initialCommentFilters={...initial,channel:initialChannel};
+    state.scoreChannel=publication.scope?.analysis_channel||keep(state.scoreChannel,availableChannels,initialChannel);
     state.npsGroup=keep(state.npsGroup,comments.controls?.groups,initial.group);
     state.gapDimension=keep(state.gapDimension,comments.controls?.dimensions,initial.dimension);
     linking=publication.screens?.linking||{};
@@ -212,22 +220,29 @@
     const fields=[fixedField('year','Año',values.year),fixedField('month','Mes',values.month)];
     values.survey=activeSurvey();values.taxonomy=activeTaxonomy();
     const editions=populationEntries();
-    const types=[...new Set(editions.map(item=>item.surveyType))];
-    const lensesByType=Object.fromEntries(types.map(type=>[type,[...new Set(editions.filter(item=>item.surveyType===type).map(item=>item.taxonomyChannel||'Todos'))].map(value=>({value,label:value==='App'?'Móvil':value==='BBVA'?'BBVA en general':value}))]));
+    const selectableEditions=editions.filter(item=>selectableChannel(item.surveyType,item.taxonomyChannel||'Todos'));
+    const types=[...new Set([...selectableEditions.map(item=>item.surveyType),values.survey])];
+    const lensesByType=Object.fromEntries(types.map(type=>[type,[...new Set(selectableEditions.filter(item=>item.surveyType===type).map(item=>item.taxonomyChannel||'Todos'))].map(value=>({value,label:channelLabel(value)}))]));
     const lenses=lensesByType[values.survey]||[];
-    fields.unshift(viewer.causalMethodLocked?fixedField('taxonomy','Canal de la edición',values.taxonomy):{key:'taxonomy',label:'Canal de la edición',options:lenses,optionsBy:lensesByType,dependsOn:'survey',always:true});
-    fields.unshift(viewer.causalMethodLocked?{key:'survey',label:'Tipo de NPS',fixed:true,always:true,options:[{value:values.survey,label:surveyLabel(values.survey)}]}:{key:'survey',label:'Tipo de NPS',options:types.map(value=>({value,label:surveyLabel(value)})),always:true});
+    const retiredEdition=!selectableChannel(values.survey,values.taxonomy);
+    const populationLocked=viewer.causalMethodLocked||retiredEdition;
+    fields.unshift(populationLocked?fixedField('taxonomy',retiredEdition?'Canal de la edición histórica':'Canal de la edición',values.taxonomy):{key:'taxonomy',label:'Canal de la edición',options:lenses,optionsBy:lensesByType,dependsOn:'survey',always:true});
+    fields.unshift(populationLocked?{key:'survey',label:'Tipo de NPS',fixed:true,always:true,options:[{value:values.survey,label:surveyLabel(values.survey)}]}:{key:'survey',label:'Tipo de NPS',options:types.map(value=>({value,label:surveyLabel(value)})),always:true});
     if(state.area==='insights'&&state.section==='nps-analysis'){
       const controls=comments.controls||{};
-      if(!scope.analysis_channel&&rows(controls.channels).length)fields.push({key:'channel',label:'Canal',options:filterOptions(controls.channels),clear:controls.channels.includes('Todos')?'Todos':undefined,always:true,testId:'comments-channel'});
+      if(!scope.analysis_channel&&rows(controls.channels).length){
+        const channels=legacyCommentChannels();
+        if(!retiredEdition&&channels.length)fields.push({key:'channel',label:'Canal',options:channels.map(value=>({value,label:channelLabel(value)})),clear:channels.includes('Todos')?'Todos':undefined,always:true,testId:'comments-channel'});
+        else fields.push(fixedField('channel','Canal de la edición histórica',values.channel));
+      }
       if(state.view!=='gaps'&&rows(controls.groups).length)fields.push({key:'group',label:'Grupo Score',options:filterOptions(controls.groups),clear:controls.groups.includes('Todos')?'Todos':undefined,always:true,testId:'comments-group'});
       if(state.view==='gaps'&&rows(controls.dimensions).length)fields.push({key:'dimension',label:'Dimensión',options:filterOptions(controls.dimensions),always:true,testId:'comments-dimension'});
     }else if(state.area==='insights'&&state.section==='linking'){
       values.channel=scope.analysis_channel||filters.causal_channel||'Web';if(!scope.analysis_channel)fields.push(fixedField('channel','Canal',values.channel));fields.push(fixedField('method','Método de agrupación',method));
     }
     disposeScreenFilters=window.NpsUI.mountFilters(root,{fields,values,initial:{...values,...(initialCommentFilters||{})},disabled:geographyLoading,commit(next){
-      if(!viewer.causalMethodLocked&&(next.survey!==values.survey||!sameTaxonomy(next.taxonomy,values.taxonomy))){
-        const candidates=editions.filter(item=>item.surveyType===next.survey&&sameTaxonomy(item.taxonomyChannel,next.taxonomy));
+      if(!populationLocked&&(next.survey!==values.survey||!sameTaxonomy(next.taxonomy,values.taxonomy))){
+        const candidates=selectableEditions.filter(item=>item.surveyType===next.survey&&sameTaxonomy(item.taxonomyChannel,next.taxonomy));
         const sameCountry=candidates.find(item=>publishedOwner(item)===ownerOf(publication));
         const entry=sameCountry||candidates[0];
         if(entry){void selectGeography(entry);return;}

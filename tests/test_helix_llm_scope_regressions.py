@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from test_helix_period_reuse import AUGUST, MODE, evaluate, v1_inputs
-from test_helix_period_reuse import period_exchange as period_exchange
+from test_helix_period_reuse import period_exchange as _period_exchange
 from test_iteration28_taxonomy_helix import helix_fixture as helix_fixture
 from test_iteration28_taxonomy_helix import helix_response
 from test_taxonomy_exchange import exchange_fixture as exchange_fixture
@@ -17,6 +17,9 @@ from nps_lens.analytics.linking_policy import pairable_comment_mask, pairable_in
 from nps_lens.ingest.helix_incidents import deduplicate_helix_incidents
 from nps_lens.reports.coherence import ReportCoherenceError
 from nps_lens.services.analysis_horizon import analysis_horizon
+
+
+period_exchange = _period_exchange
 
 
 def append_comment(frame, key, day, text, *, classified=False):
