@@ -20,6 +20,7 @@ class AnalysisHorizon:
     max_days_apart: int
     link_comment_start: date | None
     link_comment_end: date | None
+    link_windows: tuple[tuple[date, date], ...] = ()
 
     @property
     def helix_start(self) -> date | None:
@@ -31,9 +32,22 @@ class AnalysisHorizon:
 
     def mask(self, dates: Any, *, helix: bool = False) -> Any:
         dates = pd.to_datetime(dates, errors="coerce", utc=True).dt.date
-        start = self.helix_start if helix else self.comment_start
-        end = self.link_comment_end if helix else self.comment_end
+        if helix:
+            return self._link_mask(dates, lookback=self.max_days_apart)
+        start, end = self.comment_start, self.comment_end
         return dates.between(start, end) if start and end else dates.notna() & False
+
+    def _link_mask(self, dates: Any, *, lookback: int = 0) -> Any:
+        windows = self.link_windows
+        if not windows and self.link_comment_start and self.link_comment_end:
+            windows = ((self.link_comment_start, self.link_comment_end),)
+        mask = dates.notna() & False
+        for start, end in windows:
+            mask |= dates.between(start - timedelta(days=lookback), end)
+        return mask
+
+    def link_comment_mask(self, dates: Any) -> Any:
+        return self._link_mask(pd.to_datetime(dates, errors="coerce", utc=True).dt.date)
 
     def payload(self) -> dict[str, Any]:
         return {
@@ -48,6 +62,22 @@ class AnalysisHorizon:
                 self.link_comment_end.isoformat() if self.link_comment_end else None
             ),
             "max_days_apart": self.max_days_apart,
+            **(
+                {
+                    "link_windows": [
+                        {
+                            "comment_start": start.isoformat(),
+                            "comment_end": end.isoformat(),
+                            "helix_start": (
+                                start - timedelta(days=self.max_days_apart)
+                            ).isoformat(),
+                        }
+                        for start, end in self.link_windows
+                    ]
+                }
+                if self.link_windows
+                else {}
+            ),
         }
 
 
@@ -65,15 +95,20 @@ def analysis_horizon(frame: pd.DataFrame, **scope: Any) -> AnalysisHorizon:
     current, _ = default_windows(frame, pop_year=year, pop_month=month)
     if current is None:
         return AnalysisHorizon(None, None, days, None, None)
-    dates = pd.to_datetime(frame["Fecha"], errors="coerce").dropna().dt.date
+    dates = pd.to_datetime(frame["Fecha"], errors="coerce", utc=True).dropna().dt.date
     start, end, month_filter = population_date_window(year, month)
     selected = dates
     if start and end:
         selected = selected.loc[
             selected.between(date.fromisoformat(start), date.fromisoformat(end))
         ]
+    windows: tuple[tuple[date, date], ...] = ()
     if month_filter:
         selected = selected.loc[pd.to_datetime(selected).dt.month.eq(int(month_filter))]
+        windows = tuple(
+            (last.replace(day=1), last)
+            for last in selected.groupby(pd.to_datetime(selected).dt.year).max()
+        )
     return AnalysisHorizon(
         min(
             current.start,
@@ -82,8 +117,13 @@ def analysis_horizon(frame: pd.DataFrame, **scope: Any) -> AnalysisHorizon:
         ),
         max(current.end, selected.max() if len(selected) else current.end),
         days,
-        (date.fromisoformat(start) if start else selected.min()) if len(selected) else None,
+        (
+            (windows[0][0] if windows else date.fromisoformat(start) if start else selected.min())
+            if len(selected)
+            else None
+        ),
         selected.max() if len(selected) else None,
+        windows,
     )
 
 
@@ -96,14 +136,21 @@ def required_comments(frame: pd.DataFrame, **scope: Any) -> tuple[pd.DataFrame, 
 
 
 def eligible_helix(
-    incidents: pd.DataFrame, horizon: AnalysisHorizon, assignments: list[str]
+    incidents: pd.DataFrame,
+    horizon: AnalysisHorizon,
+    assignments: list[str],
+    *,
+    comments: pd.DataFrame | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Context-loaded incidents sharing the channel, temporal and quality linking policy."""
-    from nps_lens.analytics.nps_helix_link import annotate_incident_link_quality
+    from nps_lens.analytics.linking_policy import pairable_incident_mask
+    from nps_lens.analytics.nps_helix_link import annotate_incident_link_quality, nps_narrative_mask
     from nps_lens.domain.helix import SOURCE_SERVICE_N1, SOURCE_SERVICE_N2
     from nps_lens.domain.normalization import equivalence_key
     from nps_lens.ingest.helix_dates import incident_occurrence_dates
+    from nps_lens.ingest.helix_incidents import deduplicate_helix_incidents, incident_number_series
 
+    incidents = deduplicate_helix_incidents(incidents)
     keys = {equivalence_key(value) for value in assignments if equivalence_key(value)}
     if keys:
         n1 = incidents.get(SOURCE_SERVICE_N1, pd.Series("", index=incidents.index)).map(
@@ -115,9 +162,19 @@ def eligible_helix(
             .map(lambda value: any(equivalence_key(token) in keys for token in value.split(",")))
         )
         incidents = incidents.loc[n1.isin(keys) | n2]
-    window = annotate_incident_link_quality(
-        incidents.loc[horizon.mask(incident_occurrence_dates(incidents)[0], helix=True)]
-    )
+    occurrence = incident_occurrence_dates(incidents)[0]
+    envelope = horizon.mask(occurrence, helix=True)
+    period = envelope
+    if comments is not None:
+        dates = comments.get("Fecha", pd.Series(pd.NaT, index=comments.index))
+        period = envelope & pairable_incident_mask(
+            dates.loc[nps_narrative_mask(comments)], occurrence, horizon.max_days_apart
+        )
+    window = annotate_incident_link_quality(incidents.loc[period])
+    identified = incident_number_series(window).ne("")
+    window.loc[~identified, "Causal Match Eligible"] = False
+    window.loc[~identified, "Causal Exclusion Reason"] = "Identificador de incidencia ausente"
     eligible = window.loc[window["Causal Match Eligible"]]
     eligible.attrs["window_total"] = len(window)
+    eligible.attrs["without_temporal_pair"] = int(envelope.sum() - period.sum())
     return incidents, eligible

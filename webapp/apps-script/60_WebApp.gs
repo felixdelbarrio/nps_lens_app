@@ -5,6 +5,8 @@ function doGet(event) {
   viewer.causalMethodLocked = String(event && event.parameter && event.parameter.source || '') === 'newsletter';
   const publication = _entryPublication_(requestedScope, viewer.causalMethodLocked);
   viewer.scopeKey = publication ? publication.scopeKey : '';
+  viewer.surveyType=publication?.surveyType||'unassigned';
+  viewer.taxonomyChannel=publication?.taxonomyChannel||'Todos';
   viewer.evolutionNpsVisible = _evolutionNpsVisible_();
   viewer.reportUrl = publication ? _reportUrl_(publication.scopeKey,viewer.evolutionNpsVisible) : '';
   viewer.shellDeferred = Boolean(publication);

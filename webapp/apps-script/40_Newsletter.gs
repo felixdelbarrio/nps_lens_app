@@ -71,7 +71,7 @@ function _newsletterWorkspace_(publication) {
 function _newsletterSubject_(publication) {
   const monthNames = {'01':'Enero','02':'Febrero','03':'Marzo','04':'Abril','05':'Mayo','06':'Junio','07':'Julio','08':'Agosto','09':'Septiembre','10':'Octubre','11':'Noviembre','12':'Diciembre'};
   return BRAND.newsletter_prefix + ' NPS e incidencias relacionadas - ' + publication.ownerSupportCompany +
-    ' - ' + publication.year + ' ' + (monthNames[publication.month] || publication.month) + ' - ' + publication.causalMethodLabel;
+    ' - NPS ' + _surveyLabel_(publication.surveyType) + ' / ' + (publication.taxonomyChannel||'Todos') + ' - ' + publication.year + ' ' + (monthNames[publication.month] || publication.month) + ' - ' + publication.causalMethodLabel;
 }
 
 function saveNewsletterRecipient(payload, adminContext) {
@@ -117,7 +117,7 @@ function _newsletterEscape_(value) {
 function _publishedNewsletterInsight_(scopeKey) {
   const publication = _publicationByKey_(scopeKey);
   if (!publication || !publication.newsletterInsight) throw new Error('El ámbito no contiene el insight de newsletter. Vuelve a importarlo.');
-  try { return JSON.parse(publication.newsletterInsight); }
+  try { return {...JSON.parse(publication.newsletterInsight),survey_type:publication.surveyType,taxonomy_channel:publication.taxonomyChannel}; }
   catch (error) { throw new Error('El insight de newsletter no es válido. Vuelve a importar el ámbito.'); }
 }
 
@@ -140,7 +140,7 @@ function _newsletterHtml_(insight, reportUrl, scopeKey, showEvolutionNps, ownerS
   const reportButton = reportUrl ? '<a href="' + reportUrl + '" style="display:inline-block;background:#001391;color:#fff;padding:13px 18px;text-decoration:none;font-weight:bold">Ver análisis completo</a> ' : '';
   const mobileCss = '<style>' + BRAND.email_dark_css + 'body{margin:0!important;padding:0!important;width:100%!important;background:#F4F6F8}td,th,p,h1,h2,div,a{overflow-wrap:anywhere;word-break:normal}img{max-width:100%;height:auto}@media only screen and (max-width:600px){.email-shell-padding{padding:0!important}.email-card{width:100%!important;max-width:100%!important}.email-hero{padding:24px 20px!important}.email-body{padding:24px 18px!important}.email-title{font-size:34px!important;line-height:1.05!important}.email-headline{font-size:27px!important;line-height:1.12!important}.metric-table,.metric-table tbody,.metric-table tr,.quote-table,.quote-table tbody,.quote-table tr{display:block!important;width:100%!important;box-sizing:border-box!important}.metric-table,.quote-table{border-spacing:0 8px!important}.metric-cell,.quote-cell{display:block!important;width:auto!important;margin:0 0 8px!important}.email-actions a{display:block!important;margin:8px 0!important;text-align:center!important}.email-body>table{max-width:100%!important}}</style>';
   return '<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' + BRAND.email_light_meta + mobileCss + '</head><body class="nps-newsletter"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;background:#F4F6F8"><tr><td class="email-shell-padding" align="center" style="padding:24px 10px"><table class="email-card" role="presentation" width="680" cellspacing="0" cellpadding="0" style="width:100%;max-width:680px;background:#fff"><tr><td class="email-hero" bgcolor="' + BRAND.email_hero_color + '" style="' + BRAND.email_hero_style + 'padding:34px 38px">' + BRAND.email_hero_text_open + BRAND.email_corporate_heading + '<h1 class="email-title" style="font:700 42px Georgia,serif;margin:22px 0 5px">' + e(insight.product) + '</h1><div>' + e(insight.promise) + '</div>' + BRAND.email_hero_text_close + '</td></tr><tr><td class="email-body" style="padding:32px 38px">' +
-    '<small style="color:#004481;text-transform:uppercase">' + e(ownerSupportCompany) + ' · ' + e(insight.period) + '</small>' + headline + metrics +
+    '<small style="color:#004481;text-transform:uppercase">' + e(ownerSupportCompany) + ' · NPS ' + e(_surveyLabel_(insight.survey_type)) + ' · ' + e(insight.taxonomy_channel||'Todos') + ' · ' + e(insight.period) + '</small>' + headline + metrics +
     '<h2 style="font:700 26px Georgia,serif;color:#070E46;margin-top:30px">La voz del cliente</h2><table class="quote-table" role="presentation" width="100%" cellspacing="8"><tr>' + quotes + '</tr></table>' +
     '<h2 style="font:700 26px Georgia,serif;color:#070E46;margin-top:30px">' + e(insight.signals_title) + '</h2><p style="font-size:12px;line-height:1.5;color:#52627A">' + e(insight.signals_basis) + '</p><table role="presentation" width="100%">' + signals + '</table>' +
     '<p class="email-actions" style="margin-top:30px;padding-top:22px;border-top:1px solid #D3D8E0">' + reportButton + '<a href="' + webUrl + '" style="display:inline-block;background:#004481;color:#fff;padding:13px 18px;text-decoration:none;font-weight:bold">Explorar EDC NPS Lens</a></p>' + BRAND.email_signature + '</td></tr></table></td></tr></table></body></html>';
@@ -148,7 +148,7 @@ function _newsletterHtml_(insight, reportUrl, scopeKey, showEvolutionNps, ownerS
 
 function _newsletterPlain_(insight, reportUrl, scopeKey, showEvolutionNps, ownerSupportCompany) {
   const content = _newsletterContent_(insight, showEvolutionNps);
-  const lines = [insight.brand, insight.product, insight.promise, ownerSupportCompany + " · " + insight.period, '', BRAND.initiative_credit + ' ' + BRAND.initiative + ' · ' + BRAND.initiative_name];
+  const lines = [insight.brand, insight.product, insight.promise, ownerSupportCompany + " · NPS " + _surveyLabel_(insight.survey_type) + " · " + (insight.taxonomy_channel||"Todos") + " · " + insight.period, '', BRAND.initiative_credit + ' ' + BRAND.initiative + ' · ' + BRAND.initiative_name];
   if (content.headline) lines.push('', content.headline, content.lead);
   if ((content.scorecard || []).length) lines.push('', 'INDICADORES');
   (content.scorecard || []).forEach(item => lines.push(item.label + ': ' + item.value + (item.delta ? ' (' + item.delta + ')' : '')));

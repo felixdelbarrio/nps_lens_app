@@ -11,6 +11,9 @@ class UploadContext:
     service_origin: str
     service_origin_n1: str = ""
     service_origin_n2: str = ""
+    survey_type: str = "canal"
+    taxonomy_channel: str = "Todos"  # legacy snapshot/repository compatibility only
+    survey_channel: str = ""  # declared channel of this upload; empty for historical imports
 
 
 @dataclass(frozen=True)
@@ -31,6 +34,7 @@ class UploadAttempt:
     extra_columns: list[str] = field(default_factory=list)
     missing_optional_columns: list[str] = field(default_factory=list)
     issues: list[ValidationIssue] = field(default_factory=list)
+    sheet_name: str = ""
 
     @property
     def warning_count(self) -> int:

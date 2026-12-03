@@ -43,6 +43,8 @@ def _upload_nps_march(client: TestClient) -> dict[str, object]:
             "/api/uploads/nps",
             data={
                 "service_origin": "BBVA México",
+                "survey_type": "termico",
+                "country_attested": "true",
                 "service_origin_n1": "Senda",
                 "service_origin_n2": "",
             },
@@ -89,6 +91,8 @@ def _upload_nps_link_evidence(client: TestClient) -> None:
         "/api/uploads/nps",
         data={
             "service_origin": "BBVA México",
+            "survey_type": "termico",
+            "country_attested": "true",
             "service_origin_n1": "Senda",
             "service_origin_n2": "",
         },
@@ -111,6 +115,8 @@ def _upload_nps_jan_feb(client: TestClient) -> dict[str, object]:
             "/api/uploads/nps",
             data={
                 "service_origin": "BBVA México",
+                "survey_type": "termico",
+                "country_attested": "true",
                 "service_origin_n1": "Senda",
                 "service_origin_n2": "",
             },
@@ -232,6 +238,7 @@ def test_dashboard_context_nps_and_dataset_views_are_restored(tmp_path: Path) ->
         "/api/dashboard/context",
         params={
             "service_origin": "BBVA México",
+            "survey_type": "termico",
             "service_origin_n1": "Senda",
             "service_origin_n2": "",
         },
@@ -258,6 +265,7 @@ def test_dashboard_context_nps_and_dataset_views_are_restored(tmp_path: Path) ->
         "/api/dashboard/nps",
         params={
             "service_origin": "BBVA México",
+            "survey_type": "termico",
             "service_origin_n1": "Senda",
             "service_origin_n2": "",
             "pop_year": "2026",
@@ -313,6 +321,7 @@ def test_dashboard_context_nps_and_dataset_views_are_restored(tmp_path: Path) ->
     records = app.state.repository.load_records_df(
         UploadContext(
             service_origin="BBVA México",
+            survey_type="termico",
             service_origin_n1="Senda",
             service_origin_n2="",
         )
@@ -330,6 +339,7 @@ def test_dashboard_context_nps_and_dataset_views_are_restored(tmp_path: Path) ->
         "/api/dashboard/nps",
         params={
             "service_origin": "BBVA México",
+            "survey_type": "termico",
             "service_origin_n1": "Senda",
             "service_origin_n2": "",
             "pop_year": "2026",
@@ -347,6 +357,7 @@ def test_dashboard_context_nps_and_dataset_views_are_restored(tmp_path: Path) ->
         "/api/dashboard/data/nps",
         params={
             "service_origin": "BBVA México",
+            "survey_type": "termico",
             "service_origin_n1": "Senda",
             "service_origin_n2": "",
             "pop_year": "2026",
@@ -372,6 +383,7 @@ def test_channel_only_selects_gap_topics_and_never_changes_nps_calculations(
     _upload_nps_march(client)
     params = {
         "service_origin": "BBVA México",
+        "survey_type": "termico",
         "service_origin_n1": "Senda",
         "service_origin_n2": "",
         "pop_year": "2026",
@@ -388,7 +400,7 @@ def test_channel_only_selects_gap_topics_and_never_changes_nps_calculations(
         "/api/dashboard/nps",
         params={**params, "score_channel": "Todos"},
     ).json()
-    context = UploadContext("BBVA México", "Senda", "")
+    context = UploadContext("BBVA México", "Senda", "", survey_type="termico")
     records = app.state.dashboard_service._load_nps_df(context)
     current = app.state.dashboard_service._apply_population_filters(records, "2026", "03")
 
@@ -417,6 +429,7 @@ def test_generate_ppt_report_with_valid_nps_and_no_helix_omits_causal_section(
     report = service.generate_ppt_report(
         context=UploadContext(
             service_origin="BBVA México",
+            survey_type="termico",
             service_origin_n1="Senda",
             service_origin_n2="",
         ),
@@ -446,6 +459,7 @@ def test_generate_ppt_report_uses_helix_inside_causal_window_across_month_bounda
             "/api/uploads/helix",
             data={
                 "service_origin": "BBVA México",
+                "survey_type": "termico",
                 "service_origin_n1": "Senda",
                 "service_origin_n2": "",
             },
@@ -464,6 +478,7 @@ def test_generate_ppt_report_uses_helix_inside_causal_window_across_month_bounda
     report = service.generate_ppt_report(
         context=UploadContext(
             service_origin="BBVA México",
+            survey_type="termico",
             service_origin_n1="Senda",
             service_origin_n2="",
         ),
@@ -477,6 +492,7 @@ def test_generate_ppt_report_uses_helix_inside_causal_window_across_month_bounda
     assert report.slide_count > 6
     params = {
         "service_origin": "BBVA México",
+        "survey_type": "termico",
         "service_origin_n1": "Senda",
         "pop_year": "2026",
         "pop_month": "03",
@@ -501,6 +517,7 @@ def test_dashboard_supports_helix_upload_and_contextual_table(tmp_path: Path) ->
             "/api/uploads/helix",
             data={
                 "service_origin": "BBVA México",
+                "survey_type": "termico",
                 "service_origin_n1": "Senda",
                 "service_origin_n2": "",
             },
@@ -523,6 +540,7 @@ def test_dashboard_supports_helix_upload_and_contextual_table(tmp_path: Path) ->
         "/api/dashboard/context",
         params={
             "service_origin": "BBVA México",
+            "survey_type": "termico",
             "service_origin_n1": "Senda",
             "service_origin_n2": "",
         },
@@ -536,6 +554,7 @@ def test_dashboard_supports_helix_upload_and_contextual_table(tmp_path: Path) ->
         "/api/dashboard/data/helix",
         params={
             "service_origin": "BBVA México",
+            "survey_type": "termico",
             "service_origin_n1": "Senda",
             "service_origin_n2": "",
             "limit": 10,
@@ -565,6 +584,7 @@ def test_dashboard_supports_helix_upload_and_contextual_table(tmp_path: Path) ->
         "/api/dashboard/data/helix",
         params={
             "service_origin": "BBVA México",
+            "survey_type": "termico",
             "service_origin_n1": "Senda",
             "service_origin_n2": "",
             "pop_year": "2025",
@@ -581,6 +601,7 @@ def test_dashboard_supports_helix_upload_and_contextual_table(tmp_path: Path) ->
         "/api/dashboard/linking",
         params={
             "service_origin": "BBVA México",
+            "survey_type": "termico",
             "service_origin_n1": "Senda",
             "service_origin_n2": "",
             "pop_year": "2026",
@@ -653,6 +674,7 @@ def test_helix_reingestion_keeps_latest_operational_state(tmp_path: Path) -> Non
     client = TestClient(app)
     context = {
         "service_origin": "BBVA México",
+        "survey_type": "termico",
         "service_origin_n1": "Senda",
         "service_origin_n2": "",
     }
@@ -688,6 +710,7 @@ def test_dashboard_linking_endpoint_does_not_500_with_problematic_helix_dates(
             "/api/uploads/helix",
             data={
                 "service_origin": "BBVA México",
+                "survey_type": "termico",
                 "service_origin_n1": "Senda",
                 "service_origin_n2": "",
             },
@@ -707,6 +730,7 @@ def test_dashboard_linking_endpoint_does_not_500_with_problematic_helix_dates(
         "/api/dashboard/linking",
         params={
             "service_origin": "BBVA México",
+            "survey_type": "termico",
             "service_origin_n1": "Senda",
             "service_origin_n2": "",
             "pop_year": "2026",
@@ -734,6 +758,7 @@ def test_generate_ppt_report_does_not_silently_hide_failed_causal_analysis(
             "/api/uploads/helix",
             data={
                 "service_origin": "BBVA México",
+                "survey_type": "termico",
                 "service_origin_n1": "Senda",
                 "service_origin_n2": "",
             },
@@ -759,6 +784,7 @@ def test_generate_ppt_report_does_not_silently_hide_failed_causal_analysis(
         service.generate_ppt_report(
             context=UploadContext(
                 service_origin="BBVA México",
+                survey_type="termico",
                 service_origin_n1="Senda",
                 service_origin_n2="",
             ),
@@ -815,6 +841,7 @@ def test_dashboard_report_endpoint_returns_a_valid_powerpoint(tmp_path: Path) ->
             "/api/uploads/helix",
             data={
                 "service_origin": "BBVA México",
+                "survey_type": "termico",
                 "service_origin_n1": "Senda",
                 "service_origin_n2": "",
             },
@@ -833,6 +860,7 @@ def test_dashboard_report_endpoint_returns_a_valid_powerpoint(tmp_path: Path) ->
         "/api/dashboard/report/pptx",
         params={
             "service_origin": "BBVA México",
+            "survey_type": "termico",
             "service_origin_n1": "Senda",
             "service_origin_n2": "",
             "pop_year": "2026",
@@ -944,7 +972,7 @@ def test_publication_embeds_the_executive_report_with_causal_slides(
     monkeypatch.setattr(service, "generate_ppt_report", _executive_report)
 
     artifact = service.generate_publication(
-        context=UploadContext("BBVA México", "Senda", ""),
+        context=UploadContext("BBVA México", "Senda", "", survey_type="termico"),
         pop_year="2026",
         pop_month="03",
         nps_group="Promotores",
@@ -977,7 +1005,7 @@ def test_publication_embeds_the_executive_report_with_causal_slides(
             "group": "Detractores",
             "dimension": "Palanca",
         }
-        assert set(publication["screens"]["comments"]["gaps"]["Web"]) == {
+        assert set(publication["screens"]["comments"]["gaps"]["Todos"]) == {
             "Palanca",
             "Subpalanca",
         }
@@ -1006,6 +1034,7 @@ def test_dashboard_report_endpoint_respects_selected_period_and_baseline_history
             "/api/uploads/helix",
             data={
                 "service_origin": "BBVA México",
+                "survey_type": "termico",
                 "service_origin_n1": "Senda",
                 "service_origin_n2": "",
             },
@@ -1024,6 +1053,7 @@ def test_dashboard_report_endpoint_respects_selected_period_and_baseline_history
         "/api/dashboard/report/pptx",
         params={
             "service_origin": "BBVA México",
+            "survey_type": "termico",
             "service_origin_n1": "Senda",
             "service_origin_n2": "",
             "pop_year": "2026",
@@ -1072,6 +1102,7 @@ def test_dashboard_report_endpoint_respects_selected_period_and_baseline_history
         "/api/dashboard/nps",
         params={
             "service_origin": "BBVA México",
+            "survey_type": "termico",
             "service_origin_n1": "Senda",
             "pop_year": "2026",
             "pop_month": "03",
@@ -1104,7 +1135,7 @@ def test_views_share_canonical_evidence(tmp_path, monkeypatch):
 
     settings = _settings(tmp_path)
     service = DashboardService(SqliteNpsRepository(settings.database_path), settings)
-    context = UploadContext("BBVA México", "Senda")
+    context = UploadContext("BBVA México", "Senda", survey_type="termico")
     frame = pd.DataFrame(
         {
             "_business_key": ["a"],
@@ -1118,6 +1149,7 @@ def test_views_share_canonical_evidence(tmp_path, monkeypatch):
         }
     )
     frame.attrs["classification_signature"] = "source-artifact"
+    frame.attrs["taxonomy_mode"] = "SOURCE"
     helix = pd.DataFrame(
         {
             "Incident Number": ["i"],

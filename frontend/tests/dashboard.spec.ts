@@ -84,6 +84,21 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
     await expect(businessCatalog).toHaveValue(value);
   };
 
+  // Use the same filter controls as a user: the native select is hidden by the
+  // shared searchable-select controller, so drive its visible button/listbox.
+  const selectScopeFilters = async (choices: Array<[string, string]>) => {
+    const filters = page.getByTestId("analysis-filters");
+    await filters.getByRole("button", { name: "Filtros", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Filtros", exact: true });
+    for (const [label, value] of choices) {
+      await dialog.getByRole("button", { name: new RegExp(`^${label}:`) }).click();
+      await page.getByRole("listbox", { name: label, exact: true }).getByRole("option", { name: value, exact: true }).click();
+    }
+    await dialog.getByRole("button", { name: "Aplicar filtros", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId("operational-state")).toHaveText("OPERATIVO", { timeout: 180000 });
+  };
+
   await page.goto("/");
   await expect(
     page.getByRole("heading", {
@@ -92,11 +107,21 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   ).toBeVisible();
   await page.getByRole("button", { name: "Administración", exact: true }).click();
   await expect(page.locator(".geography-tabs")).toHaveCount(0);
-  await page.getByRole("tab", { name: "Configuración de negocio", exact: true }).click();
-  await selectBusinessCatalog("ingest");
+  await page.getByRole("tab", { name: "Ingesta", exact: true }).click();
+  await selectScopeFilters([["Tipo de NPS", "Térmico"]]);
+  await expect(page.getByTestId("survey-type-select")).toHaveValue("termico");
+  await expect(page.getByTestId("ingest-channel-select")).toHaveValue("Todos");
   await expect(page.getByTestId("upload-input")).toBeVisible();
   await page.getByTestId("upload-input").setInputFiles(marchFixture);
-  await page.getByRole("button", { name: "Importar / actualizar NPS" }).click();
+  await page.getByRole("checkbox", { name: /confirmo que todas sus respuestas pertenecen a BBVA México/ }).check();
+  const [uploadResponse] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === "/api/uploads/nps" && response.request().method() === "POST", { timeout: 180000 }),
+    page.getByRole("button", { name: "Importar / actualizar NPS" }).click()
+  ]);
+  expect(uploadResponse.ok(), await uploadResponse.text()).toBeTruthy();
+  const upload = await uploadResponse.json();
+  expect(upload).toMatchObject({ status: "completed", service_origin: "BBVA México", survey_type: "termico", survey_channel: "Todos" });
+  expect(upload.inserted_rows).toBeGreaterThan(0);
   await expect(page.getByRole("tab", { name: "Logs", selected: true })).toBeVisible({ timeout: 180000 });
   await expect(logRecord).toHaveValue("traceability");
   await expect(page.getByTestId("uploads-table")).toContainText(marchFixtureSuffix, {
@@ -119,8 +144,8 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await expect(page.getByTestId("data-table")).toContainText("Browser");
   await expect(page.getByTestId("error-banner")).toHaveCount(0);
 
-  await page.getByRole("tab", { name: "Configuración de negocio", exact: true }).click();
-  await selectBusinessCatalog("taxonomy");
+  await page.getByRole("tab", { name: "Taxonomy Studio", exact: true }).click();
+  await expect(page.getByTestId("survey-type-select")).toHaveValue("termico");
   await expect(classificationFramework).toHaveValue("SOURCE");
   await expect(page.getByText("Normalización · tabla de equivalencias")).toHaveCount(0);
   const semantic = page.locator("article").filter({has:page.getByRole("heading", {name:"Crear similitud semántica",exact:true})});
@@ -227,7 +252,14 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await expect(page.getByRole("switch", { name: "Vinculación con LLM", exact: true })).toHaveCount(0);
   await expect(page.getByTestId("error-banner")).toHaveCount(0);
   await page.reload();
-  await expect(page.getByRole("button", {name:"Evolución NPS", exact:true })).toBeVisible();
+  await expect(page.getByTestId("operational-state")).toHaveText("OPERATIVO", { timeout: 180000 });
+  await page.getByRole("button", { name: "Evolución NPS", exact: true }).click();
+  // Startup intentionally defaults to Canal. Reopen the ingested population
+  // and its concrete month explicitly before checking persisted analytics.
+  await selectScopeFilters([["Tipo de NPS", "Térmico"]]);
+  await selectScopeFilters([["Año", "2026"], ["Mes", "Marzo"]]);
+  await expect(page.getByTestId("survey-type-select")).toHaveValue("termico");
+  await expect(page.getByTestId("period-month-select")).toHaveValue("03");
   await expect(page.getByRole("heading", {name:"Datos acumulados hasta Marzo 2026",exact:true})).toBeVisible({timeout:180000});
   await expect(page.getByTestId("operational-state")).toHaveText("OPERATIVO", {timeout:180000});
   const evidenceTab = page.getByRole("button", {name:"Evidencia Helix ↔ VoC",exact:true});
@@ -236,12 +268,13 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await expect(page.getByRole("switch", {name:"Vinculación con LLM"})).toBeDisabled({timeout:45000});
   await page.getByRole("button", { name: "Administración", exact: true }).click();
   await page.getByRole("tab", { name: "Configuración de negocio", exact: true }).click();
-  await selectBusinessCatalog("ingest");
+  await selectBusinessCatalog("appearance");
+  await page.getByRole("tab", { name: "Ingesta", exact: true }).click();
   await expect(page.getByTestId("upload-input")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator(".geography-tabs")).toHaveCount(0);
   await expect(page.getByRole("combobox", { name: "Compañía", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("option", { name: "Ingesta", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Ingesta", exact: true })).toHaveCount(0);
   await expect(page.getByTestId("upload-input")).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Configuración de negocio", selected: true })).toBeVisible();
   await expect(businessCatalog).toHaveValue("appearance");
@@ -259,8 +292,7 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await expect(reportAction).toBeVisible();
   await expect(page.locator(".main-nav .nav-utility-start + #admin-nav")).toBeVisible();
   await page.getByRole("button", { name: "Administración", exact: true }).click();
-  await page.getByRole("tab", { name: "Configuración de negocio", exact: true }).click();
-  await expect(page.getByRole("option", { name: "Ingesta", exact: true })).toHaveCount(1);
-  await selectBusinessCatalog("ingest");
+  await expect(page.getByRole("tab", { name: "Ingesta", exact: true })).toHaveCount(1);
+  await page.getByRole("tab", { name: "Ingesta", exact: true }).click();
   await expect(page.getByTestId("upload-input")).toBeVisible();
 });

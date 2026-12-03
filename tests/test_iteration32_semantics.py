@@ -176,7 +176,7 @@ def test_compact_incident_retains_negation_after_long_narrative_and_unknown_labe
     assert "Producto: Token" not in text and "persona@example.com" not in text
 
 
-def test_helix_accepts_cross_category_link_but_rejects_changed_dates(helix):
+def test_helix_preserves_categories_but_does_not_import_links_for_changed_dates(helix):
     handler, ctx, frame, incidents, _ = helix
     frame.loc[1, ["Palanca", "Subpalanca"]] = ["Acceso", "Token"]
     inputs = handler.inputs(ctx, incidents, "SOURCE")
@@ -194,9 +194,13 @@ def test_helix_accepts_cross_category_link_but_rejects_changed_dates(helix):
     # A changed incident date cannot import a link selected under the old window.
     changed = incidents.copy()
     changed["Submit Date"] += pd.Timedelta(days=LINK_MAX_DAYS_APART + 1)
-    with pytest.raises(ValueError, match="incidencias han cambiado"):
-        handler.import_response(ctx, handler.inputs(ctx, changed, "SOURCE"), zipped(response))
-    assert handler.status(ctx, inputs)["received"] == 0
+    imported = handler.import_response(
+        ctx, handler.inputs(ctx, changed, "SOURCE"), zipped(response)
+    )
+    assert imported["import_summary"]["categories_only"] == len(incidents)
+    assert imported["import_summary"]["evaluations_saved"] == 0
+    assert handler.status(ctx, inputs)["received"] == len(incidents)
+    assert handler.status(ctx, inputs)["link_received"] == 0
     handler.import_response(ctx, inputs, zipped(response))
     assert len(handler.links(ctx, inputs, frame, incidents)) == len(incidents)
     changed_status = handler.status(ctx, handler.inputs(ctx, changed, "SOURCE"))

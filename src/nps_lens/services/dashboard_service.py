@@ -6,7 +6,7 @@ import json
 import logging
 import re
 from collections import OrderedDict
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 from threading import RLock
@@ -30,6 +30,7 @@ from nps_lens.analytics.incident_attribution import (
     build_broken_journey_catalog,
     build_causal_topic_map,
     build_incident_attribution_chains,
+    executive_journey_catalog_path,
     load_executive_journey_catalog,
     remap_links_to_causal_entities,
     remap_topic_timeseries_to_causal_entities,
@@ -43,6 +44,7 @@ from nps_lens.analytics.linking_policy import (
     LINK_MIN_SIMILARITY,
     LINK_TOP_K_PER_INCIDENT,
     evaluation_diagnostic,
+    pairable_comment_mask,
 )
 from nps_lens.analytics.nps_gaps import nps_gaps, select_gap_population
 from nps_lens.analytics.nps_helix_link import (
@@ -50,6 +52,7 @@ from nps_lens.analytics.nps_helix_link import (
     build_incident_display_text,
     daily_aggregates,
     link_incidents_to_nps_topics,
+    missing_link_classification,
     nps_matchable_mask,
     weekly_aggregates,
 )
@@ -85,9 +88,15 @@ from nps_lens.domain.models import UploadContext
 from nps_lens.domain.privacy import redact_operational_snippet, redact_public_payload
 from nps_lens.domain.publication_scope import build_publication_scope
 from nps_lens.domain.record_identity import analytical_response_ids
+from nps_lens.domain.survey_scope import (
+    analysis_channels,
+    canonical_channel,
+    filter_channels,
+    survey_label,
+)
 from nps_lens.ingest.base import ValidationIssue
 from nps_lens.ingest.helix_dates import incident_occurrence_dates
-from nps_lens.ingest.helix_incidents import read_helix_incidents_excel
+from nps_lens.ingest.helix_incidents import deduplicate_helix_incidents, read_helix_incidents_excel
 from nps_lens.platform.downloads import persist_download
 from nps_lens.platform.publication import (
     PUBLICATION_SCHEMA_VERSION,
@@ -115,7 +124,7 @@ from nps_lens.services.analytics.kpis_service import (
 from nps_lens.services.classification_protocol import taxonomy_fingerprint
 from nps_lens.services.helix_exchange import HelixExchange
 from nps_lens.services.taxonomy_exchange import TaxonomyExchange
-from nps_lens.services.taxonomy_service import TaxonomyService
+from nps_lens.services.taxonomy_service import TaxonomyService, context_key
 from nps_lens.settings import DEFAULT_UI_SCORE_CHANNEL, Settings, normalize_downloads_path
 from nps_lens.ui.business import (
     PeriodWindow,
@@ -294,6 +303,14 @@ def _affected_topics_for_method(
     return _unique_string_values(topics)
 
 
+@dataclass(frozen=True)
+class _PreparedHelix:
+    handler: HelixExchange
+    inputs: dict[str, Any]
+    current: dict[str, dict[str, Any]]
+    coverage: dict[str, Any]
+
+
 class DashboardService:
     def __init__(self, repository: SqliteNpsRepository, settings: Settings) -> None:
         self.repository = repository
@@ -312,6 +329,8 @@ class DashboardService:
         self._result_cache: OrderedDict[tuple[object, ...], dict[str, object]] = OrderedDict()
         self._frame_cache_limit = 4
         self._result_cache_limit = 4
+        # One prepared evidence population, bounded independently of rendered results.
+        self._prepared_helix: tuple[tuple[object, ...], _PreparedHelix] | None = None
 
     def _migrate_helix_owner_context(self) -> None:
         contexts = self.helix_store.list_contexts()
@@ -332,16 +351,7 @@ class DashboardService:
             if not frames:
                 continue
             combined = pd.concat(frames, ignore_index=True, sort=False)
-            identity_columns = [
-                column
-                for column in ("Record ID", "Incident Number", "ID")
-                if column in combined.columns
-            ]
-            combined = (
-                combined.drop_duplicates(identity_columns, keep="last")
-                if identity_columns
-                else combined.drop_duplicates(keep="last")
-            )
+            combined = deduplicate_helix_incidents(combined, keep="last")
             canonical = DatasetContext(owner, "", "")
             self.helix_store.save_df(canonical, combined.reset_index(drop=True), "migración")
             for context in owner_contexts:
@@ -349,30 +359,54 @@ class DashboardService:
                     self.helix_store.delete(context)
 
     @staticmethod
-    def _path_revision(path: Path) -> tuple[int, int]:
+    def _path_revision(path: Path) -> tuple[int, ...]:
         try:
             stat = path.stat()
         except OSError:
-            return (0, 0)
-        return (int(stat.st_mtime_ns), int(stat.st_size))
+            return (0, 0, 0, 0)
+        return (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
 
     @staticmethod
-    def _context_key(context: UploadContext) -> tuple[str, str, str]:
-        return (context.service_origin, "", "")
+    def _context_key(context: UploadContext) -> tuple[str, str]:
+        return (context.service_origin, context.survey_type)
+
+    @staticmethod
+    def _helix_context(context: UploadContext) -> DatasetContext:
+        return DatasetContext(context.service_origin, "", "")
+
+    def _configuration_revision(self, context: UploadContext) -> tuple[object, ...]:
+        return (
+            self._path_revision(self.taxonomy.equivalences_path),
+            self.taxonomy.frameworks.get(context_key(context)),
+            self.taxonomy.lens_override,
+            self.settings.auth_mode,
+        )
+
+    def _nps_revision(self, context: UploadContext) -> tuple[object, ...]:
+        return (
+            self.repository.analysis_revision(context, "records", "taxonomy"),
+            self._configuration_revision(context),
+        )
 
     def _data_revision(self, context: UploadContext) -> tuple[object, ...]:
-        dataset_context = DatasetContext(*self._context_key(context))
-        stored = self.helix_store.get(dataset_context)
-        helix_revision = self._path_revision(stored.path) if stored else (0, 0)
-        database_revision = (
-            self._path_revision(self.repository.db_path),
-            self._path_revision(Path(f"{self.repository.db_path}-wal")),
-        )
+        stored = self.helix_store.get(self._helix_context(context))
         return (
-            *database_revision,
-            helix_revision,
-            self._path_revision(self.settings.equivalences_path),
-            self.taxonomy.lens_override,
+            self.repository.analysis_revision(context, "records", "taxonomy", "helix"),
+            self._configuration_revision(context),
+            self._path_revision(stored.path) if stored else (),
+            json.dumps(
+                self.settings.service_origin_n2_map.get(context.service_origin, {}),
+                sort_keys=True,
+            ),
+        )
+
+    def _journey_revision(self, context: UploadContext) -> tuple[int, ...]:
+        return self._path_revision(
+            executive_journey_catalog_path(
+                self.settings.knowledge_dir,
+                service_origin=context.service_origin,
+                service_origin_n1=context.service_origin_n1,
+            )
         )
 
     @staticmethod
@@ -388,11 +422,29 @@ class DashboardService:
             cache.popitem(last=False)
         return value
 
-    def clear_caches(self) -> None:
+    def clear_caches(
+        self, context: UploadContext | None = None, *, owner: str | None = None
+    ) -> None:
+        """Explicit global reset or release only the affected population's entries."""
         with self._analytics_lock:
-            self._frame_cache.clear()
-            self._result_cache.clear()
-            self.taxonomy.clear_source_cache()
+            if context is None and owner is None:
+                self._frame_cache.clear()
+                self._result_cache.clear()
+                self._prepared_helix = None
+                self.taxonomy.clear_source_cache()
+                return
+            company = context.service_origin if context else owner
+            kind = context.survey_type if context else None
+
+            def affected(key: tuple[object, ...]) -> bool:
+                return key[1] == company and (kind is None or key[2] == kind)
+
+            for cache in (self._frame_cache, self._result_cache):
+                for key in list(cache):
+                    if affected(key):
+                        del cache[key]
+            if self._prepared_helix and affected(self._prepared_helix[0]):
+                self._prepared_helix = None
 
     def _cached_result(
         self,
@@ -416,7 +468,7 @@ class DashboardService:
             )
 
     def _load_nps_df(self, context: UploadContext) -> pd.DataFrame:
-        key = ("nps-frame", *self._context_key(context), self._data_revision(context))
+        key = ("nps-frame", *self._context_key(context), self._nps_revision(context))
         with self._analytics_lock:
             cached = self._frame_cache.get(key)
             if cached is not None:
@@ -446,13 +498,6 @@ class DashboardService:
                 ),
             )
 
-    def _comment_analysis_frame(
-        self, context: UploadContext, **scope: Any
-    ) -> tuple[pd.DataFrame, dict[str, Any]]:
-        frame = self._load_nps_df(context)
-        engine = self.analysis_engine("comments", context, **scope)
-        return frame, engine
-
     def comments_scope(
         self,
         frame: pd.DataFrame,
@@ -470,6 +515,19 @@ class DashboardService:
             pop_month,
         )
 
+    def _helix_channel_assignments(self, context: UploadContext, channel: str) -> list[str]:
+        if canonical_channel(channel) == POP_ALL:
+            return []
+        mapping = self.settings.service_origin_n2_map.get(context.service_origin, {})
+        return list(
+            dict.fromkeys(
+                value
+                for key, values in mapping.items()
+                if canonical_channel(key).casefold() == canonical_channel(channel).casefold()
+                for value in values
+            )
+        )
+
     def causal_scope(
         self,
         context: UploadContext,
@@ -481,10 +539,8 @@ class DashboardService:
         max_days_apart: int = LINK_MAX_DAYS_APART,
     ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, str]:
         channel = self._resolve_score_channel(frame, score_channel)
-        assignments = self.settings.service_origin_n2_map.get(context.service_origin, {}).get(
-            channel, []
-        )
-        resolved = channel if assignments else POP_ALL
+        assignments = self._helix_channel_assignments(context, channel)
+        resolved = channel
         nps = self._apply_population_filters(
             self._apply_score_channel_filter(frame, resolved), pop_year, pop_month
         )
@@ -495,6 +551,7 @@ class DashboardService:
                 frame, pop_year=pop_year, pop_month=pop_month, max_days_apart=max_days_apart
             ),
             assignments,
+            comments=nps,
         )
         return nps, history, eligible, resolved
 
@@ -508,6 +565,71 @@ class DashboardService:
             return {"selected_engine": "rules"}
         return self.classification_status(kind, context, **scope)
 
+    def helix_classification_inputs(
+        self, context: UploadContext, handler: HelixExchange, **scope: Any
+    ) -> dict[str, Any]:
+        frame = self._load_nps_df(context)
+        channel = self._resolve_score_channel(frame, scope.get("score_channel"))
+        return handler.inputs(
+            context,
+            self._load_helix_df(context),
+            self.taxonomy.lens_override or self.taxonomy.state(context)["active"],
+            channel_assignments=self._helix_channel_assignments(context, channel),
+            **{**scope, "score_channel": channel},
+        )
+
+    def _prepare_helix_analysis(
+        self,
+        context: UploadContext,
+        *,
+        pop_year: str,
+        pop_month: str,
+        score_channel: Optional[str],
+        max_days_apart: int,
+    ) -> _PreparedHelix:
+        with self._analytics_lock:
+            handler: HelixExchange | None = None
+            for _ in range(2):
+                revision = self._data_revision(context)
+                key: tuple[object, ...] = (
+                    "helix-prepared",
+                    *self._context_key(context),
+                    revision,
+                    pop_year,
+                    pop_month,
+                    canonical_channel(str(score_channel or DEFAULT_UI_SCORE_CHANNEL)),
+                    max_days_apart,
+                )
+                if self._prepared_helix and self._prepared_helix[0] == key:
+                    return self._prepared_helix[1]
+                if handler is None:
+                    handler = HelixExchange(self.taxonomy, Path("."))
+                    # Lazy legacy tables can rotate the cache epoch during construction.
+                    revision = self._data_revision(context)
+                    key = (*key[:3], revision, *key[4:])
+                inputs = self.helix_classification_inputs(
+                    context,
+                    handler,
+                    pop_year=pop_year,
+                    pop_month=pop_month,
+                    score_channel=score_channel,
+                    max_days_apart=max_days_apart,
+                )
+                categories = handler.classifications(context, inputs)
+                current = handler.current(context, inputs, categories=categories)
+                coverage = handler.status(
+                    context, inputs, classifications=categories, current=current
+                )
+                prepared = _PreparedHelix(handler, inputs, current, coverage)
+                # Legacy promotion or a concurrent write can change the inputs. Do not
+                # cache or consume the mixed revision; retry once against the new state.
+                if revision == self._data_revision(context):
+                    self._prepared_helix = (key, prepared)
+                    return prepared
+            raise ValueError(
+                "El ámbito Helix ha cambiado durante el análisis. Vuelve a consultarlo."
+            )
+
     def classification_status(
         self,
         kind: str,
@@ -520,7 +642,7 @@ class DashboardService:
         max_days_apart: int = LINK_MAX_DAYS_APART,
     ) -> dict[str, Any]:
         state = self.taxonomy.state(context)
-        mode = state["active"]
+        mode = self.taxonomy.lens_override or state["active"]
         preference = "comment_engine" if kind == "comments" else "causal_engine"
         selected_engine = (
             "llm" if kind == "comments" and mode == "DISCOVERED" else state.get(preference, "rules")
@@ -528,6 +650,7 @@ class DashboardService:
         total = received = link_received = link_pending = 0
         linking_ready = False
         helix_horizon: dict[str, Any] | None = None
+        comment_total = comment_pending = excluded_without_temporal_pair = 0
         base_available = kind == "helix"
         reason = ""
         ready = False
@@ -537,18 +660,18 @@ class DashboardService:
             reason = "Motor desconocido."
         else:
             try:
-                frame = (
-                    self.taxonomy.source(context)
-                    if kind == "comments"
-                    else self._load_nps_df(context)
-                )
                 if kind == "comments":
+                    frame = self.taxonomy.source(context)
                     base_available = mode != "DISCOVERED" and bool(
                         self.taxonomy.catalog(context, mode)["taxonomy"]
                     )
                     visible, _ = required_comments(
                         frame, pop_year=pop_year, pop_month=pop_month, max_days_apart=max_days_apart
                     )
+                    visible = self.taxonomy.resolver.resolve(
+                        visible, "SOURCE", self.taxonomy.registry(context)
+                    )
+                    visible = filter_channels(visible, score_channel)
                     total = len(visible)
                     received = len(
                         TaxonomyExchange(self.taxonomy, Path(".")).assignments(
@@ -556,39 +679,23 @@ class DashboardService:
                         )
                     )
                 else:
-                    handler = HelixExchange(self.taxonomy, Path("."))
-                    inputs = handler.inputs(
+                    coverage = self._prepare_helix_analysis(
                         context,
-                        self._load_helix_df(context),
-                        mode,
                         pop_year=pop_year,
                         pop_month=pop_month,
-                        score_channel=self._resolve_score_channel(
-                            self._load_nps_df(context), score_channel
-                        ),
+                        score_channel=score_channel,
                         max_days_apart=max_days_apart,
-                        channel_assignments=self.settings.service_origin_n2_map.get(
-                            context.service_origin, {}
-                        ).get(self._resolve_score_channel(frame, score_channel), []),
-                    )
-                    coverage = handler.status(context, inputs)
+                    ).coverage
                     total = coverage["total"]
                     received = coverage["received"]
                     link_received = coverage["link_received"]
                     link_pending = coverage["link_pending"]
                     helix_horizon = coverage["analysis_horizon"]
-                    if total and received == total:
-                        if (
-                            not inputs["comments"]
-                            or inputs["frame"].attrs["classification_pending"]
-                        ):
-                            reason = (
-                                "Completa la clasificación de los comentarios de la lente activa."
-                            )
-                        elif not coverage["ready"]:
-                            reason = "Evalúa los vínculos pendientes desde Clasifica incidencias."
-                        else:
-                            linking_ready = True
+                    comment_total = coverage["comment_total"]
+                    comment_pending = coverage["comment_pending"]
+                    excluded_without_temporal_pair = coverage["excluded_without_temporal_pair"]
+                    linking_ready = coverage["ready"]
+                    reason = coverage["reason"]
                 ready = total > 0 and received == total
             except ValueError as exc:
                 self.logger.warning(
@@ -613,6 +720,9 @@ class DashboardService:
                     "link_received": link_received,
                     "link_pending": link_pending,
                     "analysis_horizon": helix_horizon,
+                    "comment_total": comment_total,
+                    "comment_pending": comment_pending,
+                    "excluded_without_temporal_pair": excluded_without_temporal_pair,
                 }
                 if kind == "helix"
                 else {}
@@ -679,9 +789,6 @@ class DashboardService:
                 "periods": sorted(
                     set(zip(dates.dt.strftime("%Y"), dates.dt.strftime("%m"), strict=False))
                 ),
-                "score_channels": self.taxonomy.resolve(context, frame)["Canal"]
-                .drop_duplicates()
-                .tolist(),
             }
 
         periods = cast(list[tuple[str, str]], profile["periods"])
@@ -694,12 +801,12 @@ class DashboardService:
                 POP_ALL,
                 *sorted(month for period_year, month in periods if period_year == year),
             ]
-        stored_helix = self.helix_store.get(DatasetContext(*self._context_key(context)))
+        stored_helix = self.helix_store.get(self._helix_context(context))
         helix_periods = self.helix_store.available_periods(stored_helix) if stored_helix else []
         causal_default_year, causal_default_month = self._latest_common_period_values(
             periods, helix_periods
         )
-        score_channels = [POP_ALL, *cast(list[str], profile["score_channels"])]
+        score_channels = analysis_channels(context.survey_type)
         latest_upload = self.repository.list_uploads(limit=1, context=context)
         nps_rows = cast(int, profile["rows"])
         nps_columns = cast(int, profile["columns"])
@@ -711,7 +818,9 @@ class DashboardService:
             "status": latest_upload[0]["status"] if latest_upload else "missing",
         }
         helix_dataset = self._helix_dataset_status(context)
-        channels_by_owner = self.repository.channels_by_owner(self.settings.allowed_service_origins)
+        channels_by_owner = self.repository.channels_by_owner(
+            self.settings.allowed_service_origins, context.survey_type
+        )
         return {
             "default_service_origin": preferences["service_origin"],
             "default_service_origin_n1": "",
@@ -732,6 +841,7 @@ class DashboardService:
             "causal_method_options": causal_method_options(),
             "preferences": preferences,
             "nps_dataset": nps_dataset,
+            "unassigned_nps_rows": self.repository.unassigned_records(context.service_origin),
             "helix_dataset": helix_dataset,
         }
 
@@ -860,17 +970,8 @@ class DashboardService:
             self.helix_store.delete(context)
             return
         combined = pd.concat(frames, ignore_index=True, sort=False)
-        identity_columns = [
-            column
-            for column in ("Record ID", "Incident Number", "ID")
-            if column in combined.columns
-        ]
-        combined = (
-            # Upload history is newest-first: retain the latest operational state.
-            combined.drop_duplicates(identity_columns, keep="first")
-            if identity_columns
-            else combined.drop_duplicates(keep="last")
-        )
+        # Upload history is newest-first: retain the latest operational state.
+        combined = deduplicate_helix_incidents(combined)
         self.helix_store.save_df(context, combined.reset_index(drop=True), source="histórico Helix")
 
     def delete_helix_upload(self, upload_id: str, owner_support_company: str) -> dict[str, int]:
@@ -891,7 +992,7 @@ class DashboardService:
         Path(str(target.get("snapshot", ""))).unlink(missing_ok=True)
         self._write_helix_upload_history([item for item in history if item is not target])
         self._rebuild_helix_dataset(DatasetContext(owner_support_company, "", ""))
-        self.clear_caches()
+        self.clear_caches(owner=owner_support_company)
         return {
             "removed_uploads": 1,
             "removed_records": int(str(target.get("row_count", 0) or 0)),
@@ -906,7 +1007,7 @@ class DashboardService:
             Path(str(item.get("snapshot", ""))).unlink(missing_ok=True)
         self._write_helix_upload_history([item for item in history if item not in targets])
         self.helix_store.delete(DatasetContext(owner_support_company, "", ""))
-        self.clear_caches()
+        self.clear_caches(owner=owner_support_company)
         return {
             "removed_uploads": len(targets),
             "removed_records": sum(int(str(item.get("row_count", 0) or 0)) for item in targets),
@@ -930,7 +1031,7 @@ class DashboardService:
         key = (
             "nps-dashboard",
             *self._context_key(context),
-            self._data_revision(context),
+            self._nps_revision(context),
             pop_year,
             pop_month,
             nps_group,
@@ -975,13 +1076,7 @@ class DashboardService:
         theme_mode: str = "light",
     ) -> dict[str, object]:
         theme = get_theme(theme_mode)
-        all_records, _ = self._comment_analysis_frame(
-            context,
-            pop_year=pop_year,
-            pop_month=pop_month,
-            score_channel=score_channel,
-            nps_group=nps_group,
-        )
+        all_records = self._load_nps_df(context)
         resolved_channel = self._resolve_score_channel(all_records, score_channel)
         resolved_group = self._resolve_nps_group(all_records, nps_group)
         scope_history_df = all_records
@@ -1181,10 +1276,15 @@ class DashboardService:
         pop_year: str,
         pop_month: str,
         theme_mode: str = "light",
+        score_channel: Optional[str] = None,
     ) -> dict[str, object]:
-        """Materialize only the three comment views used by the static WebApp."""
+        """Materialize the requested channels; publications use one shared analysis scope."""
         theme = get_theme(theme_mode)
-        channels = self._available_score_channels(history_df)
+        channels = (
+            [self._resolve_score_channel(history_df, score_channel)]
+            if score_channel is not None
+            else self._available_score_channels(history_df)
+        )
         groups = [
             group
             for group in _DEFAULT_NPS_GROUPS
@@ -1220,13 +1320,14 @@ class DashboardService:
                     topics_df = topics_df.sort_values(
                         ["n", "cluster_id"], ascending=[False, True]
                     ).reset_index(drop=True)
+                quality = signal_quality(current)
                 topics[channel][group] = {
                     "scope": problem_scope_labels(group),
                     "figure": self._serialize_figure(chart_topic_bars(topics_df, theme)),
                     "rows": self._serialize_rows(topics_df),
                     "insights": explain_topics(topics_df, max_items=5)
-                    + [signal_quality(current)["message"], *signal_quality(current)["warnings"]],
-                    "signal_quality": signal_quality(current),
+                    + [quality["message"], *quality["warnings"]],
+                    "signal_quality": quality,
                 }
         return {
             "controls": {
@@ -1234,7 +1335,9 @@ class DashboardService:
                 "groups": groups,
                 "dimensions": dimensions,
                 "defaults": {
-                    "channel": self._resolve_score_channel(history_df, DEFAULT_UI_SCORE_CHANNEL),
+                    "channel": self._resolve_score_channel(
+                        history_df, score_channel or DEFAULT_UI_SCORE_CHANNEL
+                    ),
                     "group": _PREFERRED_NPS_GROUP if _PREFERRED_NPS_GROUP in groups else POP_ALL,
                     "dimension": "Palanca",
                 },
@@ -1262,13 +1365,7 @@ class DashboardService:
                 self._enrich_helix_links(self._load_helix_df(context))
             )
         else:
-            frame, _ = self._comment_analysis_frame(
-                context,
-                pop_year=pop_year,
-                pop_month=pop_month,
-                score_channel=score_channel,
-                nps_group=nps_group,
-            )
+            frame = self._load_nps_df(context)
             resolved_channel = self._resolve_score_channel(frame, score_channel)
             resolved_group = self._resolve_nps_group(frame, nps_group)
             frame = self._apply_score_channel_filter(frame, resolved_channel)
@@ -1305,78 +1402,12 @@ class DashboardService:
     ) -> dict[str, object]:
         """Build the canonical causal dataset consumed by both UI and PowerPoint."""
 
-        active_frame = self._load_nps_df(context)
         active_source = str(
             touchpoint_source
             or self.settings.ui_defaults()["touchpoint_source"]
             or TOUCHPOINT_SOURCE_DOMAIN
         ).strip()
-        llm_status = self.analysis_engine(
-            "helix",
-            context,
-            pop_year=pop_year,
-            pop_month=pop_month,
-            score_channel=score_channel,
-            max_days_apart=max_days_apart,
-        )
-        llm_pending = llm_status["selected_engine"] == "llm" and not llm_status.get(
-            "linking_ready", False
-        )
-        handler = (
-            HelixExchange(self.taxonomy, Path("."))
-            if llm_status["selected_engine"] == "llm" and not llm_pending
-            else None
-        )
-        inputs = (
-            handler.inputs(
-                context,
-                self._load_helix_df(context),
-                llm_status["active"],
-                channel_assignments=self.settings.service_origin_n2_map.get(
-                    context.service_origin, {}
-                ).get(self._resolve_score_channel(active_frame, score_channel), []),
-                pop_year=pop_year,
-                pop_month=pop_month,
-                score_channel=self._resolve_score_channel(
-                    self._load_nps_df(context), score_channel
-                ),
-                max_days_apart=max_days_apart,
-            )
-            if handler
-            else None
-        )
-        frame_signature = hashlib.sha256(
-            pd.util.hash_pandas_object(
-                active_frame.reindex(
-                    columns=[
-                        "_business_key",
-                        "Fecha",
-                        "NPS",
-                        "Comment",
-                        "Canal",
-                        "Palanca",
-                        "Subpalanca",
-                    ]
-                ),
-                index=False,
-            )
-            .to_numpy()
-            .tobytes()
-        ).hexdigest()
-        current_links = handler.current(context, inputs) if handler and inputs else None
-        evidence_signature = (
-            frame_signature,
-            self.taxonomy.lens_override or self.taxonomy.state(context)["active"],
-            active_frame.attrs.get("classification_pending", False),
-            active_frame.attrs["classification_signature"],
-            self._data_revision(context)[2],
-            json.dumps(self.settings.service_origin_n2_map, sort_keys=True),
-            (
-                json.dumps(current_links, sort_keys=True)
-                if current_links is not None
-                else "llm_pending" if llm_pending else "rules"
-            ),
-        )
+        evidence_signature = self._data_revision(context)
         key = (
             "causal-analysis",
             *self._context_key(context),
@@ -1387,10 +1418,40 @@ class DashboardService:
             min_similarity,
             max_days_apart,
             active_source,
+            context.service_origin_n1,
+            self._journey_revision(context),
             self._helix_base_url(),
         )
 
         def _build_base() -> dict[str, object]:
+            active_frame = self._load_nps_df(context)
+            llm_status = self.analysis_engine(
+                "helix",
+                context,
+                pop_year=pop_year,
+                pop_month=pop_month,
+                score_channel=score_channel,
+                max_days_apart=max_days_apart,
+            )
+            llm_pending = llm_status["selected_engine"] == "llm" and not llm_status.get(
+                "linking_ready", False
+            )
+            prepared = (
+                self._prepare_helix_analysis(
+                    context,
+                    pop_year=pop_year,
+                    pop_month=pop_month,
+                    score_channel=score_channel,
+                    max_days_apart=max_days_apart,
+                )
+                if llm_status["selected_engine"] == "llm" and not llm_pending
+                else None
+            )
+            if prepared:
+                llm_pending = not bool(prepared.coverage["ready"])
+            handler = prepared.handler if prepared and not llm_pending else None
+            inputs = prepared.inputs if prepared else None
+            current_links = prepared.current if prepared else None
             nps_frame = active_frame
             nps_slice, helix_history, helix_window, resolved_channel = self.causal_scope(
                 context,
@@ -1401,10 +1462,38 @@ class DashboardService:
                 max_days_apart=max_days_apart,
             )
             requested_channel = self._resolve_score_channel(nps_frame, score_channel)
-            assignments = self.settings.service_origin_n2_map.get(context.service_origin, {}).get(
-                requested_channel, []
-            )
+            assignments = self._helix_channel_assignments(context, requested_channel)
             focus_group, focus_label = self._linking_focus_group(POP_ALL)
+            # A global historical flag is not an eligibility decision for this scope.
+            # For rules retain the active-lens requirement, but only for narratively
+            # and temporally relevant rows; LLM uses its canonical exchange status.
+            pending_labels = bool(
+                active_frame.attrs.get("taxonomy_mode")
+                != (self.taxonomy.lens_override or self.taxonomy.state(context)["active"])
+                or (
+                    (
+                        active_frame.attrs.get("taxonomy_mode", "SOURCE") != "SOURCE"
+                        or active_frame.attrs.get("classification_engine") == "llm"
+                    )
+                    and (
+                        missing_link_classification(nps_slice)
+                        & pairable_comment_mask(
+                            nps_slice.get("Fecha", pd.Series(pd.NaT, index=nps_slice.index)),
+                            incident_occurrence_dates(helix_window)[0],
+                            max_days_apart,
+                        )
+                    ).any()
+                )
+            )
+            if llm_status["selected_engine"] == "llm":
+                pending_labels = bool(
+                    (prepared.coverage if prepared else llm_status).get("comment_pending")
+                )
+            nps_slice = nps_slice.copy()
+            nps_slice.attrs["classification_pending"] = pending_labels
+            nps_slice["match_status"] = nps_matchable_mask(nps_slice).map(
+                {True: "matchable", False: "non_matchable"}
+            )
             focus_df = nps_slice.loc[focus_mask(nps_slice, focus_group=focus_group)].copy()
             helix_total = self._load_helix_df(context)
             helix_slice = helix_window
@@ -1414,7 +1503,7 @@ class DashboardService:
                 handler
                 and inputs
                 and current_links is not None
-                and not active_frame.attrs.get("classification_pending")
+                and not pending_labels
                 and not helix_slice.empty
             ):
                 current = current_links[inputs["modes"][0]]
@@ -1440,6 +1529,7 @@ class DashboardService:
                 "helix_slice": helix_slice,
                 "helix_window_rows": helix_window.attrs["window_total"],
                 "helix_excluded_quality": helix_window.attrs["window_total"] - len(helix_slice),
+                "helix_without_temporal_pair": helix_window.attrs["without_temporal_pair"],
                 "causal_engine": llm_status["selected_engine"],
                 "signal_quality": signal_quality(nps_slice),
             }
@@ -1449,19 +1539,11 @@ class DashboardService:
                 helix=helix_total,
                 scoped=helix_history,
                 period_total=helix_window.attrs["window_total"],
+                without_temporal_pair=helix_window.attrs["without_temporal_pair"],
                 eligible=helix_slice,
                 requested_scope=list(assignments),
             )
-            if active_frame.attrs.get("classification_pending") or (
-                (
-                    active_frame.attrs.get("taxonomy_mode", "SOURCE") != "SOURCE"
-                    or active_frame.attrs.get("classification_engine") == "llm"
-                )
-                and bool(
-                    focus_df["Palanca"].fillna("").eq("").any()
-                    | focus_df["Subpalanca"].fillna("").eq("").any()
-                )
-            ):
+            if pending_labels:
                 base["diagnostics"] = linking_diagnostics(**diagnostic_inputs, links=pd.DataFrame())
                 cast(dict[str, object], base["diagnostics"]).update(
                     evaluation_diagnostic(
@@ -1603,6 +1685,8 @@ class DashboardService:
             max_days_apart,
             touchpoint_source,
             theme_mode,
+            context.service_origin_n1,
+            self._journey_revision(context),
             self._helix_base_url(),
         )
         return self._cached_result(
@@ -1733,8 +1817,14 @@ class DashboardService:
         excluded_quality = int(cast(Any, analysis.get("helix_excluded_quality", 0) or 0))
         if excluded_quality:
             situation_notes.append(
-                f"Se excluyeron {excluded_quality} incidencias sin narrativa operativa válida; "
+                f"Se excluyeron {excluded_quality} incidencias sin narrativa operativa válida o identificador; "
                 "siguen visibles y auditables en Datos > Helix."
+            )
+        without_pair = int(cast(Any, analysis.get("helix_without_temporal_pair", 0) or 0))
+        if without_pair:
+            situation_notes.append(
+                f"{without_pair} incidencias de la ventana amplia no tienen ninguna pareja temporal "
+                "posible con un comentario interpretable. No requieren evaluación de vínculos."
             )
         if not show_all_groups and not overall_daily.empty:
             situation_notes.append(
@@ -1944,6 +2034,8 @@ class DashboardService:
         )
         scope = {
             "company": context.service_origin,
+            "survey_type": context.survey_type,
+            "taxonomy_channel": context.taxonomy_channel,
             "channel": score_channel or POP_ALL,
             "year": pop_year,
             "month": pop_month,
@@ -1953,16 +2045,13 @@ class DashboardService:
         comment_date = incident_date = "No aplica (reglas/fuente)"
         if mode == "DISCOVERED":
             comment_artifact = self.taxonomy.classification_artifact(context, mode)
-            if comment_artifact.get("taxonomy_fingerprint") != fingerprint:
-                raise ReportCoherenceError(
-                    "Regenera la clasificación de comentarios con la taxonomía diseñada activa."
-                )
             visible, _ = required_comments(
                 self._load_nps_df(context),
                 pop_year=pop_year,
                 pop_month=pop_month,
                 max_days_apart=max_days_apart,
             )
+            visible = filter_channels(visible, score_channel)
             valid = TaxonomyExchange(self.taxonomy, Path(".")).assignments(context, visible, mode)
             if len(valid) != len(visible):
                 raise ReportCoherenceError(
@@ -1983,33 +2072,25 @@ class DashboardService:
                 score_channel=score_channel,
                 max_days_apart=max_days_apart,
             )
-            if not status.get("ready") or status.get("selected_engine") != "llm":
+            readiness = "linking_ready" if kind == "helix" else "ready"
+            if not status.get(readiness) or status.get("selected_engine") != "llm":
                 raise ReportCoherenceError(
                     f"Regenera la clasificación de {label} para la taxonomía y ámbito activos. {status.get('reason', '')}"
                 )
             if kind == "comments":
                 artifact = self.taxonomy.classification_artifact(context, mode)
-                artifact_fingerprint = artifact.get("taxonomy_fingerprint")
+                # The status is computed against current semantic fingerprint and exact text, including compatible archived assignments.
+                artifact_fingerprint: str | None = fingerprint
                 comment_date = artifact.get("created_at", "Fecha no disponible")
             else:
-                handler = HelixExchange(self.taxonomy, Path("."))
-                inputs = handler.inputs(
+                prepared = self._prepare_helix_analysis(
                     context,
-                    self._load_helix_df(context),
-                    mode,
                     pop_year=pop_year,
                     pop_month=pop_month,
-                    score_channel=self._resolve_score_channel(
-                        self._load_nps_df(context), score_channel
-                    ),
+                    score_channel=score_channel,
                     max_days_apart=max_days_apart,
-                    channel_assignments=self.settings.service_origin_n2_map.get(
-                        context.service_origin, {}
-                    ).get(
-                        self._resolve_score_channel(self._load_nps_df(context), score_channel), []
-                    ),
                 )
-                current = handler.current(context, inputs)[mode]
+                current = prepared.current[mode]
                 fingerprints = {row.get("taxonomy_fingerprint") for row in current.values()}
                 artifact_fingerprint = next(iter(fingerprints)) if len(fingerprints) == 1 else None
                 incident_date = (
@@ -2046,7 +2127,7 @@ class DashboardService:
         touchpoint_source: str = "",
         report_dimension_analysis: str = "",
     ) -> BusinessPptResult:
-        context = UploadContext(*self._context_key(context))
+        context = replace(context, service_origin_n1="", service_origin_n2="")
         report_context = self._report_classification_context(
             context,
             pop_year=pop_year,
@@ -2054,13 +2135,7 @@ class DashboardService:
             score_channel=score_channel,
             max_days_apart=max_days_apart,
         )
-        scope_history_df, _ = self._comment_analysis_frame(
-            context,
-            pop_year=pop_year,
-            pop_month=pop_month,
-            score_channel=score_channel,
-            nps_group=nps_group,
-        )
+        scope_history_df = self._load_nps_df(context)
         if scope_history_df.empty:
             raise ValueError("No hay datos NPS para el contexto seleccionado.")
         topic_channel = self._resolve_score_channel(
@@ -2181,6 +2256,7 @@ class DashboardService:
         pop_year: str = POP_ALL,
         pop_month: str = POP_ALL,
         nps_group: Optional[str] = None,
+        score_channel: Optional[str] = None,
         min_n: int = 200,
         min_similarity: float = LINK_MIN_SIMILARITY,
         max_days_apart: int = LINK_MAX_DAYS_APART,
@@ -2192,6 +2268,9 @@ class DashboardService:
                 self.settings.ui_defaults()["touchpoint_source"]
             )
             history_df = self._load_nps_df(context)
+            requested_channel = self._resolve_score_channel(
+                history_df, score_channel or context.taxonomy_channel
+            )
             if pop_year == POP_ALL or pop_month == POP_ALL:
                 available = self._apply_population_filters(history_df, pop_year, pop_month)
                 current_window, _ = default_windows(available)
@@ -2201,21 +2280,19 @@ class DashboardService:
                 pop_month = f"{current_window.start.month:02d}"
             scope = build_publication_scope(
                 owner_support_company=context.service_origin,
+                survey_kind=context.survey_type,
+                taxonomy_channel=requested_channel,
                 year=pop_year,
                 month=pop_month,
                 causal_method=active_touchpoint_source,
                 edition_id=datetime.now(timezone.utc).isoformat(),
             )
-            history_df, _ = self._comment_analysis_frame(
-                context,
-                pop_year=pop_year,
-                pop_month=pop_month,
-                score_channel=DEFAULT_UI_SCORE_CHANNEL,
-                nps_group=nps_group,
-            )
-            publish_channel = self._resolve_score_channel(history_df, DEFAULT_UI_SCORE_CHANNEL)
+            # taxonomy_channel is retained on the wire for older Apps Script consumers.
+            scope["analysis_channel"] = requested_channel
+            history_df = self._load_nps_df(context)
+            publish_channel = self._resolve_score_channel(history_df, requested_channel)
             publish_group = self._resolve_nps_group(history_df, nps_group)
-            causal_channel = self._resolve_score_channel(history_df, DEFAULT_UI_SCORE_CHANNEL)
+            causal_channel = self._resolve_score_channel(history_df, requested_channel)
             causal_group = self._resolve_nps_group(history_df, POP_ALL)
             dashboard = dict(
                 self.nps_dashboard(
@@ -2231,6 +2308,7 @@ class DashboardService:
                 history_df=history_df,
                 pop_year=pop_year,
                 pop_month=pop_month,
+                score_channel=publish_channel,
             )
             dashboard_overview = cast(dict[str, object], dashboard.get("overview", {}))
             dashboard["overview"] = {
@@ -2282,6 +2360,9 @@ class DashboardService:
                 "scope": scope,
                 "filters": {
                     "service_origin": context.service_origin,
+                    "survey_type": context.survey_type,
+                    "taxonomy_channel": publish_channel,
+                    "analysis_channel": publish_channel,
                     "year": pop_year,
                     "month": pop_month,
                     "nps_group": publish_group,
@@ -2297,7 +2378,12 @@ class DashboardService:
                     "default": {"score_channel": publish_channel, "nps_group": publish_group},
                     "immutable": True,
                 },
-                "newsletter": newsletter,
+                "newsletter": {
+                    **newsletter,
+                    "survey_type": context.survey_type,
+                    "taxonomy_channel": publish_channel,
+                    "analysis_channel": publish_channel,
+                },
                 "screens": {
                     "dashboard": dashboard,
                     "comments": comments,
@@ -2318,7 +2404,7 @@ class DashboardService:
                 report_content=report.content,
                 compact_report_name=report.compact_file_name,
                 compact_report_content=report.compact_content,
-                file_name=f"nps-lens-publicacion-{date_stamp}.zip",
+                file_name=f"nps-lens-publicacion-{context.survey_type}-{date_stamp}.zip",
             )
             saved_path = self._persist_artifact(artifact.content, artifact.file_name)
             return replace(artifact, saved_path=str(saved_path))
@@ -2719,29 +2805,18 @@ class DashboardService:
         frame: pd.DataFrame,
         score_channel: str,
     ) -> pd.DataFrame:
-        if frame.empty or "Canal" not in frame.columns:
-            return frame
-        channel = str(score_channel or POP_ALL).strip()
-        if channel.casefold() in {POP_ALL.casefold(), "all"}:
-            return frame
-        mask = (
-            frame["Canal"].fillna("").astype(str).str.strip().str.casefold().eq(channel.casefold())
-        )
-        return frame.loc[mask]
+        return filter_channels(frame, score_channel)
 
     def _resolve_score_channel(
         self,
         frame: pd.DataFrame,
         score_channel: Optional[str],
     ) -> str:
-        available = self._available_score_channels(frame)
-        requested = str(score_channel or "").strip()
-        if requested:
-            for option in available:
-                if option.casefold() == requested.casefold():
-                    return option
-            return POP_ALL
-        return DEFAULT_UI_SCORE_CHANNEL
+        requested = canonical_channel(str(score_channel or DEFAULT_UI_SCORE_CHANNEL))
+        for option in self._available_score_channels(frame):
+            if option.casefold() == requested.casefold():
+                return option
+        return requested
 
     def _resolve_nps_group(self, frame: pd.DataFrame, nps_group: Optional[str]) -> str:
         available = _DEFAULT_NPS_GROUPS
@@ -2829,11 +2904,18 @@ class DashboardService:
     def _available_score_channels(self, frame: pd.DataFrame) -> list[str]:
         if frame.empty or "Canal" not in frame.columns:
             return _DEFAULT_SCORE_CHANNELS.copy()
-        values = _unique_string_values(frame["Canal"].tolist())
-        return [POP_ALL] + values if values else _DEFAULT_SCORE_CHANNELS.copy()
+        # Legacy multi-channel snapshots only expose supported observed channels.
+        # Do not change raw channel labels or filter historical classification jobs.
+        values = {
+            canonical_channel(value) for value in _unique_string_values(frame["Canal"].tolist())
+        }
+        return [
+            POP_ALL,
+            *(channel for channel in analysis_channels("termico")[1:] if channel in values),
+        ]
 
     def _helix_dataset_status(self, context: UploadContext) -> dict[str, object]:
-        stored = self.helix_store.get(DatasetContext(*self._context_key(context)))
+        stored = self.helix_store.get(self._helix_context(context))
         if stored is None:
             return {
                 "available": False,
@@ -2872,21 +2954,24 @@ class DashboardService:
             from io import StringIO
 
             return pd.read_json(StringIO(json.dumps(restored["helix"])), orient="table")
-        stored = self.helix_store.get(DatasetContext(*self._context_key(context)))
+        stored = self.helix_store.get(self._helix_context(context))
         if stored is None:
             return pd.DataFrame()
+        registry = self.taxonomy.registry(context)
         key = (
             "helix-frame",
             *self._context_key(context),
             self._path_revision(stored.path),
-            self.taxonomy.registry(context).signature("helix"),
+            registry.signature("helix"),
         )
         with self._analytics_lock:
             cached = self._frame_cache.get(key)
             if cached is not None:
                 self._frame_cache.move_to_end(key)
                 return cached
-            frame = self.taxonomy.registry(context).apply("helix", self.helix_store.load_df(stored))
+            frame = deduplicate_helix_incidents(
+                registry.apply("helix", self.helix_store.load_df(stored))
+            )
             return cast(
                 pd.DataFrame,
                 self._remember_bounded(
@@ -2912,6 +2997,7 @@ class DashboardService:
         )
         return [
             f"Owner Support Company: {context.service_origin}",
+            f"Tipo NPS: {survey_label(context.survey_type)}",
             f"Año: {pop_year}",
             f"Mes: {month_label or POP_ALL}",
             f"Canal: {score_channel or POP_ALL}",

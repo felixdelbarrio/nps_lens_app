@@ -82,6 +82,54 @@ def temporal_scope_mask(
     )
 
 
+def pairable_comment_mask(comment_dates: Any, incident_dates: Any, max_days_apart: int) -> Any:
+    """Existence of a valid temporal pair without a Cartesian join.
+
+    Search the latest preceding incident day for each comment. If even that day
+    lies outside the lookback, no earlier incident can be a candidate.
+    """
+    import numpy as np
+    import pandas as pd
+
+    comments = pd.to_datetime(comment_dates, errors="coerce", utc=True).dt.normalize()
+    incident_days = (
+        pd.to_datetime(incident_dates, errors="coerce", utc=True).dt.normalize().dropna()
+    )
+    if incident_days.empty:
+        return pd.Series(False, index=comments.index)
+    days = np.unique(incident_days.to_numpy(dtype="datetime64[D]"))
+    values = comments.to_numpy(dtype="datetime64[D]")
+    positions = np.searchsorted(days, values, side="right") - 1
+    delta = values - days[np.clip(positions, 0, len(days) - 1)]
+    return pd.Series(
+        comments.notna().to_numpy()
+        & (positions >= 0)
+        & (delta <= np.timedelta64(max_days_apart, "D")),
+        index=comments.index,
+    )
+
+
+def pairable_incident_mask(comment_dates: Any, incident_dates: Any, max_days_apart: int) -> Any:
+    """Existence of a following comment within the inclusive lookback interval."""
+    import numpy as np
+    import pandas as pd
+
+    comments = pd.to_datetime(comment_dates, errors="coerce", utc=True).dt.normalize().dropna()
+    incidents = pd.to_datetime(incident_dates, errors="coerce", utc=True).dt.normalize()
+    if comments.empty:
+        return pd.Series(False, index=incidents.index)
+    days = np.unique(comments.to_numpy(dtype="datetime64[D]"))
+    values = incidents.to_numpy(dtype="datetime64[D]")
+    positions = np.searchsorted(days, values, side="left")
+    delta = days[np.clip(positions, 0, len(days) - 1)] - values
+    return pd.Series(
+        incidents.notna().to_numpy()
+        & (positions < len(days))
+        & (delta <= np.timedelta64(max_days_apart, "D")),
+        index=incidents.index,
+    )
+
+
 def evaluation_diagnostic(
     *,
     eligible: int = 0,

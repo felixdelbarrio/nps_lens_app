@@ -7,7 +7,17 @@ from typing import Any, Awaitable, Callable, Optional, cast
 from urllib.parse import quote
 
 import pandas as pd
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -34,6 +44,7 @@ from nps_lens.core.telemetry import RequestTimer, TelemetryCollector
 from nps_lens.domain.column_aliases import ColumnAliasRegistry
 from nps_lens.domain.models import UploadContext
 from nps_lens.domain.normalization import CATEGORICAL_DIMENSIONS, EquivalenceRegistry
+from nps_lens.domain.survey_scope import deletion_channel, ingest_scope_channel, survey_type
 from nps_lens.platform.downloads import persist_download
 from nps_lens.reports.taxonomy_excel import taxonomy_excel
 from nps_lens.repositories.sqlite_repository import SqliteNpsRepository
@@ -61,28 +72,22 @@ def _resolve_context(
     service_origin: Optional[str],
     service_origin_n1: Optional[str],
     service_origin_n2: Optional[str],
+    kind: str = "canal",
+    taxonomy_channel: str = "Todos",
 ) -> UploadContext:
     preferences = settings.ui_defaults()
+    try:
+        kind = survey_type(kind)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
     return UploadContext(
         service_origin=str(
             service_origin or preferences["service_origin"] or settings.default_service_origin
         ),
         service_origin_n1="",
         service_origin_n2="",
-    )
-
-
-def _optional_context(
-    service_origin: Optional[str],
-    service_origin_n1: Optional[str],
-    service_origin_n2: Optional[str],
-) -> Optional[UploadContext]:
-    if not service_origin:
-        return None
-    return UploadContext(
-        service_origin=service_origin,
-        service_origin_n1="",
-        service_origin_n2="",
+        survey_type=kind,
+        taxonomy_channel="Todos",
     )
 
 
@@ -276,6 +281,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 service_origin,
                 service_origin_n1,
                 service_origin_n2,
+                request.query_params.get("survey_type", "canal"),
+                request.query_params.get("taxonomy_channel", "Todos"),
             )
         )
         payload["access"] = access_payload(request)
@@ -284,16 +291,28 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     @app.get("/api/uploads", response_model=list[UploadResponse])
     def list_uploads(
         service_origin: Optional[str] = None,
+        survey_type: Optional[str] = None,
         service_layer: NpsService = Depends(get_service),
     ) -> list[dict[str, object]]:
-        uploads = service_layer.list_uploads()
         if service_origin:
+            if survey_type is not None:
+                from nps_lens.domain.survey_scope import survey_type as parse_survey_type
+
+                try:
+                    context = UploadContext(
+                        service_origin, survey_type=parse_survey_type(survey_type)
+                    )
+                except ValueError as exc:
+                    raise HTTPException(422, str(exc)) from exc
+                return service_layer.repository.list_uploads(context=context)
+            # Keep the older administration endpoint without a type for callers
+            # explicitly asking for a company's complete ingestion audit.
             return [
                 upload
-                for upload in uploads
-                if str(upload.get("service_origin", "")) == service_origin
-            ]
-        return uploads
+                for upload in service_layer.repository.list_uploads(limit=100_000)
+                if upload["service_origin"] == service_origin
+            ][:50]
+        return service_layer.list_uploads()
 
     @app.get("/api/uploads/helix")
     def list_helix_uploads(
@@ -301,6 +320,70 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         dashboard_layer: DashboardService = Depends(get_dashboard_service),
     ) -> list[dict[str, object]]:
         return dashboard_layer.list_helix_uploads(service_origin)
+
+    def _after_nps_deletion(
+        dashboard_layer: DashboardService, owner: str, kind: str, result: dict[str, int]
+    ) -> None:
+        if result["removed_uploads"] or result["removed_records"]:
+            context = UploadContext(owner, survey_type=kind)
+            if dashboard_layer.taxonomy.state(context).get("restored"):
+                dashboard_layer.taxonomy.resume_local(context)
+            dashboard_layer.clear_caches(context)
+
+    @app.get("/api/data/nps")
+    def nps_deletion_inventory(
+        request: Request,
+        service_origin: str,
+        kind: str = Query(..., alias="survey_type"),
+        channel: str = "Todos",
+        offset: int = Query(0, ge=0),
+        limit: int = Query(50, ge=1, le=100),
+        service_layer: NpsService = Depends(get_service),
+    ) -> dict[str, Any]:
+        require_admin(request)
+        if service_origin not in request.app.state.settings.allowed_service_origins:
+            raise HTTPException(422, "La compañía no está configurada.")
+        try:
+            selected_type = survey_type(kind)
+            return service_layer.repository.deletion_inventory(
+                service_origin,
+                selected_type,
+                deletion_channel(selected_type, channel),
+                offset=offset,
+                limit=limit,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.delete("/api/data/nps")
+    def delete_nps_scope(
+        request: Request,
+        service_origin: str,
+        kind: str = Query(..., alias="survey_type"),
+        channel: str = "Todos",
+        upload_id: str | None = None,
+        expected_uploads: int | None = Query(None, ge=0),
+        service_layer: NpsService = Depends(get_service),
+        dashboard_layer: DashboardService = Depends(get_dashboard_service),
+    ) -> dict[str, int]:
+        require_admin(request)
+        try:
+            selected_type = survey_type(kind)
+            selected_channel = deletion_channel(selected_type, channel)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        try:
+            result = service_layer.delete_scoped_uploads(
+                service_origin,
+                selected_type,
+                selected_channel,
+                upload_id=upload_id,
+                expected_uploads=expected_uploads,
+            )
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        _after_nps_deletion(dashboard_layer, service_origin, selected_type, result)
+        return result
 
     @app.delete("/api/uploads/nps/{upload_id}")
     def delete_nps_upload(
@@ -311,11 +394,20 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         dashboard_layer: DashboardService = Depends(get_dashboard_service),
     ) -> dict[str, int]:
         require_admin(request)
+        target = service_layer.repository.get_upload(upload_id)
+        if target is None or target["service_origin"] != service_origin:
+            raise HTTPException(404, "La ingesta no pertenece a la geografía seleccionada.")
         try:
-            result = service_layer.delete_upload(upload_id, service_origin)
+            kind = survey_type(
+                request.query_params.get("survey_type") or str(target["survey_type"])
+            )
+            channel = deletion_channel(kind, request.query_params.get("channel", "Todos"))
+            result = service_layer.delete_upload(
+                upload_id, service_origin, kind=kind, channel=channel
+            )
         except ValueError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        dashboard_layer.clear_caches()
+            raise HTTPException(409, str(exc)) from exc
+        _after_nps_deletion(dashboard_layer, service_origin, kind, result)
         return result
 
     @app.delete("/api/uploads/helix/{upload_id}")
@@ -332,27 +424,31 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.delete("/api/data")
-    def delete_owner_data(
-        service_origin: str,
-        request: Request,
-        service_layer: NpsService = Depends(get_service),
-        dashboard_layer: DashboardService = Depends(get_dashboard_service),
-    ) -> dict[str, object]:
+    def delete_owner_data(service_origin: str, request: Request) -> None:
         require_admin(request)
-        nps = service_layer.delete_owner_data(service_origin)
-        helix = dashboard_layer.delete_owner_helix_data(service_origin)
-        dashboard_layer.clear_caches()
-        return {"owner_support_company": service_origin, "nps": nps, "helix": helix}
+        # Older clients must not silently erase all survey types and Helix.
+        raise HTTPException(
+            409,
+            "El borrado global de la compañía ya no está disponible. Selecciona país, tipo y cargas en Ingesta > Borrado de datos.",
+        )
 
     @app.get("/api/summary", response_model=SummaryResponse)
     def summary(
+        request: Request,
         service_origin: Optional[str] = None,
         service_origin_n1: Optional[str] = None,
         service_origin_n2: Optional[str] = None,
         service_layer: NpsService = Depends(get_service),
     ) -> dict[str, object]:
         return service_layer.summary(
-            _optional_context(service_origin, service_origin_n1, service_origin_n2)
+            _resolve_context(
+                request.app.state.settings,
+                service_origin,
+                service_origin_n1,
+                service_origin_n2,
+                request.query_params.get("survey_type", "canal"),
+                request.query_params.get("taxonomy_channel", "Todos"),
+            )
         )
 
     @app.post("/api/reprocess", response_model=SummaryResponse)
@@ -365,7 +461,14 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     ) -> dict[str, object]:
         require_admin(request)
         return service_layer.summary(
-            _optional_context(service_origin, service_origin_n1, service_origin_n2)
+            _resolve_context(
+                request.app.state.settings,
+                service_origin,
+                service_origin_n1,
+                service_origin_n2,
+                request.query_params.get("survey_type", "canal"),
+                request.query_params.get("taxonomy_channel", "Todos"),
+            )
         )
 
     @app.post("/api/uploads/nps", response_model=UploadResponse)
@@ -376,6 +479,9 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         service_origin_n1: str = Form(""),
         service_origin_n2: str = Form(""),
         sheet_name: str = Form(""),
+        survey_kind: str = Form("canal", alias="survey_type"),
+        country_attested: bool = Form(False),
+        survey_channel: str = Form(""),
         service_layer: NpsService = Depends(get_service),
         dashboard_layer: DashboardService = Depends(get_dashboard_service),
     ) -> dict[str, object]:
@@ -389,21 +495,29 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         if not payload:
             raise HTTPException(status_code=400, detail="El fichero está vacío.")
 
-        result = service_layer.ingest_excel(
-            filename=filename,
-            payload=payload,
-            context=UploadContext(
-                service_origin=service_origin,
-                service_origin_n1="",
-                service_origin_n2="",
-            ),
-            sheet_name=sheet_name,
-        )
-        if result["status"] == "completed" and dashboard_layer.taxonomy.state(
-            UploadContext(service_origin)
-        ).get("restored"):
-            dashboard_layer.taxonomy.resume_local(UploadContext(service_origin))
-        dashboard_layer.clear_caches()
+        if service_origin not in request.app.state.settings.allowed_service_origins:
+            raise HTTPException(422, "La compañía no está configurada.")
+        try:
+            kind = survey_type(survey_kind or "canal")
+            channel = ingest_scope_channel(kind, survey_channel)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        context = UploadContext(service_origin, survey_type=kind, survey_channel=channel)
+        try:
+            result = service_layer.ingest_excel(
+                filename=filename,
+                payload=payload,
+                context=context,
+                sheet_name=sheet_name,
+                validate_company=True,
+                country_attested=country_attested,
+            )
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        if result["status"] == "completed":
+            if dashboard_layer.taxonomy.state(context).get("restored"):
+                dashboard_layer.taxonomy.resume_local(context)
+            dashboard_layer.clear_caches(context)
         return result
 
     @app.post("/api/uploads/nps/{upload_id}/replace", response_model=UploadResponse)
@@ -423,10 +537,11 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 str(result["service_origin"]),
                 str(result["service_origin_n1"]),
                 str(result["service_origin_n2"]),
+                survey_type=str(result["survey_type"]),
             )
             if dashboard_layer.taxonomy.state(context).get("restored"):
                 dashboard_layer.taxonomy.resume_local(context)
-        dashboard_layer.clear_caches()
+            dashboard_layer.clear_caches(context)
         return result
 
     @app.post("/api/uploads/helix", response_model=HelixUploadResponse)
@@ -449,6 +564,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         if not payload:
             raise HTTPException(status_code=400, detail="El fichero está vacío.")
 
+        if service_origin not in request.app.state.settings.allowed_service_origins:
+            raise HTTPException(422, "La compañía no está configurada.")
         result = dashboard_layer.ingest_helix_excel(
             filename=filename,
             payload=payload,
@@ -459,7 +576,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             ),
             sheet_name=sheet_name,
         )
-        dashboard_layer.clear_caches()
+        dashboard_layer.clear_caches(owner=service_origin)
         return result
 
     @app.get("/api/dashboard/context", response_model=ContextOptionsResponse)
@@ -476,6 +593,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 service_origin,
                 service_origin_n1,
                 service_origin_n2,
+                request.query_params.get("survey_type", "canal"),
+                request.query_params.get("taxonomy_channel", "Todos"),
             )
         )
         payload["access"] = access_payload(request)
@@ -568,6 +687,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             request.query_params.get("service_origin"),
             request.query_params.get("service_origin_n1"),
             request.query_params.get("service_origin_n2"),
+            request.query_params.get("survey_type", "canal"),
+            request.query_params.get("taxonomy_channel", "Todos"),
         )
 
     @app.get("/api/settings/equivalences")
@@ -632,10 +753,11 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         require_admin(request)
         try:
             registry = EquivalenceRegistry.from_dict(payload.model_dump())
-            dashboard_layer.taxonomy.save_equivalences(taxonomy_context(request), registry)
+            context = taxonomy_context(request)
+            dashboard_layer.taxonomy.save_equivalences(context, registry)
         except (OSError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        dashboard_layer.clear_caches()
+        dashboard_layer.clear_caches(context)
         return equivalences(request, dashboard_layer)
 
     @app.get("/api/settings/nps-column-aliases")
@@ -862,7 +984,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                     )
                 finally:
                     if stage == "classifier":
-                        dashboard_layer.clear_caches()
+                        dashboard_layer.clear_caches(context)
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
@@ -885,7 +1007,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                     if stage == "normalizer"
                     else handler.import_response(context, content, stage)
                 )
-                dashboard_layer.clear_caches()
+                dashboard_layer.clear_caches(context)
                 return result
         except (ValueError, OSError, TaxonomyDiscoveryError) as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -942,7 +1064,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 if template != "CURRENT" and template not in info["templates"]:
                     raise ValueError("La plantilla ya no está disponible.")
                 result = dashboard_layer.taxonomy.save_manual(context, branches, template=template)
-                dashboard_layer.clear_caches()
+                dashboard_layer.clear_caches(context)
                 return result
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -952,24 +1074,11 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     ) -> tuple[HelixExchange, UploadContext, dict[str, Any]]:
         handler = exchange(request, dashboard_layer)
         context = taxonomy_context(request)
-        mode = dashboard_layer.taxonomy.state(context)["active"]
         helix = HelixExchange(dashboard_layer.taxonomy, handler.downloads)
-        scope = engine_scope(request)
-        scope["score_channel"] = dashboard_layer._resolve_score_channel(
-            dashboard_layer._load_nps_df(context), scope["score_channel"]
-        )
         return (
             helix,
             context,
-            helix.inputs(
-                context,
-                dashboard_layer._load_helix_df(context),
-                mode,
-                channel_assignments=dashboard_layer.settings.service_origin_n2_map.get(
-                    context.service_origin, {}
-                ).get(scope["score_channel"], []),
-                **scope,
-            ),
+            dashboard_layer.helix_classification_inputs(context, helix, **engine_scope(request)),
         )
 
     @app.get("/api/taxonomy/helix")
@@ -1010,7 +1119,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 handler = HelixExchange(dashboard_layer.taxonomy, exchange_handler.downloads)
                 inputs = {"all_incident_frame": dashboard_layer._load_helix_df(context)}
                 result = handler.import_response(context, inputs, file.file.read(MAX_ZIP_BYTES + 1))
-                dashboard_layer.clear_caches()
+                dashboard_layer.clear_caches(context)
                 return result
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -1066,8 +1175,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             state = dashboard_layer.taxonomy.state(context)
             state["comment_engine" if kind == "comments" else "causal_engine"] = engine
             dashboard_layer.taxonomy.save_state(context, state)
-            dashboard_layer._frame_cache.clear()
-            dashboard_layer.taxonomy.clear_source_cache()
+            dashboard_layer.clear_caches(context)
             return {**status, "selected_engine": engine}
 
     @app.put("/api/taxonomy/settings")
@@ -1078,10 +1186,11 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     ) -> dict[str, Any]:
         require_admin(request)
         try:
+            context = taxonomy_context(request)
             result = dashboard_layer.taxonomy.configure(
-                taxonomy_context(request), payload.model_dump(exclude_none=True)
+                context, payload.model_dump(exclude_none=True)
             )
-            dashboard_layer.clear_caches()
+            dashboard_layer.clear_caches(context)
             return result
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -1125,7 +1234,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             snapshot = json.loads(content)
             context = taxonomy_context(request)
             dashboard_layer.taxonomy.restore(context, snapshot)
-            dashboard_layer.clear_caches()
+            dashboard_layer.clear_caches(context)
             return dashboard_layer.taxonomy.studio(context)
         except (ValueError, KeyError, TypeError) as exc:
             raise HTTPException(400, str(exc)) from exc
@@ -1137,7 +1246,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         require_admin(request)
         context = taxonomy_context(request)
         dashboard_layer.taxonomy.resume_local(context)
-        dashboard_layer.clear_caches()
+        dashboard_layer.clear_caches(context)
         return dashboard_layer.taxonomy.studio(context)
 
     @app.get("/api/dashboard/nps", response_model=DashboardResponse)
@@ -1164,6 +1273,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 service_origin,
                 service_origin_n1,
                 service_origin_n2,
+                request.query_params.get("survey_type", "canal"),
+                request.query_params.get("taxonomy_channel", "Todos"),
             ),
             pop_year=pop_year,
             pop_month=pop_month,
@@ -1200,6 +1311,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                     service_origin,
                     service_origin_n1,
                     service_origin_n2,
+                    request.query_params.get("survey_type", "canal"),
+                    request.query_params.get("taxonomy_channel", "Todos"),
                 ),
                 pop_year=pop_year,
                 pop_month=pop_month,
@@ -1238,6 +1351,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                     service_origin,
                     service_origin_n1,
                     service_origin_n2,
+                    request.query_params.get("survey_type", "canal"),
+                    request.query_params.get("taxonomy_channel", "Todos"),
                 ),
                 pop_year=pop_year,
                 pop_month=pop_month,
@@ -1275,6 +1390,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         pop_year: str = "Todos",
         pop_month: str = "Todos",
         nps_group: Optional[str] = None,
+        score_channel: Optional[str] = None,
         min_n: int = 200,
         min_similarity: float = LINK_MIN_SIMILARITY,
         max_days_apart: int = LINK_MAX_DAYS_APART,
@@ -1290,10 +1406,13 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                     service_origin,
                     service_origin_n1,
                     service_origin_n2,
+                    request.query_params.get("survey_type", "canal"),
+                    request.query_params.get("taxonomy_channel", "Todos"),
                 ),
                 pop_year=pop_year,
                 pop_month=pop_month,
                 nps_group=nps_group,
+                score_channel=score_channel or request.query_params.get("taxonomy_channel"),
                 min_n=min_n,
                 min_similarity=min_similarity,
                 max_days_apart=max_days_apart,
@@ -1342,6 +1461,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 service_origin,
                 service_origin_n1,
                 service_origin_n2,
+                request.query_params.get("survey_type", "canal"),
+                request.query_params.get("taxonomy_channel", "Todos"),
             ),
             pop_year=pop_year,
             pop_month=pop_month,
