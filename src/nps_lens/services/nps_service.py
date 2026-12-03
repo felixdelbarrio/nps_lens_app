@@ -11,6 +11,7 @@ from uuid import uuid4
 import pandas as pd
 
 from nps_lens.domain.models import UploadAttempt, UploadContext
+from nps_lens.domain.survey_scope import survey_type
 from nps_lens.ingest.base import ValidationIssue
 from nps_lens.ingest.nps_thermal import PARSER_VERSION, read_nps_thermal_excel
 from nps_lens.repositories.sqlite_repository import SqliteNpsRepository
@@ -27,6 +28,7 @@ class NpsService:
             settings.data_dir / "uploads", settings.column_aliases_path
         )
         self.repository.migrate_owner_support_company_context()
+        self.repository.migrate_survey_types()
         self.logger = logging.getLogger(__name__)
         repaired = self.repository.reconcile_processing_uploads()
         if repaired:
@@ -39,7 +41,10 @@ class NpsService:
         payload: bytes,
         context: UploadContext,
         sheet_name: Optional[str] = None,
+        validate_company: bool = False,
+        country_attested: bool = False,
     ) -> dict[str, object]:
+        survey_type(context.survey_type)
         upload_id = uuid4().hex
         uploaded_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         file_hash = hashlib.sha256(payload).hexdigest()
@@ -86,6 +91,8 @@ class NpsService:
             context=context,
             stored_path=stored_path,
             sheet_name=sheet_name,
+            validate_company=validate_company,
+            country_attested=country_attested,
         )
 
     def replace_duplicate_upload(self, upload_id: str) -> dict[str, object]:
@@ -97,6 +104,7 @@ class NpsService:
             service_origin=str(duplicate["service_origin"]),
             service_origin_n1=str(duplicate["service_origin_n1"]),
             service_origin_n2=str(duplicate["service_origin_n2"]),
+            survey_type=str(duplicate["survey_type"]),
         )
         completed = self.repository.find_completed_upload(str(duplicate["file_hash"]), context)
         if completed is None:
@@ -129,6 +137,8 @@ class NpsService:
         stored_path: Path,
         sheet_name: Optional[str],
         replaced_upload_id: Optional[str] = None,
+        validate_company: bool = False,
+        country_attested: bool = False,
     ) -> dict[str, object]:
         result = read_nps_thermal_excel(
             str(stored_path),
@@ -137,6 +147,9 @@ class NpsService:
             service_origin_n2=context.service_origin_n2,
             sheet_name=sheet_name or None,
             column_aliases_path=self.settings.column_aliases_path,
+            survey_kind=context.survey_type,
+            validate_company=validate_company,
+            country_attested=country_attested,
         )
         raw_rows = self._meta_int(result.meta, "raw_rows", len(result.df))
         normalized_rows = self._meta_int(result.meta, "normalized_rows", len(result.df))
@@ -314,12 +327,14 @@ class NpsService:
         target = self.repository.get_upload(upload_id)
         if target is None or str(target["service_origin"]) != owner_support_company:
             raise ValueError("La ingesta NPS no existe para el Owner Support Company activo.")
+        kind = str(target["survey_type"])
         retained: list[tuple[str, str, pd.DataFrame]] = []
         for upload in reversed(self.repository.list_uploads(limit=100_000)):
             retained_id = str(upload["upload_id"])
             if (
                 retained_id == upload_id
                 or str(upload["service_origin"]) != owner_support_company
+                or str(upload["survey_type"]) != kind
                 or str(upload["status"]) != "completed"
             ):
                 continue
@@ -334,16 +349,21 @@ class NpsService:
                 service_origin_n1="",
                 service_origin_n2="",
                 column_aliases_path=self.settings.column_aliases_path,
+                survey_kind=str(upload["survey_type"]),
             )
             if any(issue.level == "ERROR" for issue in parsed.issues):
                 raise ValueError(
                     "No se puede borrar la ingesta porque un fichero histórico ya no cumple el contrato actual."
                 )
             retained.append((retained_id, str(upload["uploaded_at"]), parsed.df))
-        result = self.repository.delete_upload(upload_id, owner_support_company)
+        with self.repository._connect() as db:
+            before = int(db.execute("SELECT count(*) FROM records WHERE service_origin=? AND survey_type=?", (owner_support_company,kind)).fetchone()[0])
+        self.repository.rebuild_owner_records(owner_support_company, retained, kind=kind, deleted_upload_id=upload_id)
+        with self.repository._connect() as db:
+            after = int(db.execute("SELECT count(*) FROM records WHERE service_origin=? AND survey_type=?", (owner_support_company,kind)).fetchone()[0])
+        result = {"removed_uploads": 1, "removed_records": max(0,before-after)}
         for path in (self.settings.data_dir / "uploads").glob(f"{upload_id}__*"):
             path.unlink(missing_ok=True)
-        self.repository.rebuild_owner_records(owner_support_company, retained)
         return result
 
     def delete_owner_data(self, owner_support_company: str) -> dict[str, int]:
@@ -397,6 +417,7 @@ class NpsService:
             "parser_version": attempt.parser_version,
             "status": attempt.status,
             "service_origin": attempt.context.service_origin,
+            "survey_type": attempt.context.survey_type,
             "service_origin_n1": attempt.context.service_origin_n1,
             "service_origin_n2": attempt.context.service_origin_n2,
             "total_rows": attempt.total_rows,

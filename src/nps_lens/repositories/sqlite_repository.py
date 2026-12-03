@@ -12,8 +12,11 @@ import pandas as pd
 from nps_lens.core.nps_math import classify_nps_scores
 from nps_lens.domain.models import SummarySnapshot, UploadAttempt, UploadContext
 from nps_lens.domain.record_identity import business_keys
+from nps_lens.repositories.survey_migration import migrate_survey_schema
+from nps_lens.domain.survey_scope import survey_type
 
 CORE_COLUMNS = {
+    "survey_type",
     "source_channel",
     "source_lever",
     "source_sublever",
@@ -64,6 +67,16 @@ class SqliteNpsRepository:
                     with sqlite3.connect(backup) as target:
                         existing.backup(target)
         self._init_schema()
+        with self._connect() as db:
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version == 3:
+                backup = self.db_path.with_suffix(".before-survey.sqlite3")
+                if not backup.exists():
+                    with sqlite3.connect(backup) as target:
+                        db.backup(target)
+            if version < 4 and (version == 3 or not db.execute("SELECT 1 FROM records LIMIT 1").fetchone()):
+                db.execute("BEGIN IMMEDIATE")
+                migrate_survey_schema(db)
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.db_path)
@@ -312,6 +325,16 @@ class SqliteNpsRepository:
             connection.execute("DELETE FROM taxonomy_state")
             connection.execute("PRAGMA user_version = 3")
 
+    def migrate_survey_types(self) -> None:
+        with self._connect() as db:
+            if db.execute("PRAGMA user_version").fetchone()[0] < 4:
+                db.execute("BEGIN IMMEDIATE")
+                migrate_survey_schema(db)
+
+    def unassigned_records(self, owner: str) -> int:
+        with self._connect() as db:
+            return int(db.execute("SELECT count(*) FROM records WHERE service_origin=? AND survey_type='unassigned'", (owner,)).fetchone()[0])
+
     def find_completed_upload(
         self, file_hash: str, context: UploadContext
     ) -> Optional[dict[str, Any]]:
@@ -324,6 +347,7 @@ class SqliteNpsRepository:
                   AND service_origin = ?
                   AND service_origin_n1 = ?
                   AND service_origin_n2 = ?
+                  AND survey_type = ?
                   AND status = 'completed'
                 ORDER BY uploaded_at DESC
                 LIMIT 1
@@ -333,6 +357,7 @@ class SqliteNpsRepository:
                     context.service_origin,
                     context.service_origin_n1,
                     context.service_origin_n2,
+                    context.survey_type,
                 ),
             ).fetchone()
         return self._serialize_upload_row(row) if row is not None else None
@@ -365,8 +390,9 @@ class SqliteNpsRepository:
                     duplicate_in_file_rows,
                     duplicate_historical_rows,
                     extra_columns_json,
-                    missing_optional_columns_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    missing_optional_columns_json,
+                    survey_type
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(upload_id) DO UPDATE SET
                 filename = excluded.filename,
                 file_hash = excluded.file_hash,
@@ -383,7 +409,8 @@ class SqliteNpsRepository:
                 duplicate_in_file_rows = excluded.duplicate_in_file_rows,
                 duplicate_historical_rows = excluded.duplicate_historical_rows,
                 extra_columns_json = excluded.extra_columns_json,
-                missing_optional_columns_json = excluded.missing_optional_columns_json
+                missing_optional_columns_json = excluded.missing_optional_columns_json,
+                survey_type = excluded.survey_type
                 """,
                 (
                     attempt.upload_id,
@@ -403,6 +430,7 @@ class SqliteNpsRepository:
                     attempt.duplicate_historical_rows,
                     json.dumps(attempt.extra_columns, ensure_ascii=False),
                     json.dumps(attempt.missing_optional_columns, ensure_ascii=False),
+                    attempt.context.survey_type,
                 ),
             )
             connection.execute(
@@ -491,7 +519,6 @@ class SqliteNpsRepository:
         if not rows:
             return 0, 0, 0
 
-        business_keys = [str(row["_business_key"]) for row in rows]
         inserted = 0
         updated = 0
         duplicate_historical = 0
@@ -501,6 +528,32 @@ class SqliteNpsRepository:
             self._connect() if _connection is None else nullcontext(_connection),
         )
         with connection_context as connection:
+            # Keep migrated opaque IDs stable, including after upload replay. Reserve a
+            # different physical key when the same survey ID exists in another type.
+            if not connection.in_transaction:
+                connection.execute("BEGIN IMMEDIATE")
+            grouped: dict[tuple[str, str], list[dict[str, Any]]] = {}
+            for row in rows:
+                kind = str(row.get("survey_type", "canal"))
+                if kind != "unassigned":
+                    survey_type(kind)
+                grouped.setdefault((str(row.get("service_origin", "")), kind), []).append(row)
+            for (owner, kind), group in grouped.items():
+                for start in range(0, len(group), 400):
+                    batch = group[start:start + 400]
+                    bases = [str(row["_business_key"]) for row in batch]
+                    marks = ",".join("?" for _ in bases)
+                    known = dict(connection.execute(f"SELECT base_key,business_key FROM nps_response_identity WHERE owner=? AND survey_type=? AND base_key IN ({marks})", (owner,kind,*bases)))
+                    missing = list(dict.fromkeys(base for base in bases if base not in known))
+                    if missing:
+                        occupied = {row[0] for row in connection.execute(f"SELECT business_key FROM nps_response_identity WHERE business_key IN ({marks})", bases)}
+                        for base in missing:
+                            key = base if kind == "canal" and base not in occupied else f"{base}:nps:{kind}"
+                            known[base] = key
+                        connection.executemany("INSERT INTO nps_response_identity VALUES (?,?,?,?)", [(owner,kind,base,known[base]) for base in missing])
+                    for row in batch:
+                        row["_business_key"] = known[str(row["_business_key"])]
+            business_keys = [str(row["_business_key"]) for row in rows]
             existing: dict[str, dict[str, Any]] = {}
             for start in range(0, len(business_keys), _SQLITE_IN_BATCH_SIZE):
                 chunk = business_keys[start : start + _SQLITE_IN_BATCH_SIZE]
@@ -556,6 +609,7 @@ class SqliteNpsRepository:
                     uploaded_at,
                     uploaded_at,
                     1,
+                    str(row.get("survey_type", "canal")),
                 )
 
                 if business_key not in existing:
@@ -643,8 +697,8 @@ class SqliteNpsRepository:
                             last_upload_id,
                             first_seen_at,
                             last_seen_at,
-                            times_seen, source_preserved
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                            times_seen, survey_type, source_preserved
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                         """,
                 inserts,
             )
@@ -750,9 +804,9 @@ class SqliteNpsRepository:
         params: list[Any] = []
         if context is not None:
             query += """
-                WHERE service_origin = ?
+                WHERE service_origin = ? AND survey_type = ?
             """
-            params.append(context.service_origin)
+            params.extend((context.service_origin, context.survey_type))
         query += """
             ORDER BY uploaded_at DESC
             LIMIT ?
@@ -787,20 +841,26 @@ class SqliteNpsRepository:
         self,
         owner_support_company: str,
         uploads: list[tuple[str, str, pd.DataFrame]],
+        *, kind: str | None = None, deleted_upload_id: str | None = None,
     ) -> int:
         """Replay retained NPS ingestions so deleting one upload restores prior versions."""
         with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            clause = " AND survey_type = ?" if kind is not None else ""
+            params = (owner_support_company, kind) if kind is not None else (owner_support_company,)
+            if deleted_upload_id is not None:
+                if not connection.execute(f"SELECT 1 FROM uploads WHERE upload_id=? AND service_origin=?{clause}", (deleted_upload_id,*params)).fetchone():
+                    raise ValueError("La carga no pertenece al ámbito seleccionado.")
+                connection.execute("DELETE FROM uploads WHERE upload_id=?", (deleted_upload_id,))
+            connection.execute(f"DELETE FROM records WHERE service_origin = ?{clause}", params)
             connection.execute(
-                "DELETE FROM records WHERE service_origin = ?", (owner_support_company,)
-            )
-            connection.execute(
-                """
+                f"""
                 DELETE FROM upload_records
                 WHERE upload_id IN (
-                    SELECT upload_id FROM uploads WHERE service_origin = ?
+                    SELECT upload_id FROM uploads WHERE service_origin = ?{clause}
                 )
                 """,
-                (owner_support_company,),
+                params,
             )
             for upload_id, uploaded_at, frame in uploads:
                 self.upsert_records(
@@ -814,20 +874,21 @@ class SqliteNpsRepository:
     def delete_owner_data(self, owner_support_company: str) -> dict[str, int]:
         """Delete all NPS records and ingestion history for one owner company."""
         with self._connect() as connection:
+            connection.execute("DELETE FROM nps_response_identity WHERE owner=?", (owner_support_company,))
             removed_records = connection.execute(
                 "DELETE FROM records WHERE service_origin = ?", (owner_support_company,)
             ).rowcount
             removed_uploads = connection.execute(
                 "DELETE FROM uploads WHERE service_origin = ?", (owner_support_company,)
             ).rowcount
-            connection.execute(
-                "DELETE FROM taxonomy_artifacts WHERE context = ? OR context LIKE ?",
-                (owner_support_company, f"{owner_support_company}:%"),
-            )
-            connection.execute(
-                "DELETE FROM taxonomy_state WHERE context = ? OR context LIKE ?",
-                (owner_support_company, f"{owner_support_company}:%"),
-            )
+            tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            prefix = owner_support_company + ":survey:"
+            if {"taxonomy_exchange", "taxonomy_exchange_batches"} <= tables:
+                connection.execute("DELETE FROM taxonomy_exchange_batches WHERE job IN (SELECT id FROM taxonomy_exchange WHERE context=? OR substr(context,1,?)=?)", (owner_support_company,len(prefix),prefix))
+            from nps_lens.repositories.survey_migration import CONTEXT_TABLES
+            for table in CONTEXT_TABLES:
+                if table in tables:
+                    connection.execute(f"DELETE FROM {table} WHERE context=? OR substr(context,1,?)=?", (owner_support_company,len(prefix),prefix))
         return {
             "removed_records": max(0, removed_records),
             "removed_uploads": max(0, removed_uploads),
@@ -873,6 +934,7 @@ class SqliteNpsRepository:
                 service_origin,
                 service_origin_n1,
                 service_origin_n2,
+                survey_type,
                 normalized_text AS _text_norm,
                 business_key AS _business_key,
                 record_fingerprint AS _record_fingerprint
@@ -881,9 +943,12 @@ class SqliteNpsRepository:
         params: list[Any] = []
         if context is not None:
             query += """
-                WHERE service_origin = ?
+                WHERE service_origin = ? AND survey_type = ?
             """
-            params.append(context.service_origin)
+            params.extend((context.service_origin, context.survey_type))
+        if context is not None and context.taxonomy_channel.casefold() != "todos":
+            query += " AND lower(trim(source_channel)) = lower(trim(?))"
+            params.append(context.taxonomy_channel)
         query += " ORDER BY response_at ASC"
 
         with self._connect() as connection:
@@ -916,19 +981,21 @@ class SqliteNpsRepository:
     def records_profile(self, context: UploadContext) -> dict[str, object]:
         """Return navigation metadata without materializing the customer corpus."""
         with self._connect() as connection:
+            channel_clause = "" if context.taxonomy_channel.casefold() == "todos" else " AND lower(trim(source_channel))=lower(trim(?))"
+            params = (context.service_origin, context.survey_type) if not channel_clause else (context.service_origin, context.survey_type, context.taxonomy_channel)
             rows = connection.execute(
-                """
+                f"""
                 SELECT
                     substr(response_at, 1, 4) AS year,
                     substr(response_at, 6, 2) AS month,
                     source_channel AS channel,
                     COUNT(*) AS row_count
                 FROM records
-                WHERE service_origin = ?
+                WHERE service_origin = ? AND survey_type = ?{channel_clause}
                 GROUP BY year, month, channel
                 ORDER BY year, month, channel
                 """,
-                (context.service_origin,),
+                params,
             ).fetchall()
 
         periods: set[tuple[str, str]] = set()
@@ -951,7 +1018,7 @@ class SqliteNpsRepository:
             "score_channels": channels,
         }
 
-    def channels_by_owner(self, owners: list[str]) -> dict[str, list[str]]:
+    def channels_by_owner(self, owners: list[str], kind: str = "canal") -> dict[str, list[str]]:
         """Return the source NPS channels observed for each Owner Support Company."""
         result: dict[str, list[str]] = {owner: [] for owner in owners}
         if not owners:
@@ -962,11 +1029,11 @@ class SqliteNpsRepository:
                 f"""
                 SELECT service_origin, source_channel
                 FROM records
-                WHERE service_origin IN ({placeholders}) AND trim(source_channel) <> ''
+                WHERE service_origin IN ({placeholders}) AND survey_type = ? AND trim(source_channel) <> ''
                 GROUP BY service_origin, source_channel
                 ORDER BY service_origin, source_channel
                 """,
-                owners,
+                [*owners, kind],
             ).fetchall()
         for row in rows:
             owner = str(row["service_origin"])
@@ -986,9 +1053,9 @@ class SqliteNpsRepository:
             params: list[Any] = []
             if context is not None:
                 query += """
-                    WHERE service_origin = ?
+                    WHERE service_origin = ? AND survey_type = ?
                 """
-                params.append(context.service_origin)
+                params.extend((context.service_origin, context.survey_type))
             duplicates_prevented_row = connection.execute(query, params).fetchone()
         duplicates_prevented = (
             int(duplicates_prevented_row["duplicates"]) if duplicates_prevented_row else 0
@@ -1063,6 +1130,7 @@ class SqliteNpsRepository:
             "parser_version": str(row["parser_version"]),
             "status": str(row["status"]),
             "service_origin": str(row["service_origin"]),
+            "survey_type": str(row["survey_type"]),
             "service_origin_n1": str(row["service_origin_n1"]),
             "service_origin_n2": str(row["service_origin_n2"]),
             "total_rows": int(row["total_rows"]),

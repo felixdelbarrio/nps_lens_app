@@ -10,11 +10,12 @@ import pandas as pd
 from nps_lens import PIPELINE_VERSION
 from nps_lens.core.nps_math import classify_nps_scores, normalize_nps_scores
 from nps_lens.domain.column_aliases import ColumnAliasRegistry
+from nps_lens.domain.survey_scope import normalized_label, survey_type
 from nps_lens.domain.record_identity import business_keys, hash_rows, resolve_response_identity
 from nps_lens.ingest.base import IngestResult, ValidationIssue, require_columns
 from nps_lens.ingest.features import add_precomputed_features
 
-PARSER_VERSION = "2026.09.23.ingestion-evidence-v26"
+PARSER_VERSION = "2026.12.03.survey-scope-v4"
 
 NPS_THERMAL_REQUIRED = [
     "Fecha",
@@ -33,6 +34,7 @@ NPS_THERMAL_OPTIONAL = [
     "service_origin",
     "service_origin_n1",
     "service_origin_n2",
+    "survey_type",
 ]
 
 SCHEMA_DRIFT_COLUMNS = {
@@ -144,6 +146,9 @@ def read_nps_thermal_excel(
     service_origin_n2: Optional[str] = None,
     sheet_name: Optional[Union[str, int]] = None,
     column_aliases_path: Optional[Path] = None,
+    survey_kind: str = "canal",
+    validate_company: bool = False,
+    country_attested: bool = False,
 ) -> IngestResult:
     sheet: Union[str, int] = sheet_name if sheet_name is not None and sheet_name != "" else 0
     df = pd.read_excel(path, sheet_name=sheet, engine="openpyxl", dtype=object)
@@ -269,7 +274,37 @@ def read_nps_thermal_excel(
             },
         )
 
+    if validate_company:
+        company_columns = [c for c in df.columns if normalized_label(str(c)) in {"service_origin", "owner support company", "pais", "country"}]
+        if not company_columns:
+            if country_attested:
+                issues.append(ValidationIssue(level="WARN", code="country_attested", message="El fichero no contiene país: se registra la confirmación expresa del operador."))
+            else:
+                issues.append(ValidationIssue(level="ERROR", code="missing_company_evidence", message="El fichero no identifica el país. Añade Service Origin, Owner Support Company, País o Country, o confirma expresamente el país de origen."))
+        else:
+            expected = normalized_label(str(service_origin)).removeprefix("bbva ")
+            for column in company_columns:
+                actual = df[column].fillna("").astype(str).map(lambda value: normalized_label(value).removeprefix("bbva "))
+                if not actual.eq(expected).all():
+                    issues.append(ValidationIssue(level="ERROR", code="company_mismatch", message="El fichero contiene filas sin país o de un país distinto al seleccionado.", column=str(column), details={"mismatched_rows":int((~actual.eq(expected)).sum())}))
+            if not any(issue.level == "ERROR" for issue in issues):
+                df["service_origin"] = str(service_origin)
+        for column in df.columns:
+            if normalized_label(str(column)) not in {"survey_type", "survey type", "tipo nps", "tipo de nps", "tipo de encuesta"}:
+                continue
+            try:
+                if not df[column].fillna("").astype(str).map(survey_type).eq(survey_kind).all():
+                    raise ValueError("Tipo distinto")
+            except ValueError:
+                issues.append(ValidationIssue(level="ERROR", code="survey_type_mismatch", message="El tipo de NPS declarado no coincide con el seleccionado.", column=str(column)))
+        if any(issue.level == "ERROR" for issue in issues):
+            return IngestResult(df.iloc[:0], issues, dataset_id_for(path, str(service_origin), ""), {"raw_rows":raw_rows})
+    if not validate_company and "service_origin" in df.columns:
+        expected = normalized_label(str(service_origin)).removeprefix("bbva ")
+        matches = df["service_origin"].fillna("").astype(str).map(lambda value: normalized_label(value).removeprefix("bbva ")).eq(expected)
+        df.loc[matches, "service_origin"] = str(service_origin)
     work = df.copy()
+    work["survey_type"] = survey_kind
     work["_source_row_number"] = work.index + 2
     work = _filter_context(work, "service_origin", str(service_origin), issues)
     work["service_origin"] = str(service_origin)

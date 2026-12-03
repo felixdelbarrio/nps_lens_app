@@ -324,6 +324,8 @@ class DesktopBridge:
         service_origin: str,
         service_origin_n1: str,
         service_origin_n2: str = "",
+        survey_type: str = "canal",
+        country_attested: bool = False,
     ) -> dict[str, Any]:
         return self._upload_file(
             endpoint="/api/uploads/nps",
@@ -331,6 +333,8 @@ class DesktopBridge:
             service_origin=service_origin,
             service_origin_n1=service_origin_n1,
             service_origin_n2=service_origin_n2,
+            survey_type=survey_type,
+            country_attested=country_attested,
         )
 
     def upload_helix_file(
@@ -356,6 +360,8 @@ class DesktopBridge:
         service_origin: str,
         service_origin_n1: str,
         service_origin_n2: str,
+        survey_type: str = "canal",
+        country_attested: bool = False,
     ) -> dict[str, Any]:
         source_path = Path(str(file_path)).expanduser().resolve()
         if not source_path.exists() or not source_path.is_file():
@@ -372,6 +378,7 @@ class DesktopBridge:
                 "service_origin": service_origin,
                 "service_origin_n1": service_origin_n1,
                 "service_origin_n2": service_origin_n2,
+                **({"survey_type": survey_type, "country_attested": str(country_attested).lower()} if endpoint == "/api/uploads/nps" else {}),
             },
             file_field="file",
             file_name=source_path.name,

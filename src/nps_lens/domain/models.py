@@ -11,6 +11,8 @@ class UploadContext:
     service_origin: str
     service_origin_n1: str = ""
     service_origin_n2: str = ""
+    survey_type: str = "canal"
+    taxonomy_channel: str = "Todos"
 
 
 @dataclass(frozen=True)

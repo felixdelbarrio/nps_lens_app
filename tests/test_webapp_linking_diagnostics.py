@@ -11,6 +11,7 @@ def test_linking_diagnostics_render_empty_results_and_escape_scope() -> None:
     shared = (ROOT / "webapp/apps-script/FilterControls.html").read_text()
     shared = shared.removeprefix("<script>\n").removesuffix("</script>\n")
     helpers = source.split("  const rows =", 1)[1].split("  const summaryViews", 1)[0]
+    population_helpers = source.split("  const ownerOf =", 1)[1].split("  function renderGeographies", 1)[0]
     functions = []
     for name in [
         "tableFrame",
@@ -31,6 +32,7 @@ def test_linking_diagnostics_render_empty_results_and_escape_scope() -> None:
             + shared
             + "\nconst rows ="
             + helpers
+            + "\nconst ownerOf =" + population_helpers
             + "\n".join(functions)
             + r"""
 const assert = require('node:assert/strict');
@@ -61,7 +63,8 @@ const linkingViews = [];
 const contentTabs = () => '';
 const hero = (title, copy, options) => title + copy + (options.body || '');
 // The method now lives in the shared screen filter context, not in the hero.
-const publication = {scope:{causal_method_label:'Recorridos rotos'},filters:{year:'2026',month:'03'}};
+const publication = {scope:{key:'edition',owner_support_company:'BBVA Argentina',survey_type:'canal',taxonomy_channel:'Web',causal_method_label:'Recorridos rotos'},filters:{year:'2026',month:'03',causal_channel:'App'}};
+const viewer={causalMethodLocked:true};const scopeCatalog=[];const filterOptions=values=>values.map(value=>({value,label:value}));
 const monthLabels = {'03':'Marzo'};
 const state = {area:'insights',section:'linking',view:'situation',evidenceTopic:''};
 const filterRoot = {};
@@ -79,10 +82,12 @@ window.NpsUI.mountFilters = (root,config) => {
 function assertLinkingScope(){
   renderScreenFilters();
   assert.equal(filterRoot.hidden,false);
-  assert.equal(filterConfig.values.channel,'Web');
+  assert.equal(filterConfig.values.channel,'App');
+  assert.equal(filterConfig.values.survey,'canal');
+  assert.equal(filterConfig.values.taxonomy,'Web');
   assert.equal(filterConfig.values.method,'Recorridos rotos');
   assert.deepEqual(filterConfig.fields.map(field=>[field.key,field.fixed]),
-    [['year',true],['month',true],['channel',true],['method',true]]);
+    [['survey',true],['taxonomy',true],['year',true],['month',true],['channel',true],['method',true]]);
 }
 let linking = {available:false, diagnostics};
 const empty = linkingView('situation');

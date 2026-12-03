@@ -25,6 +25,7 @@ type DatasetUploadCardProps = {
   onSubmit: (payload: UploadSelectionPayload) => Promise<void>;
   feedback: UploadFeedback;
   testId: string;
+  countryAttestation?: string;
 };
 
 export function DatasetUploadCard({
@@ -37,8 +38,10 @@ export function DatasetUploadCard({
   onSubmit,
   feedback,
   testId,
+  countryAttestation,
   disabled = false
 }: DatasetUploadCardProps) {
+  const [countryAttested, setCountryAttested] = useState(false);
   const [file, setFile] = useState<File | null>(null);
   const [desktopPickerAvailable, setDesktopPickerAvailable] = useState(() =>
     canUseDesktopFileBridge()
@@ -61,8 +64,10 @@ export function DatasetUploadCard({
     if (desktopPickerAvailable && desktopFile) {
       await onSubmit({
         desktopFilePath: desktopFile.path,
-        desktopFileName: desktopFile.name
+        desktopFileName: desktopFile.name,
+        countryAttested
       });
+      setCountryAttested(false);
       setDesktopFile(null);
       setFile(null);
       if (inputRef.current) {
@@ -73,7 +78,8 @@ export function DatasetUploadCard({
     if (!file) {
       return;
     }
-    await onSubmit({ file });
+    await onSubmit({ file, countryAttested });
+    setCountryAttested(false);
     setFile(null);
     setDesktopFile(null);
     if (inputRef.current) {
@@ -86,6 +92,7 @@ export function DatasetUploadCard({
     if (!selectedFile) {
       return;
     }
+    setCountryAttested(false);
     setDesktopFile(selectedFile);
     setFile(null);
     if (inputRef.current) {
@@ -152,6 +159,7 @@ export function DatasetUploadCard({
               data-testid={testId}
               disabled={disabled || uploading}
               onChange={(event) => {
+                setCountryAttested(false);
                 setFile(event.target.files?.[0] ?? null);
                 setDesktopFile(null);
               }}
@@ -161,6 +169,12 @@ export function DatasetUploadCard({
         </label>
       </div>
 
+      {countryAttestation && hasSelectedFile ? (
+        <label className="inline-actions">
+          <input type="checkbox" checked={countryAttested} disabled={disabled || uploading} onChange={event => setCountryAttested(event.target.checked)} />
+          <span>Si el fichero no incluye país, confirmo que todas sus respuestas pertenecen a {countryAttestation}. Si incluye país, se comprobará igualmente.</span>
+        </label>
+      ) : null}
       <button className="button primary" disabled={disabled || uploading || !hasSelectedFile} type="submit">
         {uploading ? "Importando..." : ctaLabel}
       </button>

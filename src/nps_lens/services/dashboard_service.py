@@ -84,6 +84,7 @@ from nps_lens.domain.helix_links import (
     resolve_helix_incident_url,
 )
 from nps_lens.domain.models import UploadContext
+from nps_lens.domain.survey_scope import survey_label
 from nps_lens.domain.privacy import redact_operational_snippet, redact_public_payload
 from nps_lens.domain.publication_scope import build_publication_scope
 from nps_lens.domain.record_identity import analytical_response_ids
@@ -351,10 +352,14 @@ class DashboardService:
 
     @staticmethod
     def _context_key(context: UploadContext) -> tuple[str, str, str]:
-        return (context.service_origin, "", "")
+        return (context.service_origin, context.survey_type, context.taxonomy_channel.casefold())
+
+    @staticmethod
+    def _helix_context(context: UploadContext) -> DatasetContext:
+        return DatasetContext(context.service_origin, "", "")
 
     def _data_revision(self, context: UploadContext) -> tuple[object, ...]:
-        dataset_context = DatasetContext(*self._context_key(context))
+        dataset_context = self._helix_context(context)
         stored = self.helix_store.get(dataset_context)
         helix_revision = self._path_revision(stored.path) if stored else (0, 0)
         database_revision = (
@@ -690,7 +695,7 @@ class DashboardService:
                 POP_ALL,
                 *sorted(month for period_year, month in periods if period_year == year),
             ]
-        stored_helix = self.helix_store.get(DatasetContext(*self._context_key(context)))
+        stored_helix = self.helix_store.get(self._helix_context(context))
         helix_periods = self.helix_store.available_periods(stored_helix) if stored_helix else []
         causal_default_year, causal_default_month = self._latest_common_period_values(
             periods, helix_periods
@@ -707,7 +712,7 @@ class DashboardService:
             "status": latest_upload[0]["status"] if latest_upload else "missing",
         }
         helix_dataset = self._helix_dataset_status(context)
-        channels_by_owner = self.repository.channels_by_owner(self.settings.allowed_service_origins)
+        channels_by_owner = self.repository.channels_by_owner(self.settings.allowed_service_origins, context.survey_type)
         return {
             "default_service_origin": preferences["service_origin"],
             "default_service_origin_n1": "",
@@ -728,6 +733,7 @@ class DashboardService:
             "causal_method_options": causal_method_options(),
             "preferences": preferences,
             "nps_dataset": nps_dataset,
+            "unassigned_nps_rows": self.repository.unassigned_records(context.service_origin),
             "helix_dataset": helix_dataset,
         }
 
@@ -1943,6 +1949,8 @@ class DashboardService:
         )
         scope = {
             "company": context.service_origin,
+            "survey_type": context.survey_type,
+            "taxonomy_channel": context.taxonomy_channel,
             "channel": score_channel or POP_ALL,
             "year": pop_year,
             "month": pop_month,
@@ -2034,7 +2042,7 @@ class DashboardService:
         touchpoint_source: str = "",
         report_dimension_analysis: str = "",
     ) -> BusinessPptResult:
-        context = UploadContext(*self._context_key(context))
+        context = replace(context, service_origin_n1="", service_origin_n2="")
         report_context = self._report_classification_context(
             context,
             pop_year=pop_year,
@@ -2189,6 +2197,8 @@ class DashboardService:
                 pop_month = f"{current_window.start.month:02d}"
             scope = build_publication_scope(
                 owner_support_company=context.service_origin,
+                survey_kind=context.survey_type,
+                taxonomy_channel=context.taxonomy_channel,
                 year=pop_year,
                 month=pop_month,
                 causal_method=active_touchpoint_source,
@@ -2201,9 +2211,10 @@ class DashboardService:
                 score_channel=DEFAULT_UI_SCORE_CHANNEL,
                 nps_group=nps_group,
             )
-            publish_channel = self._resolve_score_channel(history_df, DEFAULT_UI_SCORE_CHANNEL)
+            requested_channel = context.taxonomy_channel if context.taxonomy_channel.casefold() != "todos" else DEFAULT_UI_SCORE_CHANNEL
+            publish_channel = self._resolve_score_channel(history_df, requested_channel)
             publish_group = self._resolve_nps_group(history_df, nps_group)
-            causal_channel = self._resolve_score_channel(history_df, DEFAULT_UI_SCORE_CHANNEL)
+            causal_channel = self._resolve_score_channel(history_df, requested_channel)
             causal_group = self._resolve_nps_group(history_df, POP_ALL)
             dashboard = dict(
                 self.nps_dashboard(
@@ -2270,6 +2281,8 @@ class DashboardService:
                 "scope": scope,
                 "filters": {
                     "service_origin": context.service_origin,
+                    "survey_type": context.survey_type,
+                    "taxonomy_channel": context.taxonomy_channel,
                     "year": pop_year,
                     "month": pop_month,
                     "nps_group": publish_group,
@@ -2285,7 +2298,7 @@ class DashboardService:
                     "default": {"score_channel": publish_channel, "nps_group": publish_group},
                     "immutable": True,
                 },
-                "newsletter": newsletter,
+                "newsletter": {**newsletter, "survey_type": context.survey_type, "taxonomy_channel": context.taxonomy_channel},
                 "screens": {
                     "dashboard": dashboard,
                     "comments": comments,
@@ -2306,7 +2319,7 @@ class DashboardService:
                 report_content=report.content,
                 compact_report_name=report.compact_file_name,
                 compact_report_content=report.compact_content,
-                file_name=f"nps-lens-publicacion-{date_stamp}.zip",
+                file_name=f"nps-lens-publicacion-{context.survey_type}-{date_stamp}.zip",
             )
             saved_path = self._persist_artifact(artifact.content, artifact.file_name)
             return replace(artifact, saved_path=str(saved_path))
@@ -2821,7 +2834,7 @@ class DashboardService:
         return [POP_ALL] + values if values else _DEFAULT_SCORE_CHANNELS.copy()
 
     def _helix_dataset_status(self, context: UploadContext) -> dict[str, object]:
-        stored = self.helix_store.get(DatasetContext(*self._context_key(context)))
+        stored = self.helix_store.get(self._helix_context(context))
         if stored is None:
             return {
                 "available": False,
@@ -2860,7 +2873,7 @@ class DashboardService:
             from io import StringIO
 
             return pd.read_json(StringIO(json.dumps(restored["helix"])), orient="table")
-        stored = self.helix_store.get(DatasetContext(*self._context_key(context)))
+        stored = self.helix_store.get(self._helix_context(context))
         if stored is None:
             return pd.DataFrame()
         key = (
@@ -2902,6 +2915,8 @@ class DashboardService:
         )
         return [
             f"Owner Support Company: {context.service_origin}",
+            f"Tipo NPS: {survey_label(context.survey_type)}",
+            f"Taxonomía: {context.taxonomy_channel}",
             f"Año: {pop_year}",
             f"Mes: {month_label or POP_ALL}",
             f"Canal: {score_channel or POP_ALL}",

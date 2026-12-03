@@ -67,3 +67,5 @@ class PresentationContext:
     baseline_label: str
     dimensions: dict[str, DimensionViewModel]
     causal: CausalViewModel
+    survey_label: str = ""
+    taxonomy_channel: str = "Todos"

@@ -81,6 +81,9 @@ def build_preview(
                 {
                     "scopeKey": str(payload.get("scope", {}).get("key", "local")),
                     "label": str(payload.get("scope", {}).get("label", "Edición local")),
+                    "ownerSupportCompany": payload["scope"].get("owner_support_company", ""),
+                    "surveyType": payload["scope"].get("survey_type", "unassigned"),
+                    "taxonomyChannel": payload["scope"].get("taxonomy_channel", "Todos"),
                 }
             ]
             if isinstance(payload.get("scope"), dict)

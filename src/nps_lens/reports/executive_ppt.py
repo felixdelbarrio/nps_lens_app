@@ -8,7 +8,7 @@ import textwrap
 import unicodedata
 from collections import OrderedDict
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from io import BytesIO
 from threading import RLock
@@ -48,6 +48,7 @@ from nps_lens.domain.analysis_labels import TOPIC_METRIC_CAPTION, negative_gap_h
 from nps_lens.domain.causal_methods import get_causal_method_spec
 from nps_lens.domain.privacy import redact_operational_snippet, redact_public_payload
 from nps_lens.domain.topic_labels import topic_paths
+from nps_lens.domain.survey_scope import survey_label
 from nps_lens.platform.resources import resource_root
 from nps_lens.reports.chart_renderer import render_png
 from nps_lens.reports.coherence import (
@@ -2892,7 +2893,7 @@ def _fill_template_deck(
     )
     scope = " · ".join(
         value
-        for value in (context.service_origin, context.service_origin_n1, context.service_origin_n2)
+        for value in (context.service_origin, context.service_origin_n1, context.service_origin_n2, context.survey_label, context.taxonomy_channel if context.taxonomy_channel != "Todos" else "")
         if value
     )
     _set_template_text(
@@ -3311,6 +3312,9 @@ def generate_business_review_ppt(
         gap_population=gap_population,
     )
 
+    scope = _dict_payload((report_context or {}).get("scope", {}))
+    if scope.get("survey_type"):
+        context = replace(context, survey_label="NPS " + survey_label(str(scope["survey_type"])), taxonomy_channel=str(scope.get("taxonomy_channel", "Todos")))
     _fill_template_deck(
         prs,
         context=context,
@@ -3324,7 +3328,7 @@ def generate_business_review_ppt(
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M")
     file_name = (
         f"nps-comentarios-incidencias-{_slug(service_origin)}-"
-        f"{_slug(service_origin_n1)}-{stamp}.pptx"
+        f"{_slug(context.survey_label or service_origin_n1)}-{_slug(context.taxonomy_channel)}-{stamp}.pptx"
     )
 
     buff = BytesIO()

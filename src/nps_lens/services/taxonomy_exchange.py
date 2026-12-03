@@ -410,10 +410,10 @@ class TaxonomyExchange:
             .reset_index(drop=True)
         )
 
-    def _corpus(self, context: UploadContext, frame: Any) -> str:
+    def _corpus(self, context: UploadContext, frame: Any, legacy_context: str | None = None) -> str:
         return digest(
             [
-                context_key(context),
+                legacy_context or context_key(context),
                 list(
                     zip(
                         frame["_business_key"].astype(str),
@@ -787,7 +787,7 @@ class TaxonomyExchange:
             job = self._load(context, manifest["job_id"])
             mode = job["mode"]
             if manifest != self._manifest(job, stage) or job["corpus"] != self._corpus(
-                context, frame
+                context, frame, job.get("legacy_corpus_context")
             ):
                 raise ValueError("El manifiesto o el corpus ha cambiado; exporta de nuevo.")
             base = self.taxonomy.catalog(context, mode, semantic=False)
@@ -830,14 +830,14 @@ class TaxonomyExchange:
                 **self.taxonomy.semantic_status(context, mode),
             }
         if stage == "designer":
-            if manifest.get("corpus_sha256") != self._corpus(context, frame):
+            job = self._load(context, manifest["job_id"])
+            if manifest.get("corpus_sha256") != self._corpus(context, frame, job.get("legacy_corpus_context")):
                 raise ValueError(
                     "El corpus ha cambiado o el ZIP pertenece a otro dataset. Exporta de nuevo."
                 )
             taxonomy = validate_payload(
                 TaxonomyDesignResponse, files["taxonomy.json"], "taxonomy.json"
             )
-            job = self._load(context, manifest["job_id"])
             if manifest != self._manifest(job, "designer"):
                 raise ValueError("El manifiesto del diseñador ha cambiado; exporta de nuevo.")
             comments = frame["Comment"].fillna("").astype(str)
@@ -872,7 +872,7 @@ class TaxonomyExchange:
         if mode not in ("SOURCE", "COMPLETED", "DISCOVERED"):
             raise ValueError("Exporta un nuevo intercambio con la lente LLM seleccionada.")
         allowed_batches = validate_manifest(manifest, self._manifest(job, "classifier"))
-        if self._corpus(context, frame) != job["corpus"]:
+        if self._corpus(context, frame, job.get("legacy_corpus_context")) != job["corpus"]:
             raise ValueError("El corpus ha cambiado. Exporta un nuevo ZIP; no se importó nada.")
         if job["taxonomy"] is None:
             raise ValueError("Importa primero la taxonomía.")
@@ -983,6 +983,8 @@ class TaxonomyExchange:
             "manual_revision": job["manual_revision"],
             "instructions_version": job["instructions_version"],
         }
+        if context.taxonomy_channel.casefold() != "todos":
+            config["taxonomy_scope"] = context_key(context)
         sig = signature(frame, "DISCOVERED", {**config, "assignments": merged})
         artifact = {
             "mode": mode,
