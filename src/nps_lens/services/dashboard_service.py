@@ -6,6 +6,7 @@ import json
 import logging
 import re
 from collections import OrderedDict
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -329,6 +330,7 @@ class DashboardService:
         self._result_cache: OrderedDict[tuple[object, ...], dict[str, object]] = OrderedDict()
         self._frame_cache_limit = 4
         self._result_cache_limit = 4
+        self._metadata_cache: OrderedDict[tuple[object, ...], dict[str, Any]] = OrderedDict()
         # One prepared evidence population, bounded independently of rendered results.
         self._prepared_helix: tuple[tuple[object, ...], _PreparedHelix] | None = None
 
@@ -430,6 +432,7 @@ class DashboardService:
             if context is None and owner is None:
                 self._frame_cache.clear()
                 self._result_cache.clear()
+                self._metadata_cache.clear()
                 self._prepared_helix = None
                 self.taxonomy.clear_source_cache()
                 return
@@ -439,7 +442,7 @@ class DashboardService:
             def affected(key: tuple[object, ...]) -> bool:
                 return key[1] == company and (kind is None or key[2] == kind)
 
-            for cache in (self._frame_cache, self._result_cache):
+            for cache in (self._frame_cache, self._result_cache, self._metadata_cache):
                 for key in list(cache):
                     if affected(key):
                         del cache[key]
@@ -466,6 +469,27 @@ class DashboardService:
                     self._result_cache_limit,
                 ),
             )
+
+    def taxonomy_metadata(
+        self,
+        context: UploadContext,
+        operation: str,
+        scope: tuple[object, ...],
+        builder: Callable[[], dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Share read-only taxonomy metadata for the exact population and revision."""
+        with self._analytics_lock:
+            revision = self._nps_revision(context)
+            key = (operation, *self._context_key(context), revision, *scope)
+            cached = self._metadata_cache.get(key)
+            if cached is not None:
+                self._metadata_cache.move_to_end(key)
+                return deepcopy(cached)
+            result = builder()
+            # Never associate results computed during a concurrent commit with a new revision.
+            if revision == self._nps_revision(context):
+                self._remember_bounded(self._metadata_cache, key, deepcopy(result), 8)
+            return result
 
     def _load_nps_df(self, context: UploadContext) -> pd.DataFrame:
         key = ("nps-frame", *self._context_key(context), self._nps_revision(context))
@@ -629,6 +653,27 @@ class DashboardService:
             raise ValueError(
                 "El ámbito Helix ha cambiado durante el análisis. Vuelve a consultarlo."
             )
+
+    def helix_exchange_status(
+        self,
+        context: UploadContext,
+        *,
+        pop_year: str = POP_ALL,
+        pop_month: str = POP_ALL,
+        score_channel: Optional[str] = None,
+        nps_group: Optional[str] = None,
+        max_days_apart: int = LINK_MAX_DAYS_APART,
+    ) -> dict[str, Any]:
+        # Classification and linking are independent of the selected NPS score group.
+        return deepcopy(
+            self._prepare_helix_analysis(
+                context,
+                pop_year=pop_year,
+                pop_month=pop_month,
+                score_channel=score_channel,
+                max_days_apart=max_days_apart,
+            ).coverage
+        )
 
     def classification_status(
         self,
@@ -1361,9 +1406,7 @@ class DashboardService:
         if dataset_kind == "helix":
             # Helix is a contextual historical dataset. NPS period/channel controls must not
             # hide its rows; the causal engine applies its own explicit temporal window.
-            frame = annotate_incident_link_quality(
-                self._enrich_helix_links(self._load_helix_df(context))
-            )
+            frame = self._load_helix_df(context)
         else:
             frame = self._load_nps_df(context)
             resolved_channel = self._resolve_score_channel(frame, score_channel)
@@ -1374,9 +1417,12 @@ class DashboardService:
 
         total_rows = int(len(frame))
         slice_df = frame.iloc[offset : offset + limit].copy()
+        if dataset_kind == "helix":
+            # URL and narrative quality are row-local; enrich only the requested page.
+            slice_df = annotate_incident_link_quality(self._enrich_helix_links(slice_df))
         visible_columns = [
             str(column)
-            for column in frame.columns.tolist()
+            for column in slice_df.columns.tolist()
             if not str(column).strip().lower().endswith(("__href", "__hyperlink"))
         ]
         return {
@@ -3134,6 +3180,7 @@ class DashboardService:
             helix_df,
             assignments_df,
             focus_group=focus_group,
+            include_topics=False,
         )
         return {
             "links_df": links_df,
