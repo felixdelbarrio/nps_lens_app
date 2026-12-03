@@ -2893,7 +2893,13 @@ def _fill_template_deck(
     )
     scope = " · ".join(
         value
-        for value in (context.service_origin, context.service_origin_n1, context.service_origin_n2, context.survey_label, context.taxonomy_channel if context.taxonomy_channel != "Todos" else "")
+        for value in (
+            context.service_origin,
+            context.service_origin_n1,
+            context.service_origin_n2,
+            context.survey_label,
+            context.taxonomy_channel if context.taxonomy_channel != "Todos" else "",
+        )
         if value
     )
     _set_template_text(
@@ -3314,7 +3320,11 @@ def generate_business_review_ppt(
 
     scope = _dict_payload((report_context or {}).get("scope", {}))
     if scope.get("survey_type"):
-        context = replace(context, survey_label="NPS " + survey_label(str(scope["survey_type"])), taxonomy_channel=str(scope.get("taxonomy_channel", "Todos")))
+        context = replace(
+            context,
+            survey_label="NPS " + survey_label(str(scope["survey_type"])),
+            taxonomy_channel=str(scope.get("taxonomy_channel", "Todos")),
+        )
     _fill_template_deck(
         prs,
         context=context,

@@ -65,12 +65,18 @@ class AnalysisHorizon:
             **(
                 {
                     "link_windows": [
-                        {"comment_start": start.isoformat(), "comment_end": end.isoformat(),
-                         "helix_start": (start - timedelta(days=self.max_days_apart)).isoformat()}
+                        {
+                            "comment_start": start.isoformat(),
+                            "comment_end": end.isoformat(),
+                            "helix_start": (
+                                start - timedelta(days=self.max_days_apart)
+                            ).isoformat(),
+                        }
                         for start, end in self.link_windows
                     ]
                 }
-                if self.link_windows else {}
+                if self.link_windows
+                else {}
             ),
         }
 
@@ -111,8 +117,11 @@ def analysis_horizon(frame: pd.DataFrame, **scope: Any) -> AnalysisHorizon:
         ),
         max(current.end, selected.max() if len(selected) else current.end),
         days,
-        (windows[0][0] if windows else date.fromisoformat(start) if start else selected.min())
-        if len(selected) else None,
+        (
+            (windows[0][0] if windows else date.fromisoformat(start) if start else selected.min())
+            if len(selected)
+            else None
+        ),
         selected.max() if len(selected) else None,
         windows,
     )

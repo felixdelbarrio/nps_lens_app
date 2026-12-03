@@ -114,8 +114,14 @@ def test_api_replaces_a_duplicate_upload_on_explicit_request(tmp_path: Path) -> 
 
     assert response.status_code == 200
     assert response.json()["status"] == "completed"
-    assert client.get("/api/summary", params={"survey_type": "termico"}).json()["total_records"] == before
-    uploads = {upload["upload_id"]: upload for upload in client.get("/api/uploads", params={"survey_type": "termico"}).json()}
+    assert (
+        client.get("/api/summary", params={"survey_type": "termico"}).json()["total_records"]
+        == before
+    )
+    uploads = {
+        upload["upload_id"]: upload
+        for upload in client.get("/api/uploads", params={"survey_type": "termico"}).json()
+    }
     assert uploads[upload_ids[0]]["status"] == "replaced"
 
 

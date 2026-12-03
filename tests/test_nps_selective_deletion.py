@@ -1,4 +1,5 @@
 """Selective deletion must preserve independent populations and surviving provenance."""
+
 from __future__ import annotations
 
 import pandas as pd
@@ -31,11 +32,13 @@ def delete(client, **scope):
 
 
 def frame(client, owner=AR, kind="canal", channel="Todos"):
-    return client.app.state.repository.load_records_df(UploadContext(owner, survey_type=kind, taxonomy_channel=channel))
+    return client.app.state.repository.load_records_df(
+        UploadContext(owner, survey_type=kind, taxonomy_channel=channel)
+    )
 
 
 def source(tmp_path, upload):
-    path, = (tmp_path / "uploads").glob(upload["upload_id"] + "__*")
+    (path,) = (tmp_path / "uploads").glob(upload["upload_id"] + "__*")
     return path
 
 
@@ -51,10 +54,15 @@ def test_channel_and_geography_bulk_deletion_preserves_other_populations(tmp_pat
     taxonomy.save_state(context, {**taxonomy.state(context), "marker": "keep"})
     HelixExchange(taxonomy, tmp_path)
     with client.app.state.repository._connect() as db:
-        db.execute("INSERT INTO helix_incident_links VALUES (?,?,?,?,?)", (context_key(context), "scope", "INC-1", "fp", '{"links":[]}'))
+        db.execute(
+            "INSERT INTO helix_incident_links VALUES (?,?,?,?,?)",
+            (context_key(context), "scope", "INC-1", "fp", '{"links":[]}'),
+        )
     assert inventory(client, channel="Web")["total_uploads"] == 1
     assert inventory(client, channel="Móvil")["uploads"][0]["upload_id"] == mobile["upload_id"]
-    wrong = client.delete("/api/data/nps", params=params(channel="Web", upload_id=mobile["upload_id"]))
+    wrong = client.delete(
+        "/api/data/nps", params=params(channel="Web", upload_id=mobile["upload_id"])
+    )
     assert wrong.status_code == 409
     stale = client.delete("/api/data/nps", params=params(channel="Web", expected_uploads=2))
     assert stale.status_code == 409
@@ -94,17 +102,27 @@ def test_thermal_full_load_and_four_analysis_channels(tmp_path, monkeypatch):
     service = client.app.state.dashboard_service
     context = UploadContext(MX, survey_type="termico")
     history, _ = service._comment_analysis_frame(context)
-    assert set(service.comments_scope(history, score_channel="Todos", nps_group="Todos").ID) == set("0123")
-    assert service.comments_scope(history, score_channel="BBVA", nps_group="Todos").ID.tolist() == ["0"]
+    assert set(service.comments_scope(history, score_channel="Todos", nps_group="Todos").ID) == set(
+        "0123"
+    )
+    assert service.comments_scope(history, score_channel="BBVA", nps_group="Todos").ID.tolist() == [
+        "0"
+    ]
     assert service._available_score_channels(history) == ["Todos", "Web", "App", "BBVA"]
     response = client.get("/api/data/nps", params=params(owner=MX, kind="termico", channel="Web"))
     assert response.status_code == 422
     for kind, channel in (("canal", "Todos"), ("termico", "Web")):
-        response = client.post("/api/uploads/nps", data={"service_origin":MX, "survey_type":kind,"survey_channel":channel}, files={"file":("test.xlsx",workbook(rows))})
+        response = client.post(
+            "/api/uploads/nps",
+            data={"service_origin": MX, "survey_type": kind, "survey_channel": channel},
+            files={"file": ("test.xlsx", workbook(rows))},
+        )
         assert response.status_code == 422, response.text
-    assert delete(client, owner=MX, kind="termico", upload_id=result["upload_id"])["removed_records"] == 4
+    assert (
+        delete(client, owner=MX, kind="termico", upload_id=result["upload_id"])["removed_records"]
+        == 4
+    )
     assert frame(client, MX, "termico").empty
-
 
 
 def test_thermal_missing_channel_remains_in_complete_population(tmp_path, monkeypatch):
@@ -129,6 +147,7 @@ def test_thermal_missing_channel_remains_in_complete_population(tmp_path, monkey
     assert any(issue["code"] == "survey_channel_mismatch" for issue in invalid["issues"])
     assert len(frame(client, MX, "termico")) == 3
 
+
 def test_deleting_one_load_retains_identical_response_without_replaying(tmp_path, monkeypatch):
     client = client_for(tmp_path, monkeypatch)
     first = upload(client, [row(id="shared"), row(id="first")])
@@ -142,7 +161,9 @@ def test_deleting_one_load_retains_identical_response_without_replaying(tmp_path
     assert result["restored_records"] == 0
     assert set(frame(client).ID) == {"shared", "first"}
     with client.app.state.repository._connect() as db:
-        current = db.execute("SELECT first_upload_id,last_upload_id,times_seen FROM records WHERE external_id='shared'").fetchone()
+        current = db.execute(
+            "SELECT first_upload_id,last_upload_id,times_seen FROM records WHERE external_id='shared'"
+        ).fetchone()
         assert tuple(current) == (first["upload_id"], first["upload_id"], 1)
 
 
@@ -158,7 +179,9 @@ def test_restore_only_previous_changed_version(tmp_path, monkeypatch):
     assert result["removed_records"] == 1
     actual = frame(client)
     assert dict(zip(actual.ID, actual.NPS, strict=True)) == {"shared": 2.0, "unrelated": 9.0}
-    assert dict(zip(actual.ID, actual._business_key, strict=True)) == {k:v for k,v in keys_before.items() if k != "new"}
+    assert dict(zip(actual.ID, actual._business_key, strict=True)) == {
+        k: v for k, v in keys_before.items() if k != "new"
+    }
     assert source(tmp_path, previous).exists()
 
 
@@ -168,25 +191,32 @@ def test_missing_required_source_rolls_back(tmp_path, monkeypatch):
     later = upload(client, [row(id="shared", score=8), row(id="new")])
     source(tmp_path, previous).unlink()
     before = frame(client).copy()
-    response = client.delete("/api/data/nps", params=params(channel="Web", upload_id=later["upload_id"]))
+    response = client.delete(
+        "/api/data/nps", params=params(channel="Web", upload_id=later["upload_id"])
+    )
     assert response.status_code == 409, response.text
     pd.testing.assert_frame_equal(frame(client), before)
     assert inventory(client)["total_uploads"] == 2
     assert source(tmp_path, later).exists()
 
 
-@pytest.mark.parametrize("version", [4,5])
+@pytest.mark.parametrize("version", [4, 5])
 def test_upgrade_infers_only_proven_historical_uploads(tmp_path, monkeypatch, version):
     client = client_for(tmp_path, monkeypatch)
     repo = client.app.state.repository
     web = upload(client, [row(id="web")])
     mobile = upload(client, [row(channel="Móvil", id="app")], channel="App")
     unknown = upload(client, [row(id="unknown")])
-    thermal = upload(client, [row("Mexico", channel="BBVA en general", id="thermal")], country=MX, kind="termico")
+    thermal = upload(
+        client, [row("Mexico", channel="BBVA en general", id="thermal")], country=MX, kind="termico"
+    )
     assert thermal["status"] == "completed"
     with repo._connect() as db:
         db.execute("UPDATE uploads SET survey_channel='' ")
-        db.execute("UPDATE upload_records SET record_fingerprint='unverifiable' WHERE upload_id=?", (unknown["upload_id"],))
+        db.execute(
+            "UPDATE upload_records SET record_fingerprint='unverifiable' WHERE upload_id=?",
+            (unknown["upload_id"],),
+        )
         db.execute("DROP INDEX idx_uploads_deletion")
         db.execute("ALTER TABLE uploads DROP COLUMN legacy_channel")
         db.execute("ALTER TABLE uploads DROP COLUMN sheet_name")
@@ -195,7 +225,11 @@ def test_upgrade_infers_only_proven_historical_uploads(tmp_path, monkeypatch, ve
     assert migrate_survey_database(repo.db_path) is None
     inv = inventory(client)
     assert inv["unscoped_uploads"] == 1
-    assert {u["upload_id"]:u["load_channel"] for u in inv["uploads"]} == {web["upload_id"]:"Web",mobile["upload_id"]:"App",unknown["upload_id"]:""}
+    assert {u["upload_id"]: u["load_channel"] for u in inv["uploads"]} == {
+        web["upload_id"]: "Web",
+        mobile["upload_id"]: "App",
+        unknown["upload_id"]: "",
+    }
     assert inventory(client, owner=MX, kind="termico")["uploads"][0]["load_channel"] == "Todos"
     result = delete(client, channel="Web")
     assert result["removed_uploads"] == 1
@@ -234,7 +268,16 @@ def test_exact_sheet_and_fingerprint_are_retained_for_historical_restore(tmp_pat
         pd.DataFrame([row(id="shared", score=9)]).to_excel(writer, sheet_name="Second", index=False)
     uploaded = []
     for sheet in ("First", "Second"):
-        response = client.post("/api/uploads/nps", data={"service_origin":AR,"survey_type":"canal","survey_channel":"Web","sheet_name":sheet}, files={"file":("two-sheets.xlsx",payload.getvalue())})
+        response = client.post(
+            "/api/uploads/nps",
+            data={
+                "service_origin": AR,
+                "survey_type": "canal",
+                "survey_channel": "Web",
+                "sheet_name": sheet,
+            },
+            files={"file": ("two-sheets.xlsx", payload.getvalue())},
+        )
         assert response.status_code == 200, response.text
         result = response.json()
         assert result["status"] == "completed", result
@@ -250,7 +293,11 @@ def test_historical_mixed_file_remains_indivisible(tmp_path, monkeypatch):
     client = client_for(tmp_path, monkeypatch)
     repo = client.app.state.repository
     service = client.app.state.service
-    mixed = service.ingest_excel(filename="legacy.xlsx", payload=workbook([row(id="web"),row(channel="App",id="app")]), context=UploadContext(AR))
+    mixed = service.ingest_excel(
+        filename="legacy.xlsx",
+        payload=workbook([row(id="web"), row(channel="App", id="app")]),
+        context=UploadContext(AR),
+    )
     assert mixed["status"] == "completed", mixed
     with repo._connect() as db:
         db.execute("PRAGMA user_version=5")

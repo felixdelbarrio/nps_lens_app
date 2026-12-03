@@ -381,7 +381,15 @@ class DesktopBridge:
                 "service_origin": service_origin,
                 "service_origin_n1": service_origin_n1,
                 "service_origin_n2": service_origin_n2,
-                **({"survey_type": survey_type, "survey_channel": survey_channel, "country_attested": str(country_attested).lower()} if endpoint == "/api/uploads/nps" else {}),
+                **(
+                    {
+                        "survey_type": survey_type,
+                        "survey_channel": survey_channel,
+                        "country_attested": str(country_attested).lower(),
+                    }
+                    if endpoint == "/api/uploads/nps"
+                    else {}
+                ),
             },
             file_field="file",
             file_name=source_path.name,

@@ -24,7 +24,10 @@ def main() -> int:
     )
     parser.add_argument("--apply", action="store_true", help="Aplica con copia de seguridad")
     parser.add_argument(
-        "--assign", action="append", default=[], metavar="COMPANIA=TIPO",
+        "--assign",
+        action="append",
+        default=[],
+        metavar="COMPANIA=TIPO",
         help="Asignación explícita de históricos aún sin tipo",
     )
     args = parser.parse_args()

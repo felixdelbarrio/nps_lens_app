@@ -24,7 +24,12 @@ HELIX_REQUIRED = [OWNER_SUPPORT_COMPANY]
 
 
 def incident_number_series(df: pd.DataFrame) -> pd.Series:
-    ids = df.get("Incident Number", pd.Series("", index=df.index)).astype("string").fillna("").str.strip()
+    ids = (
+        df.get("Incident Number", pd.Series("", index=df.index))
+        .astype("string")
+        .fillna("")
+        .str.strip()
+    )
     return ids.mask(ids.str.casefold().isin({"nan", "none", "null", "nat", "<na>"}), "")
 
 

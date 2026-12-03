@@ -322,18 +322,33 @@ class HelixExchange:
         artifact = self.taxonomy.artifact(frame.attrs["classification_signature"]) or {}
         parent = self.taxonomy.artifact(artifact.get("taxonomy_signature", "")) or {}
         config = parent.get("config", {})
-        contract = digest([
-            "effective-link-cohort/1", category_scope, days,
-            LINK_TOP_K_PER_INCIDENT, HELIX_SCHEMA, HELIX_INSTRUCTIONS_VERSION,
-            "contextual-retrieval/1", artifact.get("engine"), artifact.get("provenance"),
-            artifact.get("prompt_version"), artifact.get("model_version"),
-            config.get("manual_revision", config.get("revision", "")) if mode == "COMPLETED" else "",
-        ])
+        contract = digest(
+            [
+                "effective-link-cohort/1",
+                category_scope,
+                days,
+                LINK_TOP_K_PER_INCIDENT,
+                HELIX_SCHEMA,
+                HELIX_INSTRUCTIONS_VERSION,
+                "contextual-retrieval/1",
+                artifact.get("engine"),
+                artifact.get("provenance"),
+                artifact.get("prompt_version"),
+                artifact.get("model_version"),
+                (
+                    config.get("manual_revision", config.get("revision", ""))
+                    if mode == "COMPLETED"
+                    else ""
+                ),
+            ]
+        )
         # Exclude placeholders, reserve topics and rows that cannot be retrieved.
         # Do not let a global pending flag hide otherwise valid local evidence.
         candidate_frame = frame.copy(deep=False)
         candidate_frame.attrs["classification_pending"] = False
-        candidate_mask = nps_matchable_mask(candidate_frame) & ~missing_link_classification(candidate_frame)
+        candidate_mask = nps_matchable_mask(candidate_frame) & ~missing_link_classification(
+            candidate_frame
+        )
         per_day: dict[str, list[dict[str, Any]]] = defaultdict(list)
         comment_days = pd.to_datetime(
             frame.get("Fecha", pd.Series(pd.NaT, index=frame.index)), errors="coerce", utc=True
@@ -350,7 +365,9 @@ class HelixExchange:
             if day not in memo:
                 end = (datetime.fromisoformat(day).date() + timedelta(days=days)).isoformat()
                 first, last = bisect_left(dates, day), bisect_right(dates, end)
-                memo[day] = digest([contract, list(zip(dates[first:last], hashes[first:last], strict=True))])
+                memo[day] = digest(
+                    [contract, list(zip(dates[first:last], hashes[first:last], strict=True))]
+                )
             scopes[incident["id"]] = memo[day]
         return scopes
 
@@ -392,10 +409,13 @@ class HelixExchange:
                 if parent.get("config", {}).get("manual_revision", "") != manual_revision:
                     continue
             legacy_scope = self._link_scope(category_scope, old_signature, days, comments)
-            if legacy_scope not in {direct_scope, inputs["scopes"][mode]} and db.execute(
-                "SELECT 1 FROM helix_incident_links WHERE context=? AND scope=? LIMIT 1",
-                (context_key(context), legacy_scope),
-            ).fetchone():
+            if (
+                legacy_scope not in {direct_scope, inputs["scopes"][mode]}
+                and db.execute(
+                    "SELECT 1 FROM helix_incident_links WHERE context=? AND scope=? LIMIT 1",
+                    (context_key(context), legacy_scope),
+                ).fetchone()
+            ):
                 yield legacy_scope
 
     def inputs(
@@ -419,7 +439,10 @@ class HelixExchange:
         source = source.copy()
         source["Canal"] = canonical_channels(
             self.taxonomy.registry(context).normalize_series(
-                "nps.Canal", source.get("source_channel", source.get("Canal", pd.Series("", index=source.index)))
+                "nps.Canal",
+                source.get(
+                    "source_channel", source.get("Canal", pd.Series("", index=source.index))
+                ),
             )
         )
         source = filter_channels(source, scope.get("score_channel"))
@@ -445,7 +468,8 @@ class HelixExchange:
         relevant = pairable & nps_narrative_mask(frame)
         comment_total = int(relevant.sum())
         comment_pending = (
-            comment_total if mode not in available
+            comment_total
+            if mode not in available
             else int((relevant & missing_link_classification(frame)).sum())
         )
         frame.attrs["classification_pending"] = bool(comment_pending)
@@ -518,8 +542,7 @@ class HelixExchange:
         # may be empty because retrieval was suppressed. Reuse those scopes only
         # when that original gate would also have allowed retrieval.
         legacy_compatible = mode in available and not bool(
-            frame["Palanca"].fillna("").eq("").any()
-            | frame["Subpalanca"].fillna("").eq("").any()
+            frame["Palanca"].fillna("").eq("").any() | frame["Subpalanca"].fillna("").eq("").any()
         )
         effective_scopes = self._effective_link_scopes(
             mode, frame, classification_scopes[mode], horizon.max_days_apart, comments, rows
@@ -594,19 +617,24 @@ class HelixExchange:
                 if fingerprint != digest([category, incidents[key]]):
                     continue
                 linking = strict_json(payload.encode())
-                if (
-                    linking.get("linking_version") == HELIX_INSTRUCTIONS_VERSION
-                    and (allowed_comments is None or set(linking["candidates"]).issubset(allowed_comments))
+                if linking.get("linking_version") == HELIX_INSTRUCTIONS_VERSION and (
+                    allowed_comments is None
+                    or set(linking["candidates"]).issubset(allowed_comments)
                 ):
                     current[key] = {**category, **linking}
 
     def _load_effective_links(
-        self, db: Any, context: UploadContext, scopes: dict[str, str],
-        incidents: dict[str, Any], categories: dict[str, Any], found: dict[str, Any],
+        self,
+        db: Any,
+        context: UploadContext,
+        scopes: dict[str, str],
+        incidents: dict[str, Any],
+        categories: dict[str, Any],
+        found: dict[str, Any],
     ) -> None:
         requested = [(scope, key) for key, scope in scopes.items() if key in categories]
         for start in range(0, len(requested), 250):
-            chunk = requested[start:start + 250]
+            chunk = requested[start : start + 250]
             placeholders = ",".join("(?, ?)" for _ in chunk)
             params = [value for pair in chunk for value in pair]
             for key, fingerprint, payload in db.execute(
@@ -652,14 +680,27 @@ class HelixExchange:
                     continue
                 if len(found) < len(categories[mode]):
                     allowed_comments = (
-                        set(analytical_response_ids(inputs["frame"].loc[nps_matchable_mask(inputs["frame"])]))
-                        if "frame" in inputs else None
+                        set(
+                            analytical_response_ids(
+                                inputs["frame"].loc[nps_matchable_mask(inputs["frame"])]
+                            )
+                        )
+                        if "frame" in inputs
+                        else None
                     )
                     # Generator is lazy: do not enumerate old artifacts if the exact v1 key suffices.
-                    for legacy_scope in chain([scope], self._compatible_legacy_scopes(context, inputs, mode, db)):
+                    for legacy_scope in chain(
+                        [scope], self._compatible_legacy_scopes(context, inputs, mode, db)
+                    ):
                         before = set(found)
                         self._load_links(
-                            db, context, legacy_scope, incidents, categories[mode], found, allowed_comments
+                            db,
+                            context,
+                            legacy_scope,
+                            incidents,
+                            categories[mode],
+                            found,
+                            allowed_comments,
                         )
                         if effective_scopes and "frame" in inputs and set(found) - before:
                             db.executemany(
@@ -702,19 +743,27 @@ class HelixExchange:
             pending["linking" if key in rows else "classification"] += 1
         comment_total = inputs.get("comment_total")
         comment_pending = inputs.get("comment_pending", 0)
-        ready = bool(total and not comment_pending and all(
-            len(current[mode]) == total for mode in inputs["modes"]
-        ))
+        ready = bool(
+            total
+            and not comment_pending
+            and all(len(current[mode]) == total for mode in inputs["modes"])
+        )
         reason = (
             f"Faltan {comment_pending} comentarios interpretables por clasificar en el ámbito de vinculación."
             if comment_pending
-            else "No hay incidencias Helix elegibles en el ámbito seleccionado."
-            if not total
-            else "Clasifica primero todas las incidencias Helix de la lente activa."
-            if len(rows) < total
-            else "Evalúa los vínculos pendientes desde Clasifica incidencias."
-            if not ready
-            else ""
+            else (
+                "No hay incidencias Helix elegibles en el ámbito seleccionado."
+                if not total
+                else (
+                    "Clasifica primero todas las incidencias Helix de la lente activa."
+                    if len(rows) < total
+                    else (
+                        "Evalúa los vínculos pendientes desde Clasifica incidencias."
+                        if not ready
+                        else ""
+                    )
+                )
+            )
         )
         return {
             "analysis_horizon": inputs["analysis_horizon"],
@@ -766,7 +815,11 @@ class HelixExchange:
                 if (
                     row["id"] not in categories[mode]
                     if category_only
-                    else row["id"] in categories[mode] if reevaluate else row["id"] not in known[mode]
+                    else (
+                        row["id"] in categories[mode]
+                        if reevaluate
+                        else row["id"] not in known[mode]
+                    )
                 )
             ]
             if modes:

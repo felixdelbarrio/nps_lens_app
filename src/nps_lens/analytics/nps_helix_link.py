@@ -121,9 +121,7 @@ def build_nps_text(df: pd.DataFrame) -> pd.Series:
 
 def nps_narrative_mask(df: pd.DataFrame) -> pd.Series:
     text = build_nps_text(df)
-    return text.str.contains(r"[^\W\d_]", regex=True, na=False) & ~text.map(
-        is_content_placeholder
-    )
+    return text.str.contains(r"[^\W\d_]", regex=True, na=False) & ~text.map(is_content_placeholder)
 
 
 def missing_link_classification(df: pd.DataFrame) -> pd.Series:

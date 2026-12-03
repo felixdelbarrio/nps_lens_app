@@ -8,10 +8,10 @@ import pandas as pd
 import pytest
 import test_helix_period_reuse
 from test_helix_period_reuse import AUGUST, MODE, evaluate, v1_inputs
-from test_iteration28_taxonomy_helix import helix_response
 from test_iteration28_taxonomy_helix import helix_fixture as helix_fixture
-from test_taxonomy_exchange import exported, zipped
+from test_iteration28_taxonomy_helix import helix_response
 from test_taxonomy_exchange import exchange_fixture as exchange_fixture
+from test_taxonomy_exchange import exported, zipped
 
 from nps_lens.analytics.linking_policy import pairable_comment_mask, pairable_incident_mask
 from nps_lens.ingest.helix_incidents import deduplicate_helix_incidents
@@ -34,19 +34,26 @@ def test_all_years_month_uses_disjoint_windows(period_exchange):
     append_comment(frame, "old-aug", "2025-08-20", "Transferencia retenida en agosto anterior")
     append_comment(frame, "irrelevant", "2025-11-15", "Narrativa sin clasificar de noviembre")
     classify(["aug-1", "aug-2", "old-aug"])
-    incidents = pd.concat([
-        incidents,
-        pd.DataFrame({
-            "Incident Number": ["old", "between", "too-early"],
-            "Detailed Description": ["Transferencia retenida sin comprobante"] * 3,
-            "Submit Date": pd.to_datetime(["2025-08-01", "2025-11-01", "2026-05-03"]),
-            "BBVA_SourceServiceN2": ["Web"] * 3,
-        }),
-    ], ignore_index=True)
+    incidents = pd.concat(
+        [
+            incidents,
+            pd.DataFrame(
+                {
+                    "Incident Number": ["old", "between", "too-early"],
+                    "Detailed Description": ["Transferencia retenida sin comprobante"] * 3,
+                    "Submit Date": pd.to_datetime(["2025-08-01", "2025-11-01", "2026-05-03"]),
+                    "BBVA_SourceServiceN2": ["Web"] * 3,
+                }
+            ),
+        ],
+        ignore_index=True,
+    )
     scope = {**AUGUST, "pop_year": "Todos"}
     horizon = analysis_horizon(frame, **scope)
-    assert horizon.link_windows == ((date(2025, 8, 1), date(2025, 8, 20)),
-                                    (date(2026, 8, 1), date(2026, 8, 20)))
+    assert horizon.link_windows == (
+        (date(2025, 8, 1), date(2025, 8, 20)),
+        (date(2026, 8, 1), date(2026, 8, 20)),
+    )
     inputs = handler.inputs(context, incidents, MODE, **scope)
     assert {row["id"] for row in inputs["comments"]} == {"aug-1", "aug-2", "old-aug"}
     assert {row["id"] for row in inputs["incidents"]} == {"INC-1", "INC-2", "old"}
@@ -63,7 +70,11 @@ def category_response(request):
         **{
             name.replace("incidents/", "results/"): {
                 "classifications": [
-                    {"id": row["id"], **row.get("classification", {"primary": category, "secondary": []}), "links": []}
+                    {
+                        "id": row["id"],
+                        **row.get("classification", {"primary": category, "secondary": []}),
+                        "links": [],
+                    }
                     for row in batch["incidents"]
                 ]
             }
@@ -110,7 +121,9 @@ def test_changed_comment_invalidates_only_its_incident_cohort(period_exchange):
     before = handler.inputs(context, incidents, MODE, **scope)
     evaluate(handler, context, before)
     assert handler.status(context, before)["ready"]
-    frame.loc[frame._business_key.eq("aug-2"), "Comment"] = "Transferencia retenida sin justificante nuevo"
+    frame.loc[frame._business_key.eq("aug-2"), "Comment"] = (
+        "Transferencia retenida sin justificante nuevo"
+    )
     classify(["aug-1", "aug-2"])
     after = handler.inputs(context, incidents, MODE, **scope)
     assert before["effective_scopes"]["INC-1"] == after["effective_scopes"]["INC-1"]
@@ -143,13 +156,20 @@ def test_status_update_and_auxiliary_identity_do_not_duplicate_incident(period_e
     incidents["Status"] = "Assigned"
     initial = handler.inputs(context, incidents, MODE, **AUGUST)
     evaluate(handler, context, initial)
-    latest = incidents.iloc[:1].assign(**{"Record ID": "new-row-1", "Status": "Resolved",
-        "Last Modified Date": pd.Timestamp("2026-11-01")})
+    latest = incidents.iloc[:1].assign(
+        **{
+            "Record ID": "new-row-1",
+            "Status": "Resolved",
+            "Last Modified Date": pd.Timestamp("2026-11-01"),
+        }
+    )
     missing = incidents.iloc[:1].assign(**{"Incident Number": None, "Record ID": "audit-only"})
     combined = pd.concat([latest, incidents, missing], ignore_index=True)
     canonical = deduplicate_helix_incidents(combined)
     assert len(canonical) == 3
-    assert canonical.loc[canonical["Incident Number"].eq("INC-1"), "Status"].tolist() == ["Resolved"]
+    assert canonical.loc[canonical["Incident Number"].eq("INC-1"), "Status"].tolist() == [
+        "Resolved"
+    ]
     updated = handler.inputs(context, combined, MODE, **AUGUST)
     assert {r["id"] for r in updated["incidents"]} == {"INC-1", "INC-2"}
     assert handler.status(context, updated)["ready"]
@@ -171,10 +191,19 @@ def test_late_zip_saves_unchanged_incident_and_category_for_date_only_change(hel
         handler.import_response(context, revised, zipped(invalid))
     assert handler.status(context, revised)["received"] == 0
     result = handler.import_response(context, revised, zipped(response))
-    assert result["import_summary"] == {"evaluations_saved": 1, "categories_only": 1,
-                                         "stale": 1, "unchanged": 0}
+    assert result["import_summary"] == {
+        "evaluations_saved": 1,
+        "categories_only": 1,
+        "stale": 1,
+        "unchanged": 0,
+    }
     status = handler.status(context, revised)
-    assert (status["received"], status["link_received"], status["pending"], status["link_pending"]) == (2, 1, 1, 1)
+    assert (
+        status["received"],
+        status["link_received"],
+        status["pending"],
+        status["link_pending"],
+    ) == (2, 1, 1, 1)
     pending = exported(handler.export(context, revised)["saved_paths"])
     rows = {r["id"]: r for r in pending["incidents/000001.json"]["incidents"]}
     assert set(rows) == {"INC-0", "INC-1"}
@@ -201,13 +230,26 @@ def test_api_and_report_share_exact_eligibility(helix, monkeypatch):
     inputs = handler.inputs(context, incidents, "SOURCE", **scope)
     assert {r["id"] for r in inputs["incidents"]} == {"INC-1"}
     request = exported(handler.export(context, inputs)["saved_paths"])
-    response = zipped(helix_response(request, request["incidents/000001.json"]["incidents"][0]["candidates"][0]["id"]))
-    assert client.post("/api/taxonomy/helix/import", params=params,
-                       files={"file": ("result.zip", response, "application/zip")}).status_code == 200
+    response = zipped(
+        helix_response(
+            request, request["incidents/000001.json"]["incidents"][0]["candidates"][0]["id"]
+        )
+    )
+    assert (
+        client.post(
+            "/api/taxonomy/helix/import",
+            params=params,
+            files={"file": ("result.zip", response, "application/zip")},
+        ).status_code
+        == 200
+    )
     status = client.get("/api/taxonomy/helix/engine", params=params).json()
     assert status["linking_ready"] and status["total"] == 1
     assert status["excluded_without_temporal_pair"] == 1
-    assert client.put("/api/taxonomy/helix/engine", params={**params, "engine": "llm"}).status_code == 200
+    assert (
+        client.put("/api/taxonomy/helix/engine", params={**params, "engine": "llm"}).status_code
+        == 200
+    )
     result = client.get("/api/dashboard/linking", params=params)
     assert result.status_code == 200, result.text
     assert result.json()["diagnostics"]["evaluation_state"] == "MATCHED"
@@ -222,8 +264,12 @@ def test_api_and_report_share_exact_eligibility(helix, monkeypatch):
 @pytest.mark.parametrize("days", [0, 7, 90, 365])
 def test_pairability_matches_cartesian_reference(days):
     rng = np.random.default_rng(42)
-    comments = pd.Series(pd.Timestamp("2026-01-01") + pd.to_timedelta(rng.integers(0, 600, 127), unit="D"))
-    incidents = pd.Series(pd.Timestamp("2026-01-01") + pd.to_timedelta(rng.integers(0, 600, 93), unit="D"))
+    comments = pd.Series(
+        pd.Timestamp("2026-01-01") + pd.to_timedelta(rng.integers(0, 600, 127), unit="D")
+    )
+    incidents = pd.Series(
+        pd.Timestamp("2026-01-01") + pd.to_timedelta(rng.integers(0, 600, 93), unit="D")
+    )
     comments.loc[0], incidents.loc[0] = pd.NaT, pd.NaT
     delta = (comments.to_numpy()[:, None] - incidents.to_numpy()[None, :]) / np.timedelta64(1, "D")
     expected = (delta >= 0) & (delta <= days)

@@ -11,7 +11,9 @@ def test_linking_diagnostics_render_empty_results_and_escape_scope() -> None:
     shared = (ROOT / "webapp/apps-script/FilterControls.html").read_text()
     shared = shared.removeprefix("<script>\n").removesuffix("</script>\n")
     helpers = source.split("  const rows =", 1)[1].split("  const summaryViews", 1)[0]
-    population_helpers = source.split("  const ownerOf =", 1)[1].split("  function renderGeographies", 1)[0]
+    population_helpers = source.split("  const ownerOf =", 1)[1].split(
+        "  function renderGeographies", 1
+    )[0]
     functions = []
     for name in [
         "tableFrame",
@@ -32,7 +34,8 @@ def test_linking_diagnostics_render_empty_results_and_escape_scope() -> None:
             + shared
             + "\nconst rows ="
             + helpers
-            + "\nconst ownerOf =" + population_helpers
+            + "\nconst ownerOf ="
+            + population_helpers
             + "\n".join(functions)
             + r"""
 const assert = require('node:assert/strict');

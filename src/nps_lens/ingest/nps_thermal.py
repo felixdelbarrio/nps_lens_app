@@ -282,10 +282,21 @@ def read_nps_thermal_excel(
         )
 
     if validate_company:
-        company_columns = [c for c in df.columns if normalized_label(str(c)) in {"service_origin", "owner support company", "pais", "country"}]
+        company_columns = [
+            c
+            for c in df.columns
+            if normalized_label(str(c))
+            in {"service_origin", "owner support company", "pais", "country"}
+        ]
         if not company_columns:
             if country_attested:
-                issues.append(ValidationIssue(level="WARN", code="country_attested", message="El fichero no contiene país: se registra la confirmación expresa del operador."))
+                issues.append(
+                    ValidationIssue(
+                        level="WARN",
+                        code="country_attested",
+                        message="El fichero no contiene país: se registra la confirmación expresa del operador.",
+                    )
+                )
             else:
                 issues.append(
                     ValidationIssue(
@@ -301,7 +312,12 @@ def read_nps_thermal_excel(
         else:
             expected = normalized_label(str(service_origin)).removeprefix("bbva ")
             for column in company_columns:
-                actual = df[column].fillna("").astype(str).map(lambda value: normalized_label(value).removeprefix("bbva "))
+                actual = (
+                    df[column]
+                    .fillna("")
+                    .astype(str)
+                    .map(lambda value: normalized_label(value).removeprefix("bbva "))
+                )
                 if not actual.eq(expected).all():
                     issues.append(
                         ValidationIssue(
@@ -315,18 +331,42 @@ def read_nps_thermal_excel(
             if not any(issue.level == "ERROR" for issue in issues):
                 df["service_origin"] = str(service_origin)
         for column in df.columns:
-            if normalized_label(str(column)) not in {"survey_type", "survey type", "tipo nps", "tipo de nps", "tipo de encuesta"}:
+            if normalized_label(str(column)) not in {
+                "survey_type",
+                "survey type",
+                "tipo nps",
+                "tipo de nps",
+                "tipo de encuesta",
+            }:
                 continue
             try:
                 if not df[column].fillna("").astype(str).map(survey_type).eq(survey_kind).all():
                     raise ValueError("Tipo distinto")
             except ValueError:
-                issues.append(ValidationIssue(level="ERROR", code="survey_type_mismatch", message="El tipo de NPS declarado no coincide con el seleccionado.", column=str(column)))
+                issues.append(
+                    ValidationIssue(
+                        level="ERROR",
+                        code="survey_type_mismatch",
+                        message="El tipo de NPS declarado no coincide con el seleccionado.",
+                        column=str(column),
+                    )
+                )
         if any(issue.level == "ERROR" for issue in issues):
-            return IngestResult(df.iloc[:0], issues, dataset_id_for(path, str(service_origin), ""), {"raw_rows":raw_rows})
+            return IngestResult(
+                df.iloc[:0],
+                issues,
+                dataset_id_for(path, str(service_origin), ""),
+                {"raw_rows": raw_rows},
+            )
     if not validate_company and "service_origin" in df.columns:
         expected = normalized_label(str(service_origin)).removeprefix("bbva ")
-        matches = df["service_origin"].fillna("").astype(str).map(lambda value: normalized_label(value).removeprefix("bbva ")).eq(expected)
+        matches = (
+            df["service_origin"]
+            .fillna("")
+            .astype(str)
+            .map(lambda value: normalized_label(value).removeprefix("bbva "))
+            .eq(expected)
+        )
         df.loc[matches, "service_origin"] = str(service_origin)
     work = df.copy()
     work["survey_type"] = survey_kind
@@ -369,8 +409,20 @@ def read_nps_thermal_excel(
             mismatch = actual.ne("") & actual.ne(declared)
             message = "El fichero contiene un canal distinto al seleccionado."
         if bool(mismatch.any()):
-            issues.append(ValidationIssue(level="ERROR", code="survey_channel_mismatch", message=message, details={"mismatched_rows": int(mismatch.sum())}))
-            return IngestResult(work.iloc[:0], issues, dataset_id_for(path, str(service_origin), ""), {"raw_rows": raw_rows})
+            issues.append(
+                ValidationIssue(
+                    level="ERROR",
+                    code="survey_channel_mismatch",
+                    message=message,
+                    details={"mismatched_rows": int(mismatch.sum())},
+                )
+            )
+            return IngestResult(
+                work.iloc[:0],
+                issues,
+                dataset_id_for(path, str(service_origin), ""),
+                {"raw_rows": raw_rows},
+            )
         # Preserve source labels. Fill missing values only for a specific channel.
         if declared != "Todos":
             work.loc[actual.eq(""), "Canal"] = declared

@@ -94,7 +94,9 @@ def canonical_channel(value: str) -> str:
 def canonical_channels(values: pd.Series[Any]) -> pd.Series[Any]:
     """Normalize each distinct source label once, including categorical inputs."""
     labels = values.astype("string").fillna("")
-    mapping = {str(value): canonical_channel(str(value)) for value in labels.drop_duplicates().tolist()}
+    mapping = {
+        str(value): canonical_channel(str(value)) for value in labels.drop_duplicates().tolist()
+    }
     return labels.map(mapping).astype(object)
 
 
@@ -131,6 +133,4 @@ def filter_channels(frame: pd.DataFrame, channel: str | None) -> pd.DataFrame:
         return frame
     if "Canal" not in frame:
         return frame.iloc[:0]
-    return frame.loc[
-        canonical_channels(frame["Canal"]).str.casefold().eq(selected.casefold())
-    ]
+    return frame.loc[canonical_channels(frame["Canal"]).str.casefold().eq(selected.casefold())]

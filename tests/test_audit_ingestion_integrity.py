@@ -41,9 +41,12 @@ def test_failure_after_records_written_rolls_back_everything(tmp_path, monkeypat
     assert result["status"] == "failed"
     pd.testing.assert_frame_equal(frame(client), before)
     with repo._connect() as db:
-        assert db.execute(
-            "SELECT count(*) FROM upload_records WHERE upload_id=?", (result["upload_id"],)
-        ).fetchone()[0] == 0
+        assert (
+            db.execute(
+                "SELECT count(*) FROM upload_records WHERE upload_id=?", (result["upload_id"],)
+            ).fetchone()[0]
+            == 0
+        )
         assert db.execute("SELECT count(*) FROM nps_response_identity").fetchone()[0] == 1
     assert repo.get_upload(previous["upload_id"])["status"] == "completed"
 
@@ -90,7 +93,9 @@ def test_replacement_restores_previous_version_and_verifies_source(tmp_path, mon
         parsed = parser(path, *args, **kwargs)
         if path == str(duplicate_path):
             selected = parsed.df.loc[parsed.df.ID.ne("shared")].copy()
-            return replace(parsed, df=selected, meta={**parsed.meta, "normalized_rows": len(selected)})
+            return replace(
+                parsed, df=selected, meta={**parsed.meta, "normalized_rows": len(selected)}
+            )
         return parsed
 
     monkeypatch.setattr(nps_service, "read_nps_thermal_excel", revised_parser)
@@ -100,7 +105,11 @@ def test_replacement_restores_previous_version_and_verifies_source(tmp_path, mon
     assert dict(zip(actual.ID, actual.NPS, strict=True)) == {"shared": 2.0, "keep": 8.0}
     assert repo.get_upload(original["upload_id"])["status"] == "replaced"
     assert repo.get_upload(previous["upload_id"])["status"] == "completed"
-    assert any(issue["details"]["restored_rows"] == 1 for issue in result["issues"] if issue["code"] == "previous_upload_replaced")
+    assert any(
+        issue["details"]["restored_rows"] == 1
+        for issue in result["issues"]
+        if issue["code"] == "previous_upload_replaced"
+    )
 
 
 def test_failed_replacement_preserves_active_upload_and_retry(tmp_path, monkeypatch):

@@ -62,8 +62,12 @@ def _legacy(settings: Settings) -> tuple[list[tuple], list[tuple]]:
                 "INSERT INTO helix_incident_links VALUES (?,?,?,?,?)",
                 (owner, "scope", "INC-1", "fp", '{"links":[]}'),
             )
-        records = db.execute("SELECT service_origin,business_key FROM records ORDER BY 1").fetchall()
-        references = db.execute("SELECT upload_id,business_key FROM upload_records ORDER BY 1,2").fetchall()
+        records = db.execute(
+            "SELECT service_origin,business_key FROM records ORDER BY 1"
+        ).fetchall()
+        references = db.execute(
+            "SELECT upload_id,business_key FROM upload_records ORDER BY 1,2"
+        ).fetchall()
     return records, references
 
 
@@ -95,18 +99,29 @@ def _assert_migrated(path, records, references):
         assert survey_migration.schema_version(db) == 6
         assert db.execute("PRAGMA quick_check").fetchone() == ("ok",)
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
-        assert db.execute("SELECT service_origin,business_key FROM records ORDER BY 1").fetchall() == records
-        assert db.execute("SELECT upload_id,business_key FROM upload_records ORDER BY 1,2").fetchall() == references
+        assert (
+            db.execute("SELECT service_origin,business_key FROM records ORDER BY 1").fetchall()
+            == records
+        )
+        assert (
+            db.execute("SELECT upload_id,business_key FROM upload_records ORDER BY 1,2").fetchall()
+            == references
+        )
         assert dict(db.execute("SELECT service_origin,survey_type FROM records")) == TYPES
         assert dict(db.execute("SELECT service_origin,survey_type FROM uploads")) == TYPES
-        assert db.execute("SELECT count(*) FROM nps_response_identity").fetchone()[0] == len(records)
+        assert db.execute("SELECT count(*) FROM nps_response_identity").fetchone()[0] == len(
+            records
+        )
         scopes = {f"{owner}:survey:{kind}" for owner, kind in TYPES.items()}
         assert {r[0] for r in db.execute("SELECT context FROM taxonomy_state")} == scopes
         assert {r[0] for r in db.execute("SELECT context FROM helix_incident_links")} == scopes
-    backup, = _backups(path)
+    (backup,) = _backups(path)
     with closing(sqlite3.connect(backup)) as db:
         assert survey_migration.schema_version(db) == 3
-        assert db.execute("SELECT service_origin,business_key FROM records ORDER BY 1").fetchall() == records
+        assert (
+            db.execute("SELECT service_origin,business_key FROM records ORDER BY 1").fetchall()
+            == records
+        )
         assert {r[0] for r in db.execute("SELECT context FROM taxonomy_state")} == set(OWNERS)
     return backup
 
@@ -153,12 +168,16 @@ def test_concurrent_migration_includes_wal(runtime_settings):
         writer.execute("UPDATE records SET nps_score=9 WHERE service_origin=?", (OWNERS[0],))
         writer.commit()
         with ThreadPoolExecutor(max_workers=2) as pool:
-            results = list(pool.map(lambda _: survey_migration.migrate_survey_database(path), range(2)))
+            results = list(
+                pool.map(lambda _: survey_migration.migrate_survey_database(path), range(2))
+            )
         assert sum(result is not None for result in results) == 1
     backup = _assert_migrated(path, records, references)
     for candidate in (path, backup):
         with closing(sqlite3.connect(candidate)) as db:
-            assert db.execute("SELECT nps_score FROM records WHERE service_origin=?", (OWNERS[0],)).fetchone() == (9.0,)
+            assert db.execute(
+                "SELECT nps_score FROM records WHERE service_origin=?", (OWNERS[0],)
+            ).fetchone() == (9.0,)
 
 
 def test_conflict_rolls_back_and_retains_recovery_copy(runtime_settings):
@@ -169,11 +188,17 @@ def test_conflict_rolls_back_and_retains_recovery_copy(runtime_settings):
     with pytest.raises(ValueError, match="Conflicto de taxonom"):
         create_app(runtime_settings)
     assert _version(path) == 3
-    backup, = _backups(path)
+    (backup,) = _backups(path)
     with closing(sqlite3.connect(path)) as db, db:
         assert "survey_type" not in {r[1] for r in db.execute("PRAGMA table_info(records)")}
-        assert db.execute("SELECT service_origin,business_key FROM records ORDER BY 1").fetchall() == records
-        assert db.execute("SELECT upload_id,business_key FROM upload_records ORDER BY 1,2").fetchall() == references
+        assert (
+            db.execute("SELECT service_origin,business_key FROM records ORDER BY 1").fetchall()
+            == records
+        )
+        assert (
+            db.execute("SELECT upload_id,business_key FROM upload_records ORDER BY 1,2").fetchall()
+            == references
+        )
         db.execute("DELETE FROM taxonomy_state WHERE context=?", (OWNERS[0] + ":survey:canal",))
     original_backup = hashlib.sha256(backup.read_bytes()).hexdigest()
     with TestClient(create_app(runtime_settings)) as client:
@@ -210,7 +235,7 @@ def test_v2_runs_existing_migrations_before_survey(runtime_settings):
     with closing(sqlite3.connect(path)) as db:
         assert db.execute("SELECT count(*) FROM records").fetchone()[0] == len(records)
         assert dict(db.execute("SELECT service_origin,survey_type FROM records")) == TYPES
-    backup, = _backups(path)
+    (backup,) = _backups(path)
     assert _version(backup) == 3
 
 

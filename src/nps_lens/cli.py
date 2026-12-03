@@ -48,14 +48,22 @@ def ingest(
     service_origin_n1: Annotated[str | None, typer.Option("--service-origin-n1")] = None,
     service_origin_n2: Annotated[str, typer.Option("--service-origin-n2")] = "",
     kind: Annotated[str, typer.Option("--survey-type", help="canal o termico")] = "canal",
-    channel: Annotated[str, typer.Option("--channel", help="Web o App (Móvil) para Canal; Todos para Térmico")] = "",
-    country_attested: Annotated[bool, typer.Option("--country-attested", help="Confirmar país si no figura en el Excel")] = False,
+    channel: Annotated[
+        str, typer.Option("--channel", help="Web o App (Móvil) para Canal; Todos para Térmico")
+    ] = "",
+    country_attested: Annotated[
+        bool, typer.Option("--country-attested", help="Confirmar país si no figura en el Excel")
+    ] = False,
 ) -> None:
     service = _service()
     owner = service_origin or service.settings.default_service_origin
     if owner not in service.settings.allowed_service_origins:
         raise typer.BadParameter("La compañía no está configurada.")
-    context = UploadContext(service_origin=owner, survey_type=survey_type(kind), survey_channel=ingest_scope_channel(kind, channel))
+    context = UploadContext(
+        service_origin=owner,
+        survey_type=survey_type(kind),
+        survey_channel=ingest_scope_channel(kind, channel),
+    )
     result = service.ingest_excel(
         filename=excel_path.name,
         payload=excel_path.read_bytes(),
@@ -74,7 +82,10 @@ def summary(
     kind: Annotated[str, typer.Option("--survey-type")] = "canal",
 ) -> None:
     service = _service()
-    context = UploadContext(service_origin=service_origin or service.settings.default_service_origin, survey_type=survey_type(kind))
+    context = UploadContext(
+        service_origin=service_origin or service.settings.default_service_origin,
+        survey_type=survey_type(kind),
+    )
     rprint(json.dumps(service.summary(context), ensure_ascii=False, indent=2))
 
 

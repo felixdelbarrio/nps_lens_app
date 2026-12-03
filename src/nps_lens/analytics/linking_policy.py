@@ -92,7 +92,9 @@ def pairable_comment_mask(comment_dates: Any, incident_dates: Any, max_days_apar
     import pandas as pd
 
     comments = pd.to_datetime(comment_dates, errors="coerce", utc=True).dt.normalize()
-    incident_days = pd.to_datetime(incident_dates, errors="coerce", utc=True).dt.normalize().dropna()
+    incident_days = (
+        pd.to_datetime(incident_dates, errors="coerce", utc=True).dt.normalize().dropna()
+    )
     if incident_days.empty:
         return pd.Series(False, index=comments.index)
     days = np.unique(incident_days.to_numpy(dtype="datetime64[D]"))
@@ -100,7 +102,8 @@ def pairable_comment_mask(comment_dates: Any, incident_dates: Any, max_days_apar
     positions = np.searchsorted(days, values, side="right") - 1
     delta = values - days[np.clip(positions, 0, len(days) - 1)]
     return pd.Series(
-        comments.notna().to_numpy() & (positions >= 0)
+        comments.notna().to_numpy()
+        & (positions >= 0)
         & (delta <= np.timedelta64(max_days_apart, "D")),
         index=comments.index,
     )
@@ -120,7 +123,8 @@ def pairable_incident_mask(comment_dates: Any, incident_dates: Any, max_days_apa
     positions = np.searchsorted(days, values, side="left")
     delta = days[np.clip(positions, 0, len(days) - 1)] - values
     return pd.Series(
-        incidents.notna().to_numpy() & (positions < len(days))
+        incidents.notna().to_numpy()
+        & (positions < len(days))
         & (delta <= np.timedelta64(max_days_apart, "D")),
         index=incidents.index,
     )

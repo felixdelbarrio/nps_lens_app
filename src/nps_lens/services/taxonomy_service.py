@@ -249,7 +249,9 @@ class TaxonomyService:
                     frame = pd.read_json(StringIO(json.dumps(restored["records"])), orient="table")
                     frame["Fecha"] = pd.to_datetime(frame["Fecha"], errors="coerce")
                 else:
-                    frame = self.repository.load_records_df(replace(context, taxonomy_channel="Todos"))
+                    frame = self.repository.load_records_df(
+                        replace(context, taxonomy_channel="Todos")
+                    )
                 self._source_frame = frame
                 self._source_key = key
             return self._source_frame.copy()
@@ -1014,10 +1016,18 @@ class TaxonomyService:
         ):
             raise ValueError("Snapshot inválido o alterado.")
         saved_context = payload.get("context", {})
-        if (saved_context.get("service_origin") != context.service_origin
-            or (saved_context.get("survey_type") or self._legacy_snapshot_type(context.service_origin)) != context.survey_type
-            or saved_context.get("taxonomy_channel", "Todos").casefold() != "todos"):
-            raise ValueError("El snapshot no corresponde al país, tipo y canal de taxonomía seleccionados. Los snapshots sin tipo deben revisarse antes de restaurar.")
+        if (
+            saved_context.get("service_origin") != context.service_origin
+            or (
+                saved_context.get("survey_type")
+                or self._legacy_snapshot_type(context.service_origin)
+            )
+            != context.survey_type
+            or saved_context.get("taxonomy_channel", "Todos").casefold() != "todos"
+        ):
+            raise ValueError(
+                "El snapshot no corresponde al país, tipo y canal de taxonomía seleccionados. Los snapshots sin tipo deben revisarse antes de restaurar."
+            )
         if payload.get("active") not in payload.get("taxonomies", {}):
             raise ValueError("Faltan las asignaciones de la lente activa.")
         frame = pd.read_json(StringIO(json.dumps(payload["records"])), orient="table")

@@ -47,15 +47,27 @@ class NpsService:
     ) -> dict[str, object]:
         survey_type(context.survey_type)
         if context.survey_channel:
-            context = replace(context, survey_channel=ingest_scope_channel(context.survey_type, context.survey_channel))
+            context = replace(
+                context,
+                survey_channel=ingest_scope_channel(context.survey_type, context.survey_channel),
+            )
         upload_id = uuid4().hex
         uploaded_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         file_hash = hashlib.sha256(payload).hexdigest()
-        completed_upload = self.repository.find_completed_upload(file_hash, context, sheet_name or "")
+        completed_upload = self.repository.find_completed_upload(
+            file_hash, context, sheet_name or ""
+        )
         if completed_upload is not None:
             previous_channel = str(completed_upload.get("load_channel", ""))
-            if context.survey_type == "canal" and previous_channel and context.survey_channel and previous_channel != context.survey_channel:
-                raise ValueError("El fichero ya está registrado en otro canal. No se puede reasignar mediante una carga duplicada.")
+            if (
+                context.survey_type == "canal"
+                and previous_channel
+                and context.survey_channel
+                and previous_channel != context.survey_channel
+            ):
+                raise ValueError(
+                    "El fichero ya está registrado en otro canal. No se puede reasignar mediante una carga duplicada."
+                )
         stored_path = self._persist_upload_file(
             upload_id=upload_id, filename=filename, payload=payload
         )
@@ -114,7 +126,9 @@ class NpsService:
             survey_type=str(duplicate["survey_type"]),
             survey_channel=str(duplicate.get("survey_channel", "")),
         )
-        completed = self.repository.find_completed_upload(str(duplicate["file_hash"]), context, str(duplicate.get("sheet_name", "")))
+        completed = self.repository.find_completed_upload(
+            str(duplicate["file_hash"]), context, str(duplicate.get("sheet_name", ""))
+        )
         if completed is None:
             raise ValueError("No se encontró la carga completada que se debe reemplazar.")
 
@@ -227,7 +241,9 @@ class NpsService:
             if replaced_upload_id is not None:
                 if isinstance(exc, ValueError):
                     raise
-                raise ValueError("No se pudo reemplazar la carga; no se modificaron los datos.") from exc
+                raise ValueError(
+                    "No se pudo reemplazar la carga; no se modificaron los datos."
+                ) from exc
             issues = list(result.issues) + [
                 ValidationIssue(
                     level="ERROR",
@@ -293,9 +309,13 @@ class NpsService:
         try:
             with paths[0].open("rb") as source:
                 if hashlib.file_digest(source, "sha256").hexdigest() != upload["file_hash"]:
-                    raise ValueError("El fichero histórico necesario ha cambiado. No se ha modificado ningún dato.")
+                    raise ValueError(
+                        "El fichero histórico necesario ha cambiado. No se ha modificado ningún dato."
+                    )
         except OSError as exc:
-            raise ValueError("No se puede leer el fichero histórico. No se ha modificado ningún dato.") from exc
+            raise ValueError(
+                "No se puede leer el fichero histórico. No se ha modificado ningún dato."
+            ) from exc
         return paths[0]
 
     def _load_retained_upload(self, upload: dict[str, Any]) -> pd.DataFrame:
@@ -313,18 +333,31 @@ class NpsService:
             sheet_name=str(upload.get("sheet_name", "")) or None,
         )
         if any(issue.level == "ERROR" for issue in parsed.issues):
-            raise ValueError("No se puede recuperar la carga histórica. No se ha borrado ningún dato.")
+            raise ValueError(
+                "No se puede recuperar la carga histórica. No se ha borrado ningún dato."
+            )
         return parsed.df
 
     def delete_scoped_uploads(
-        self, owner: str, kind: str, channel: str = "Todos", *, upload_id: str | None = None, expected_uploads: int | None = None
+        self,
+        owner: str,
+        kind: str,
+        channel: str = "Todos",
+        *,
+        upload_id: str | None = None,
+        expected_uploads: int | None = None,
     ) -> dict[str, int]:
         kind = survey_type(kind)
         channel = deletion_channel(kind, channel)
         if owner not in self.settings.allowed_service_origins:
             raise ValueError("La compañía no está configurada.")
         result, ids = self.repository.delete_scoped_uploads(
-            owner, kind, channel, upload_id=upload_id, load_history=self._load_retained_upload, expected_uploads=expected_uploads,
+            owner,
+            kind,
+            channel,
+            upload_id=upload_id,
+            load_history=self._load_retained_upload,
+            expected_uploads=expected_uploads,
         )
         # Source files are removed only after the transaction succeeds. Report
         # filesystem errors separately; the database operation has committed.
@@ -341,14 +374,20 @@ class NpsService:
         return result
 
     def delete_upload(
-        self, upload_id: str, owner_support_company: str, *, kind: str | None = None,
+        self,
+        upload_id: str,
+        owner_support_company: str,
+        *,
+        kind: str | None = None,
         channel: str = "Todos",
     ) -> dict[str, int]:
         target = self.repository.get_upload(upload_id)
         if target is None or str(target["service_origin"]) != owner_support_company:
             raise ValueError("La ingesta no pertenece a la geografía seleccionada.")
         selected = survey_type(kind or str(target["survey_type"]))
-        return self.delete_scoped_uploads(owner_support_company, selected, channel, upload_id=upload_id)
+        return self.delete_scoped_uploads(
+            owner_support_company, selected, channel, upload_id=upload_id
+        )
 
     def summary(self, context: Optional[UploadContext] = None) -> dict[str, object]:
         snapshot = self.repository.build_summary(context)
@@ -391,7 +430,11 @@ class NpsService:
             "service_origin": attempt.context.service_origin,
             "survey_type": attempt.context.survey_type,
             "survey_channel": attempt.context.survey_channel,
-            "load_channel": "Todos" if attempt.context.survey_type == "termico" else attempt.context.survey_channel,
+            "load_channel": (
+                "Todos"
+                if attempt.context.survey_type == "termico"
+                else attempt.context.survey_channel
+            ),
             "channel_inferred": False,
             "sheet_name": attempt.sheet_name,
             "service_origin_n1": attempt.context.service_origin_n1,

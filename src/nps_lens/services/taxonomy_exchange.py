@@ -450,7 +450,9 @@ class TaxonomyExchange:
                     stale,
                 )
 
-    def _load(self, context: UploadContext, job_id: str, *, legacy_classifier: bool = False) -> dict[str, Any]:
+    def _load(
+        self, context: UploadContext, job_id: str, *, legacy_classifier: bool = False
+    ) -> dict[str, Any]:
         with self.repository._connect() as db:
             row = db.execute(
                 "SELECT payload FROM taxonomy_exchange WHERE id=? AND context=?",
@@ -525,7 +527,14 @@ class TaxonomyExchange:
             artifact = {}
         return self._compatible_assignments(context, frame, mode, fingerprint, artifact)
 
-    def _compatible_assignments(self, context: UploadContext, frame: Any, mode: str, fingerprint: str, artifact: dict[str, Any]) -> dict[str, Any]:
+    def _compatible_assignments(
+        self,
+        context: UploadContext,
+        frame: Any,
+        mode: str,
+        fingerprint: str,
+        artifact: dict[str, Any],
+    ) -> dict[str, Any]:
         shared = self._artifact_assignments(frame, fingerprint, artifact)
         prefix = context_key(context) + ":channel:"
         with self.repository._connect() as db:
@@ -533,7 +542,13 @@ class TaxonomyExchange:
                 "SELECT signature, context FROM taxonomy_artifacts WHERE context>=? AND context<? "
                 "AND mode=? AND json_extract(payload,'$.taxonomy_fingerprint')=? "
                 "AND json_extract(payload,'$.config.instructions_version')=? ORDER BY rowid DESC",
-                (prefix, context_key(context) + ":channel;", mode, fingerprint, COMMENT_CLASSIFIER_INSTRUCTIONS_VERSION),
+                (
+                    prefix,
+                    context_key(context) + ":channel;",
+                    mode,
+                    fingerprint,
+                    COMMENT_CLASSIFIER_INSTRUCTIONS_VERSION,
+                ),
             ).fetchall()
         seen: set[str] = set()
         inherited: dict[str, Any] = {}
@@ -542,15 +557,22 @@ class TaxonomyExchange:
             if legacy_context in seen:
                 continue
             seen.add(legacy_context)
-            for key, value in self._artifact_assignments(frame, fingerprint, self.taxonomy.artifact(sig) or {}).items():
+            for key, value in self._artifact_assignments(
+                frame, fingerprint, self.taxonomy.artifact(sig) or {}
+            ).items():
                 if key in shared:
                     continue
                 if key in inherited and inherited[key] != value:
                     conflicts.add(key)
                 inherited[key] = value
-        return {**{key: value for key, value in inherited.items() if key not in conflicts}, **shared}
+        return {
+            **{key: value for key, value in inherited.items() if key not in conflicts},
+            **shared,
+        }
 
-    def _artifact_assignments(self, frame: Any, fingerprint: str, artifact: dict[str, Any]) -> dict[str, Any]:
+    def _artifact_assignments(
+        self, frame: Any, fingerprint: str, artifact: dict[str, Any]
+    ) -> dict[str, Any]:
         if (
             artifact.get("config", {}).get("instructions_version")
             != COMMENT_CLASSIFIER_INSTRUCTIONS_VERSION
@@ -775,12 +797,16 @@ class TaxonomyExchange:
             "groups": {str(i): keys for i, keys in enumerate(groups.values(), 1)},
             # A classifier categorizes the frozen texts, not unrelated additions
             # to the country. Keep the full manifest hash for provenance.
-            "comment_hashes": {
-                key: comment_classification_fingerprint(comment)
-                for key, comment in zip(
-                    frame["_business_key"], frame["Comment"].fillna(""), strict=True
-                )
-            } if pending else {},
+            "comment_hashes": (
+                {
+                    key: comment_classification_fingerprint(comment)
+                    for key, comment in zip(
+                        frame["_business_key"], frame["Comment"].fillna(""), strict=True
+                    )
+                }
+                if pending
+                else {}
+            ),
             "mode": mode,
             "manual_revision": revision,
             "batches": batches,
@@ -882,7 +908,9 @@ class TaxonomyExchange:
             }
         if stage == "designer":
             job = self._load(context, manifest["job_id"])
-            if manifest.get("corpus_sha256") != self._corpus(context, frame, job.get("legacy_corpus_context")):
+            if manifest.get("corpus_sha256") != self._corpus(
+                context, frame, job.get("legacy_corpus_context")
+            ):
                 raise ValueError(
                     "El corpus ha cambiado o el ZIP pertenece a otro dataset. Exporta de nuevo."
                 )
@@ -939,12 +967,27 @@ class TaxonomyExchange:
         else:
             # Legacy manifests have no per-comment evidence; keep their original
             # strict validation rather than silently accepting changed texts.
-            corpus_frame = filter_channels(frame, legacy_context.rsplit(":channel:", 1)[1]) if legacy_context else frame
-            corpus_matches = self._corpus(context, corpus_frame, legacy_context or job.get("legacy_corpus_context")) == job["corpus"]
+            corpus_frame = (
+                filter_channels(frame, legacy_context.rsplit(":channel:", 1)[1])
+                if legacy_context
+                else frame
+            )
+            corpus_matches = (
+                self._corpus(
+                    context, corpus_frame, legacy_context or job.get("legacy_corpus_context")
+                )
+                == job["corpus"]
+            )
         if not corpus_matches:
-            raise ValueError("El corpus de comentarios enviado ha cambiado. Exporta un nuevo ZIP; no se importó nada.")
-        if legacy_context and taxonomy_fingerprint(self.taxonomy.catalog(context, mode)) != taxonomy_fingerprint(job["taxonomy"]):
-            raise ValueError("El ZIP usa una taxonomía histórica de canal distinta del catálogo común activo.")
+            raise ValueError(
+                "El corpus de comentarios enviado ha cambiado. Exporta un nuevo ZIP; no se importó nada."
+            )
+        if legacy_context and taxonomy_fingerprint(
+            self.taxonomy.catalog(context, mode)
+        ) != taxonomy_fingerprint(job["taxonomy"]):
+            raise ValueError(
+                "El ZIP usa una taxonomía histórica de canal distinta del catálogo común activo."
+            )
         if job["taxonomy"] is None:
             raise ValueError("Importa primero la taxonomía.")
         categories = category_catalog(job["taxonomy"])

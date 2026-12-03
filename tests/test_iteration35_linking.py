@@ -163,7 +163,10 @@ def test_source_does_not_satisfy_pending_discovered_and_export_is_diagnosed(heli
     assert active.attrs["classification_pending"]
     assert active.match_status.eq("non_matchable").all()
     # Pending labels do not block scopes without temporally relevant incidents.
-    assert service.linking_dashboard(context=ctx)["diagnostics"]["evaluation_reason"] == "no_candidates"
+    assert (
+        service.linking_dashboard(context=ctx)["diagnostics"]["evaluation_reason"]
+        == "no_candidates"
+    )
     monkeypatch.setattr(service, "_load_helix_df", lambda *a, **kw: incidents)
     service.clear_caches()
     payload = service.linking_dashboard(context=ctx)
