@@ -8,30 +8,43 @@ def test_saved_visibility_controls_newsletter_content_and_presentation():
     root = Path("webapp/apps-script")
     source = "\n".join(
         (root / name).read_text()
-        for name in ("00_Brand.gs", "10_Publication.gs", "30_Administration.gs", "40_Newsletter.gs")
+        for name in (
+            "00_Brand.gs",
+            "10_Publication.gs",
+            "30_Administration.gs",
+            "40_Newsletter.gs",
+            "41_NewsletterEngagement.gs",
+        )
     )
     script = (
         r"""
 const assert = require('node:assert/strict');
-const NPS_LENS = {version:'test',evolutionNpsVisibleProperty:'visible',selectedScopeProperty:'selected',newsletterSenderName:'NPS Lens'};
+const NPS_LENS = {version:'test',evolutionNpsVisibleProperty:'visible',selectedScopeProperty:'selected',newsletterSenderName:'NPS Lens',newsletterAuditSheet:'audit',newsletterDeliverySheet:'delivery',recipientsSheet:'recipients',maxActivityRows:50000};
 const properties = new Map([['selected','edition']]);
 function _property_(key){return properties.get(key)||'';}
 function _viewer_(){return {email:'admin@bbva.com',isAdmin:true};}
 function _assertAdmin_(viewer){assert.equal(viewer.isAdmin,true);}
 function _assertAdminContext_(viewer,token){_assertAdmin_(viewer);assert.equal(token,'grant');}
-const audit=[];const LockService={getScriptLock:()=>({waitLock(){},releaseLock(){}})};
-function _sheet_(){
+const audit=[], deliveries=[], recipients=[];
+const LockService={getScriptLock:()=>({waitLock(){},releaseLock(){}})};
+const SpreadsheetApp={flush(){}};
+function _sheet_(name){
+  const data={audit,delivery:deliveries,recipients}[name];
+  assert.ok(data, 'Unknown sheet: '+name);
   return {
-    appendRow:row=>audit.push(row),
-    getLastRow:()=>audit.length+1,
-    getRange:(row,col,n,width)=>({
-      getValues:()=>audit,
-      createTextFinder:id=>({
-        matchEntireCell:()=>({
-          findNext:()=>({getRow:()=>audit.findIndex(item=>item[0]===id)+2})
-        })
-      }),
-      setValues:values=>{audit[row-2].splice(col-1,width,...values[0]);}
+    appendRow:row=>data.push(row.slice()),
+    getLastRow:()=>data.length+1,
+    getRange:(row,col,n=1,width=1)=>({
+      getValues:()=>Array.from({length:n},(_,i)=>Array.from({length:width},
+        (_,j)=>data[row-2+i]?.[col-1+j]??'')),
+      createTextFinder:id=>({matchEntireCell:()=>({findNext:()=>{
+        const i=data.findIndex(item=>item[col-1]===id);return i<0?null:{getRow:()=>i+2};
+      }})}),
+      setValues:values=>{values.forEach((value,i)=>{
+        const target=data[row-2+i]|| (data[row-2+i]=[]);
+        value.forEach((cell,j)=>{target[col-1+j]=cell;});
+      });},
+      setValue:value=>{data[row-2][col-1]=value;}
     })
   };
 }
@@ -75,11 +88,7 @@ const Gmail = {Users:{Messages:{send:message=>{
         + source
         + r"""
 _newsletterSenderIdentity_=()=>({ready:true,effective:'sender@bbva.com'});
-_newsletterRecipients_=()=>[
-  {email:'first@bbva.com',active:true},
-  {email:'second@bbva.com',active:true},
-  {email:'inactive@bbva.com',active:false}
-];
+recipients.push(...['first','second','inactive'].map((name,i)=>['mx','México',name+'@bbva.com',i<2,'','','','','es','sub-'+i]));
 const insight={brand:'BBVA',product:'NPS Lens',promise:'Escucha del cliente',period:'Agosto',
   headline:'Titular con NPS',lead:'Balance de NPS del periodo',
   scorecard:[{label:'NPS mensual',value:'17,42',delta:'-0,68'}],
@@ -88,7 +97,7 @@ const insight={brand:'BBVA',product:'NPS Lens',promise:'Escucha del cliente',per
     {label:'Tema cliente',reason:'NPS -94,67; 94,67% detractores; 150 opiniones.',reason_color:'#c30a0a'},
     {label:'Atención',reason:'NPS 29,17',reason_color:'#42a64c'}
   ]};
-publicationRowsCache=[{scopeKey:'edition',slidesFileId:'full',ownerSupportCompany:'México',
+publicationRowsCache=[{scopeKey:'edition',audienceKey:'mx',slidesFileId:'full',ownerSupportCompany:'México',
   year:'2026',month:'10',causalMethodLabel:'LLM',newsletterInsight:JSON.stringify(insight),
   ..._surveyMetadata_('México',insight)}];
 properties.set(_compactSlidesProperty_('edition'),'compact');
@@ -105,6 +114,7 @@ for(const visible of [false,true,false]){
   const workspace=getNewsletterWorkspace('edition','grant');
   assert.ok(workspace.subject.startsWith('[bIA]'));
   assert.ok(!workspace.subject.includes('[PRUEBA]'));
+  assert.equal(workspace.testVerified,true);
   const broadcast=sendNewsletter('edition','grant');
   assert.equal(broadcast.sent,2);
   assert.equal(broadcast.presentationUrl,saved.reportUrl);

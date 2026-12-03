@@ -60,12 +60,17 @@ def test_public_webapp_has_static_comment_filters_and_admin_is_explicit() -> Non
     assert "comments-channel" in web
     assert "comments-group" in web
     assert "comments-dimension" in web
-    assert "activity-days" in web  # El único selector pertenece a la administración.
+    assert 'id="activity-filters"' in web
+    assert "mountAdminFilters('activity-filters'" in web
+    assert "activity-days" not in web  # El selector antiguo se sustituyó por filtros comunes.
     assert "Newsletter" in web
     assert "Telemetría" in web
     assert "if(viewer.isAdmin)" in "".join(web.split())
     assert "audiencia BUUG/N1" not in web
-    assert "Destinatarios del Owner Support Company seleccionado" in web
+    assert "Suscripciones del equipo" in web
+    assert 'id="newsletter-test-form"' in web
+    assert 'id="recipient-filters"' in web
+    assert "mountAdminFilters('recipient-filters'" in web
 
 
 def test_public_webapp_renders_every_local_rationale_from_the_snapshot() -> None:

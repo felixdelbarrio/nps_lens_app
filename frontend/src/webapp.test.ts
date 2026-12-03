@@ -236,14 +236,14 @@ it('groups the published report immediately before Administration and keeps its 
 it('loads the public newsletter, recovers from a missing RPC and saves without an admin grant', async () => {
   let success: (value: unknown) => void;
   const email = 'reader@bbva.com';
-  const geographies = [{key: 'ar', name: 'BBVA Argentina'}];
+  const geographies = [{key: 'ar', name: 'BBVA Argentina'}, {key: 'mx', name: 'BBVA México'}];
   const recipients: Array<Record<string, unknown>> = [];
   const run = {
     withSuccessHandler(callback: typeof success) { success = callback; return this; },
     withFailureHandler() { return this; },
     getMyNewsletter: undefined as (() => void) | undefined,
     saveMyNewsletter: vi.fn((payload: Record<string, unknown>) => {
-      recipients.push({...payload, id: 'sub-1', ownerSupportCompany: 'BBVA Argentina'});
+      recipients.push({...payload, id: 'sub-1', ownerSupportCompany: geographies.find(item => item.key === payload.audienceKey)?.name});
       success({saved: true});
     }),
   };
@@ -263,15 +263,25 @@ it('loads the public newsletter, recovers from a missing RPC and saves without a
   await vi.advanceTimersByTimeAsync(0);
   expect(button.disabled).toBe(false);
   expect(retry.hidden).toBe(true);
+  const flags = document.getElementById('screen-markets')!;
+  expect(flags.querySelectorAll('.geography-tab img.radar-flag')).toHaveLength(2);
+  expect(flags.querySelector('[aria-pressed="true"]')?.textContent).toBe('Argentina');
+  flags.querySelector<HTMLButtonElement>('[data-market="BBVA México"]')!.click();
+  expect(flags.querySelector('[aria-pressed="true"]')?.textContent).toBe('México');
   document.querySelector<HTMLButtonElement>('#personal-editor [data-close-editor]')!.click();
   button.click();
   const form = document.querySelector<HTMLFormElement>('#personal-editor form')!;
-  form.querySelector<HTMLSelectElement>('[name="country"]')!.value = 'ar';
+  expect(form.querySelector('[name="country"]')).toBeNull();
+  expect(form.querySelectorAll('select')).toHaveLength(1);
   form.querySelector<HTMLSelectElement>('[name="language"]')!.value = 'tr';
   form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
   await vi.advanceTimersByTimeAsync(0);
-  expect(run.saveMyNewsletter).toHaveBeenCalledWith({id: '', email, audienceKey: 'ar', language: 'tr', active: true});
-  expect(document.querySelector('#subscriptions-list')?.textContent).toContain('BBVA Argentina');
+  expect(run.saveMyNewsletter).toHaveBeenCalledWith({id: '', email, audienceKey: 'mx', language: 'tr', active: true});
+  expect(document.querySelector('#subscriptions-list')?.textContent).toContain('BBVA México');
+  expect(button.hidden).toBe(true);
+  flags.querySelector<HTMLButtonElement>('[data-market="BBVA Argentina"]')!.click();
+  expect(document.querySelector('#subscriptions-list')?.textContent).not.toContain('BBVA México');
+  expect(button.hidden).toBe(false);
   expect(document.getElementById('personal-editor')).not.toBeVisible();
 });
 
@@ -312,4 +322,64 @@ it('newsletter access uses committed shared filters; closing is not applying and
   await vi.advanceTimersByTimeAsync(0);
   expect(run.getNewsletterAdoption).toHaveBeenCalledTimes(3);
   expect(filters.querySelector('.filter-chips')?.textContent).toBe('');
+});
+
+
+it('clones the newsletter test form and enables bulk delivery only after the current scope is tested', async () => {
+  let success: (value: unknown) => void;
+  let failure: (error: Error) => void;
+  let failTest = true;
+  const tested = new Set<string>();
+  const catalog = [
+    {scopeKey: 'ar-current', audienceKey: 'ar', ownerSupportCompany: 'BBVA Argentina', surveyType: 'canal', taxonomyChannel: 'Todos'},
+    {scopeKey: 'mx-current', audienceKey: 'mx', ownerSupportCompany: 'BBVA México', surveyType: 'termico', taxonomyChannel: 'Todos'},
+  ];
+  const run = {
+    withSuccessHandler(callback: typeof success) { success = callback; return this; },
+    withFailureHandler(callback: typeof failure) { failure = callback; return this; },
+    getNewsletterWorkspace: vi.fn((scope: string) => success({
+      scope: {scopeKey: scope, audienceKey: catalog.find(item => item.scopeKey === scope)?.audienceKey},
+      subject: 'NPS e incidencias relacionadas', presentationUrl: 'https://docs.google.com/presentation/d/report/edit',
+      sender: {ready: true}, activeCount: 1, testVerified: tested.has(scope), recipients: [],
+      geographies: catalog.map(item => ({key: item.audienceKey, name: item.ownerSupportCompany})),
+    })),
+    testNewsletter: vi.fn((scope: string) => {
+      if (failTest) { failure(new Error('Gmail no ha confirmado la prueba')); return; }
+      tested.add(scope); success({sent: 1});
+    }),
+    sendNewsletter: vi.fn(() => success({sent: 1})),
+  };
+  vi.stubGlobal('google', {script: {run}});
+  vi.stubGlobal('confirm', () => true);
+  history.replaceState(null, '', '/#admin/subscribers/evolution');
+  await open({local: false, email: 'admin@bbva.com', selectedScopeKey: 'ar-current', scopeKey: 'ar-current', publicationCatalog: catalog});
+  await vi.advanceTimersByTimeAsync(0);
+  const form = document.querySelector<HTMLFormElement>('#newsletter-test-form')!;
+  const test = document.querySelector<HTMLButtonElement>('#newsletter-test')!;
+  const send = document.querySelector<HTMLButtonElement>('#newsletter-send')!;
+  const geography = form.querySelector<HTMLSelectElement>('[name="country"]')!;
+  expect(Array.from(form.querySelectorAll('input,select')).map(control => (control as HTMLInputElement).name)).toEqual(['email', 'language', 'country']);
+  expect(test.parentElement).toBe(send.parentElement);
+  expect(test.disabled).toBe(false);
+  expect(send.disabled).toBe(true);
+  form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(send.disabled).toBe(true);
+  failTest = false;
+  form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(run.testNewsletter).toHaveBeenLastCalledWith('ar-current', 'qa-grant');
+  expect(send.disabled).toBe(false);
+  geography.value = 'mx-current';
+  geography.dispatchEvent(new Event('change', {bubbles: true}));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(send.disabled).toBe(true);
+  send.click();
+  expect(run.sendNewsletter).not.toHaveBeenCalled();
+  form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(send.disabled).toBe(false);
+  send.click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(run.sendNewsletter).toHaveBeenLastCalledWith('mx-current', 'qa-grant');
 });

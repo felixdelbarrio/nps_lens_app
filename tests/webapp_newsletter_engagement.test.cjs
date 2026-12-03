@@ -41,7 +41,6 @@ function runtime(){
   env._sheet_=name=>{const sheet=book.getSheetByName(name);if(!sheet)throw Error('not initialized: '+name);return sheet;};
   env._newsletterSenderIdentity_=()=>({ready:true,effective:'nps-lens.group@bbva.com'});
   env._publishedNewsletterInsight_=()=>({scorecard:[],quotes:[],signals:[],product:'NPS',period:'2026-08'});
-  env._newsletterTestWasSentBy_=()=>true;
   env._evolutionNpsVisible_=()=>true;
   env._newsletterFeedbackImages_=()=>new Map();
   properties.set('NPS_LENS_ADMIN_EMAILS','admin@bbva.com');properties.set('NPS_LENS_SPREADSHEET_ID','sheet');
@@ -50,7 +49,7 @@ function runtime(){
   return {env,sheets,read,accepted,setUser:(value,isAdmin=false)=>{email=value;admin=isAdmin;},failAfter:n=>{failAt=n;},book};
 }
 const save=(r,overrides={})=>r.env.saveNewsletterRecipient({email:'one@bbva.com',audienceKey:'ar',language:'tr',...overrides},'grant');
-const deliver=(r,mode='send')=>{save(r);return r.env[mode==='send'?'sendNewsletter':'testNewsletter']('scope-ar','grant');};
+const deliver=(r,mode='send')=>{save(r);if(mode==='send'){if(!r.env.getNewsletterWorkspace('scope-ar','grant').testVerified)r.env.testNewsletter('scope-ar','grant');return r.env.sendNewsletter('scope-ar','grant');}return r.env.testNewsletter('scope-ar','grant');};
 test('legacy identity and additive schema, language and geography editing, authorization',()=>{
   const r=runtime(),sheet=r.sheets.get('DESTINATARIOS_NEWSLETTER');sheet.data[0]=sheet.data[0].slice(0,8);sheet.appendRow(['ar','BBVA Argentina','legacy@bbva.com',true,new Date(),'admin@bbva.com',new Date(),'admin@bbva.com']);
   const legacy=r.env._newsletterRecipients_()[0];assert.equal(legacy.language,'es');assert.equal(legacy.id,r.env._newsletterRecipients_()[0].id);
@@ -64,20 +63,20 @@ test('legacy identity and additive schema, language and geography editing, autho
 });
 test('delivery only to selected geography; isolated edition URL, actual Spanish content and footer',()=>{
   const r=runtime();const a=save(r);save(r,{email:'two@bbva.com'});save(r,{email:'mx@bbva.com',audienceKey:'mx'});
-  assert.equal(r.env.sendNewsletter('scope-ar','grant').sent,2);const sheet=r.sheets.get('NewsletterEnvios');assert.equal(sheet.data.length,3);const records=sheet.data.slice(1);assert.notEqual(records[0][0],records[1][0]);assert.equal(records[0][2],a.id);assert.ok(records.every(row=>row[4]==='ar'&&row[9]==='es'&&row[13]==='SENT'));
-  for(let i=0;i<records.length;i++){const parts=r.accepted[i].split('\r\n\r\n');const mail=r.accepted[i];const encoded=[...mail.matchAll(/Content-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+?)(?=\r\n--)/g)].map(match=>Buffer.from(match[1].replace(/\r\n/g,''),'base64').toString());assert.ok(encoded.some(html=>html.includes(records[i][0])&&html.includes('Gestiona tu suscripción')&&html.includes('feedback=positive')&&html.includes('Dar de baja')));assert.ok(!encoded.some(html=>html.includes(records[1-i][0])));assert.ok(parts.length>2);}
+  r.env.testNewsletter('scope-ar','grant');assert.equal(r.env.sendNewsletter('scope-ar','grant').sent,2);const sheet=r.sheets.get('NewsletterEnvios');assert.equal(sheet.data.length,4);const records=sheet.data.slice(2);assert.notEqual(records[0][0],records[1][0]);assert.equal(records[0][2],a.id);assert.ok(records.every(row=>row[4]==='ar'&&row[9]==='es'&&row[13]==='SENT'));
+  for(let i=0;i<records.length;i++){const parts=r.accepted[i+1].split('\r\n\r\n');const mail=r.accepted[i+1];const encoded=[...mail.matchAll(/Content-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+?)(?=\r\n--)/g)].map(match=>Buffer.from(match[1].replace(/\r\n/g,''),'base64').toString());assert.ok(encoded.some(html=>html.includes(records[i][0])&&html.includes('Gestiona tu suscripción')&&html.includes('feedback=positive')&&html.includes('Dar de baja')));assert.ok(!encoded.some(html=>html.includes(records[1-i][0])));assert.ok(parts.length>2);}
   r.setUser('other@bbva.com');assert.throws(()=>r.env.getMyNewsletterEdition(records[0][0]),/no disponible/);
   r.setUser('one@bbva.com');assert.equal(r.env.getMyNewsletterEdition(records[0][0]).scopeKey,'scope-ar');assert.equal(r.env.getMyNewsletter().history.length,1);
 });
 test('partial delivery does not expose a failed or unattempted edition',()=>{
-  const r=runtime();save(r);save(r,{email:'two@bbva.com'});save(r,{email:'three@bbva.com'});r.failAfter(1);
+  const r=runtime();save(r);save(r,{email:'two@bbva.com'});save(r,{email:'three@bbva.com'});r.env.testNewsletter('scope-ar','grant');r.failAfter(2);
   assert.throws(()=>r.env.sendNewsletter('scope-ar','grant'),/1 de 3/);
-  const rows=r.sheets.get('NewsletterEnvios').data.slice(1);assert.deepEqual(rows.map(row=>row[13]),['SENT','SENDING','PENDING']);
+  const rows=r.sheets.get('NewsletterEnvios').data.slice(2);assert.deepEqual(rows.map(row=>row[13]),['SENT','SENDING','PENDING']);
   r.setUser('two@bbva.com');assert.throws(()=>r.env.getMyNewsletterEdition(rows[1][0]),/no disponible/);assert.equal(r.env.getMyNewsletter().history.length,0);
-  assert.equal(r.sheets.get('HISTORICO_ENVIOS_NPS').data[1][8],'PARTIAL');
+  assert.equal(r.sheets.get('HISTORICO_ENVIOS_NPS').data[2][8],'PARTIAL');
 });
 test('feedback is bound to the authenticated recipient; one rating per edition; state and delete',()=>{
-  const r=runtime();deliver(r);const id=r.sheets.get('NewsletterEnvios').data[1][0];r.setUser('other@bbva.com');assert.throws(()=>r.env.saveNewsletterFeedback({edition:id,rating:'positive',comment:'hello'}),/no disponible/);
+  const r=runtime();deliver(r);const id=r.sheets.get('NewsletterEnvios').data[2][0];r.setUser('other@bbva.com');assert.throws(()=>r.env.saveNewsletterFeedback({edition:id,rating:'positive',comment:'hello'}),/no disponible/);
   r.setUser('one@bbva.com');assert.throws(()=>r.env.saveNewsletterFeedback({edition:id,rating:'invalid',comment:''}),/no válido/);assert.throws(()=>r.env.saveNewsletterFeedback({edition:id,rating:'positive',comment:'x'.repeat(1001)}),/no válido/);
   r.env.saveNewsletterFeedback({edition:id,rating:'positive',comment:'=1+1'});const sheet=r.sheets.get('NewsletterFeedback');assert.equal(sheet.data[1][4],"'=1+1");
   r.env.saveNewsletterFeedback({edition:id,rating:'negative',comment:'Observación'});assert.equal(sheet.data.length,2);assert.equal(sheet.data[1][3],'negative');
@@ -85,7 +84,7 @@ test('feedback is bound to the authenticated recipient; one rating per edition; 
   r.setUser('one@bbva.com');r.env.saveNewsletterFeedback({edition:id,rating:'',comment:''});assert.equal(sheet.data.length,1);
 });
 test('edition events are deduplicated and unauthorized events excluded; adoption is for real delivery accesses',()=>{
-  const r=runtime();deliver(r);deliver(r,'test');const deliveries=r.sheets.get('NewsletterEnvios').data.slice(1),id=deliveries[0][0],trial=deliveries[1][0];const event={edition:id,id:'session-1234567890-1',sessionId:'session-1234567890',name:'app_enter',view:'period-aggregates'};
+  const r=runtime();deliver(r);deliver(r,'test');const deliveries=r.sheets.get('NewsletterEnvios').data.slice(1),id=deliveries[1][0],trial=deliveries[2][0];const event={edition:id,id:'session-1234567890-1',sessionId:'session-1234567890',name:'app_enter',view:'period-aggregates'};
   r.env._recordNewsletterEvents_([event,event],'one@bbva.com');r.env._recordNewsletterEvents_([{...event,id:'session-1234567890-2'}],'other@bbva.com');r.env._recordNewsletterEvents_([{...event,id:'session-1234567890-3',name:'presentation_open'}],'one@bbva.com');r.env._recordNewsletterEvents_([{...event,id:'session-1234567890-4',edition:trial}],'admin@bbva.com');
   assert.equal(r.sheets.get('NewsletterEventos').data.length,4);const usage=r.env.getNewsletterAdoption({},'grant');assert.equal(usage.adoptionUsers.length,1);assert.equal(usage.adoptionUsers[0].email,'one@bbva.com');assert.equal(usage.adoptionUsers[0].events,1);
   const group=r.env.getNewsletterAccess({},'grant').find(row=>row.edition===id);assert.equal(group.accesses,1);assert.equal(group.reads,1);assert.equal(group.exports,0);
@@ -99,8 +98,9 @@ test('a public viewer can create, edit and delete their own subscription without
   const initial=r.env.getMyNewsletter();assert.equal(initial.recipients.length,0);assert.equal(initial.geographies.length,2);
   const created=r.env.saveMyNewsletter({email:'spoofed@bbva.com',audienceKey:'ar',language:'en'});
   const row=r.env.getMyNewsletter().recipients[0];assert.equal(row.id,created.id);assert.equal(row.email,'reader@bbva.com');assert.equal(row.language,'en');assert.equal(Object.hasOwn(row,'row'),false);
-  r.env.saveMyNewsletter({id:row.id,audienceKey:'mx',language:'tr'});
-  const edited=r.env.getMyNewsletter().recipients[0];assert.equal(edited.id,row.id);assert.equal(edited.audienceKey,'mx');assert.equal(edited.language,'tr');
+  assert.throws(()=>r.env.saveMyNewsletter({id:row.id,audienceKey:'mx',language:'tr'}),/geografía/);
+  r.env.saveMyNewsletter({id:row.id,audienceKey:'ar',language:'tr'});
+  const edited=r.env.getMyNewsletter().recipients[0];assert.equal(edited.id,row.id);assert.equal(edited.audienceKey,'ar');assert.equal(edited.language,'tr');
   r.env.deleteMyNewsletter(row.id);assert.equal(r.env.getMyNewsletter().recipients.length,0);
 });
 
@@ -111,4 +111,27 @@ test('adoption user filter selects the same events for chart, KPIs and users and
   const one=r.env.getUsageAnalytics({email:'ONE@'},'grant');assert.equal(one.adoptionUsers.length,1);assert.equal(one.adoptionUsers[0].email,'one@bbva.com');assert.equal(one.adoptionTrend.at(-1).users,1);assert.equal(one.kpis.usersToday,1);assert.equal(one.tracking.rowsAnalyzed,1);
   const two=r.env.getUsageAnalytics({email:'two@'},'grant');assert.equal(two.adoptionUsers[0].email,'two@bbva.com');assert.equal(r.env.getUsageAnalytics('grant').adoptionUsers.length,2);
   r.setUser('reader@bbva.com');assert.throws(()=>r.env.getUsageAnalytics({email:'one@'},'grant'));
+});
+
+
+test('bulk send requires a real accepted test for the same scope, admin and report variant',()=>{
+  const r=runtime();save(r);save(r,{audienceKey:'mx'});
+  const workspace=scope=>r.env.getNewsletterWorkspace(scope,'grant');
+  assert.equal(workspace('scope-ar').testVerified,false);
+  assert.throws(()=>r.env.sendNewsletter('scope-ar','grant'),/primero una prueba/);
+  assert.equal(r.accepted.length,0);
+  r.failAfter(0);assert.throws(()=>r.env.testNewsletter('scope-ar','grant'),/0 de 1/);
+  assert.equal(workspace('scope-ar').testVerified,false);
+  r.failAfter(Infinity);r.env.testNewsletter('scope-ar','grant');
+  assert.equal(workspace('scope-ar').testVerified,true);
+  assert.equal(workspace('scope-ar').lastAttempt.status,'SENT');
+  assert.equal(workspace('scope-mx').testVerified,false);
+  assert.throws(()=>r.env.sendNewsletter('scope-mx','grant'),/primero una prueba/);
+  r.setUser('other-admin@bbva.com',true);assert.equal(workspace('scope-ar').testVerified,false);
+  assert.throws(()=>r.env.sendNewsletter('scope-ar','grant'),/primero una prueba/);
+  r.setUser('admin@bbva.com',true);r.env._evolutionNpsVisible_=()=>false;
+  assert.equal(workspace('scope-ar').testVerified,false);
+  assert.throws(()=>r.env.sendNewsletter('scope-ar','grant'),/primero una prueba/);
+  r.env.testNewsletter('scope-ar','grant');assert.equal(workspace('scope-ar').testVerified,true);
+  assert.equal(r.env.sendNewsletter('scope-ar','grant').sent,1);
 });
