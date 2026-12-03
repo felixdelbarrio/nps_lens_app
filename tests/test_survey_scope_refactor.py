@@ -34,8 +34,9 @@ def row(owner="Argentina", channel="Web", id="1", score=2, **extra):
     return {"ID":id,"Fecha":"2026-08-03","NPS":score,"Canal":channel,"Comment":"Transferencia retenida","País":owner,**extra}
 
 
-def upload(client, rows, country="BBVA Argentina", kind="canal", attested=False):
-    result=client.post("/api/uploads/nps",data={"service_origin":country,"survey_type":kind,"country_attested":str(attested).lower()},files={"file":("test.xlsx",workbook(rows),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
+def upload(client, rows, country="BBVA Argentina", kind="canal", attested=False, channel=None):
+    channel = channel or ("Todos" if kind == "termico" else "Web")
+    result=client.post("/api/uploads/nps",data={"service_origin":country,"survey_type":kind,"survey_channel":channel,"country_attested":str(attested).lower()},files={"file":("test.xlsx",workbook(rows),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
     assert result.status_code==200,result.text
     return result.json()
 
@@ -61,7 +62,7 @@ def test_scope_ingestion_dedup_validation_and_replay(tmp_path,monkeypatch):
     missing=row(id="3");del missing["País"]
     assert upload(client,[missing])["status"]=="failed"
     assert upload(client,[missing],attested=True)["status"]=="completed"
-    assert upload(client,[row(channel="App",id="2")])["status"]=="completed"
+    assert upload(client,[row(channel="App",id="2")],channel="App")["status"]=="completed"
     assert len(repo.load_records_df(UploadContext(country,taxonomy_channel="Web")))==2
     assert len(repo.load_records_df(UploadContext(country,taxonomy_channel="App")))==1
     taxonomy=client.app.state.dashboard_service.taxonomy
@@ -69,7 +70,7 @@ def test_scope_ingestion_dedup_validation_and_replay(tmp_path,monkeypatch):
     assert len(taxonomy.source(thermal))==1
     state=taxonomy.state(canal);state["survey_test_marker"]=True;taxonomy.save_state(canal,state)
     assert "survey_test_marker" not in taxonomy.state(thermal)
-    assert "survey_test_marker" not in taxonomy.state(UploadContext(country,taxonomy_channel="Web"))
+    assert taxonomy.state(UploadContext(country,taxonomy_channel="Web"))["survey_test_marker"] is True
     params={"service_origin":country,"survey_type":"termico"}
     config=client.get("/api/dashboard/context",params=params).json()
     assert config["nps_dataset"]["rows"]==1
@@ -92,8 +93,12 @@ def test_migration_preserves_ids_and_legacy_evidence(tmp_path,monkeypatch):
         db.execute("DROP TABLE nps_response_identity")
         db.execute("DROP INDEX idx_records_survey")
         db.execute("DROP INDEX idx_uploads_survey")
+        db.execute("DROP INDEX idx_uploads_deletion")
+        db.execute("ALTER TABLE uploads DROP COLUMN legacy_channel")
+        db.execute("ALTER TABLE uploads DROP COLUMN sheet_name")
         db.execute("ALTER TABLE records DROP COLUMN survey_type")
         db.execute("ALTER TABLE uploads DROP COLUMN survey_type")
+        db.execute("ALTER TABLE uploads DROP COLUMN survey_channel")
         db.execute("PRAGMA user_version=3")
         for owner in identities:
             db.execute("INSERT INTO taxonomy_state(context,payload) VALUES (?,?)",(owner,json.dumps({"active":"SOURCE","marker":owner})))
@@ -106,7 +111,7 @@ def test_migration_preserves_ids_and_legacy_evidence(tmp_path,monkeypatch):
         assert list(db.execute("SELECT upload_id,business_key FROM upload_records"))==before
         assert dict(db.execute("SELECT service_origin,survey_type FROM records"))=={"BBVA Argentina":"canal","BBVA México":"termico","Test Bank":"unassigned"}
         assert db.execute("SELECT count(*) FROM helix_incident_links WHERE context=?",(context_key(UploadContext("BBVA México",survey_type="termico")),)).fetchone()[0]==1
-        assert db.execute("PRAGMA user_version").fetchone()[0]==4
+        assert db.execute("PRAGMA user_version").fetchone()[0]==6
         db.execute("BEGIN IMMEDIATE")
         migrate_survey_schema(db)
     assert repo.load_records_df(UploadContext("BBVA México")).empty

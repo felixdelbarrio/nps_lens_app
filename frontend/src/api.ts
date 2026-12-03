@@ -17,6 +17,10 @@ export type UploadResult = {
   status: string;
   service_origin: string;
   survey_type?: SurveyType | "unassigned";
+  survey_channel?: string;
+  load_channel?: string;
+  channel_inferred?: boolean;
+  sheet_name?: string;
   service_origin_n1: string;
   service_origin_n2: string;
   total_rows: number;
@@ -270,7 +274,8 @@ type DesktopBridgeApi = {
     serviceOriginN1: string,
     serviceOriginN2: string,
     surveyType?: SurveyType,
-    countryAttested?: boolean
+    countryAttested?: boolean,
+    surveyChannel?: string
   ) => Promise<UploadResult>;
   upload_helix_file?: (
     filePath: string,
@@ -515,6 +520,7 @@ export async function uploadNpsFile(payload: {
   serviceOriginN2: string;
   surveyType?: SurveyType;
   countryAttested?: boolean;
+  surveyChannel?: string;
 }): Promise<UploadResult> {
   const bridge = getDesktopBridge();
   if (payload.desktopFilePath && bridge?.upload_nps_file) {
@@ -524,7 +530,8 @@ export async function uploadNpsFile(payload: {
       payload.serviceOriginN1,
       payload.serviceOriginN2,
       payload.surveyType || "canal",
-      Boolean(payload.countryAttested)
+      Boolean(payload.countryAttested),
+      payload.surveyChannel || (payload.surveyType === "termico" ? "Todos" : "Web")
     );
   }
   if (!payload.file) {
@@ -536,6 +543,7 @@ export async function uploadNpsFile(payload: {
   formData.set("service_origin_n1", payload.serviceOriginN1);
   formData.set("service_origin_n2", payload.serviceOriginN2);
   formData.set("survey_type", payload.surveyType || "canal");
+  formData.set("survey_channel", payload.surveyChannel || (payload.surveyType === "termico" ? "Todos" : "Web"));
   formData.set("country_attested", String(Boolean(payload.countryAttested)));
   return parseResponse<UploadResult>(
     await fetch("/api/uploads/nps", {
@@ -551,6 +559,36 @@ export async function replaceNpsUpload(uploadId: string): Promise<UploadResult> 
       method: "POST"
     })
   );
+}
+
+export type NpsDeletionInventory = {
+  total_uploads: number;
+  total_records: number;
+  offset: number;
+  limit: number;
+  unscoped_uploads: number;
+  uploads: UploadResult[];
+};
+
+export type NpsDeletionResult = {
+  removed_uploads: number;
+  removed_records: number;
+  restored_records: number;
+  retained_records: number;
+  unscoped_uploads: number;
+  files_pending_cleanup: number;
+};
+
+export async function fetchNpsDeletionInventory(owner: string, kind: SurveyType, channel: string, offset = 0): Promise<NpsDeletionInventory> {
+  return parseResponse<NpsDeletionInventory>(await fetch(buildUrl("/api/data/nps", {
+    service_origin: owner, survey_type: kind, channel, offset, limit: 50
+  })));
+}
+
+export async function deleteNpsScope(owner: string, kind: SurveyType, channel: string, uploadId?: string, expectedUploads?: number): Promise<NpsDeletionResult> {
+  return parseResponse<NpsDeletionResult>(await fetch(buildUrl("/api/data/nps", {
+    service_origin: owner, survey_type: kind, channel, upload_id: uploadId, expected_uploads: expectedUploads
+  }), { method: "DELETE" }));
 }
 
 export async function deleteNpsUpload(uploadId: string, serviceOrigin: string, surveyType?: SurveyType): Promise<void> {
@@ -723,8 +761,7 @@ async function downloadArtifact(
 export function downloadWebPublication(
   params: Omit<ExportQuery, "score_channel"> & Partial<Pick<ExportQuery, "score_channel">>
 ) {
-  const { score_channel: omittedChannel, ...publicationParams } = params;
-  void omittedChannel;
+  const publicationParams = params;
   return downloadArtifact(
     "/api/dashboard/publication.zip",
     publicationParams,

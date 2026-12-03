@@ -84,7 +84,7 @@ from nps_lens.domain.helix_links import (
     resolve_helix_incident_url,
 )
 from nps_lens.domain.models import UploadContext
-from nps_lens.domain.survey_scope import survey_label
+from nps_lens.domain.survey_scope import canonical_channel, filter_channels, survey_label
 from nps_lens.domain.privacy import redact_operational_snippet, redact_public_payload
 from nps_lens.domain.publication_scope import build_publication_scope
 from nps_lens.domain.record_identity import analytical_response_ids
@@ -351,8 +351,8 @@ class DashboardService:
         return (int(stat.st_mtime_ns), int(stat.st_size))
 
     @staticmethod
-    def _context_key(context: UploadContext) -> tuple[str, str, str]:
-        return (context.service_origin, context.survey_type, context.taxonomy_channel.casefold())
+    def _context_key(context: UploadContext) -> tuple[str, str]:
+        return (context.service_origin, context.survey_type)
 
     @staticmethod
     def _helix_context(context: UploadContext) -> DatasetContext:
@@ -468,6 +468,14 @@ class DashboardService:
             pop_month,
         )
 
+    def _helix_channel_assignments(self, context: UploadContext, channel: str) -> list[str]:
+        if canonical_channel(channel) == POP_ALL:
+            return []
+        mapping = self.settings.service_origin_n2_map.get(context.service_origin, {})
+        return list(dict.fromkeys(value for key, values in mapping.items()
+            if canonical_channel(key).casefold() == canonical_channel(channel).casefold()
+            for value in values))
+
     def causal_scope(
         self,
         context: UploadContext,
@@ -479,10 +487,8 @@ class DashboardService:
         max_days_apart: int = LINK_MAX_DAYS_APART,
     ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, str]:
         channel = self._resolve_score_channel(frame, score_channel)
-        assignments = self.settings.service_origin_n2_map.get(context.service_origin, {}).get(
-            channel, []
-        )
-        resolved = channel if assignments else POP_ALL
+        assignments = self._helix_channel_assignments(context, channel)
+        resolved = channel
         nps = self._apply_population_filters(
             self._apply_score_channel_filter(frame, resolved), pop_year, pop_month
         )
@@ -516,9 +522,7 @@ class DashboardService:
             context,
             self._load_helix_df(context),
             self.taxonomy.lens_override or self.taxonomy.state(context)["active"],
-            channel_assignments=self.settings.service_origin_n2_map.get(
-                context.service_origin, {}
-            ).get(channel, []),
+            channel_assignments=self._helix_channel_assignments(context, channel),
             **{**scope, "score_channel": channel},
         )
 
@@ -564,6 +568,8 @@ class DashboardService:
                     visible, _ = required_comments(
                         frame, pop_year=pop_year, pop_month=pop_month, max_days_apart=max_days_apart
                     )
+                    visible = self.taxonomy.resolver.resolve(visible, "SOURCE", self.taxonomy.registry(context))
+                    visible = filter_channels(visible, score_channel)
                     total = len(visible)
                     received = len(
                         TaxonomyExchange(self.taxonomy, Path(".")).assignments(
@@ -1174,10 +1180,11 @@ class DashboardService:
         pop_year: str,
         pop_month: str,
         theme_mode: str = "light",
+        score_channel: Optional[str] = None,
     ) -> dict[str, object]:
-        """Materialize only the three comment views used by the static WebApp."""
+        """Materialize the requested channels; publications use one shared analysis scope."""
         theme = get_theme(theme_mode)
-        channels = self._available_score_channels(history_df)
+        channels = [self._resolve_score_channel(history_df, score_channel)] if score_channel is not None else self._available_score_channels(history_df)
         groups = [
             group
             for group in _DEFAULT_NPS_GROUPS
@@ -1227,7 +1234,7 @@ class DashboardService:
                 "groups": groups,
                 "dimensions": dimensions,
                 "defaults": {
-                    "channel": self._resolve_score_channel(history_df, DEFAULT_UI_SCORE_CHANNEL),
+                    "channel": self._resolve_score_channel(history_df, score_channel or DEFAULT_UI_SCORE_CHANNEL),
                     "group": _PREFERRED_NPS_GROUP if _PREFERRED_NPS_GROUP in groups else POP_ALL,
                     "dimension": "Palanca",
                 },
@@ -1383,9 +1390,7 @@ class DashboardService:
                 max_days_apart=max_days_apart,
             )
             requested_channel = self._resolve_score_channel(nps_frame, score_channel)
-            assignments = self.settings.service_origin_n2_map.get(context.service_origin, {}).get(
-                requested_channel, []
-            )
+            assignments = self._helix_channel_assignments(context, requested_channel)
             focus_group, focus_label = self._linking_focus_group(POP_ALL)
             # A global historical flag is not an eligibility decision for this scope.
             # For rules retain the active-lens requirement, but only for narratively
@@ -1960,16 +1965,13 @@ class DashboardService:
         comment_date = incident_date = "No aplica (reglas/fuente)"
         if mode == "DISCOVERED":
             comment_artifact = self.taxonomy.classification_artifact(context, mode)
-            if comment_artifact.get("taxonomy_fingerprint") != fingerprint:
-                raise ReportCoherenceError(
-                    "Regenera la clasificación de comentarios con la taxonomía diseñada activa."
-                )
             visible, _ = required_comments(
                 self._load_nps_df(context),
                 pop_year=pop_year,
                 pop_month=pop_month,
                 max_days_apart=max_days_apart,
             )
+            visible = filter_channels(visible, score_channel)
             valid = TaxonomyExchange(self.taxonomy, Path(".")).assignments(context, visible, mode)
             if len(valid) != len(visible):
                 raise ReportCoherenceError(
@@ -1997,7 +1999,8 @@ class DashboardService:
                 )
             if kind == "comments":
                 artifact = self.taxonomy.classification_artifact(context, mode)
-                artifact_fingerprint = artifact.get("taxonomy_fingerprint")
+                # The status is computed against current semantic fingerprint and exact text, including compatible archived assignments.
+                artifact_fingerprint = fingerprint
                 comment_date = artifact.get("created_at", "Fecha no disponible")
             else:
                 handler = HelixExchange(self.taxonomy, Path("."))
@@ -2177,6 +2180,7 @@ class DashboardService:
         pop_year: str = POP_ALL,
         pop_month: str = POP_ALL,
         nps_group: Optional[str] = None,
+        score_channel: Optional[str] = None,
         min_n: int = 200,
         min_similarity: float = LINK_MIN_SIMILARITY,
         max_days_apart: int = LINK_MAX_DAYS_APART,
@@ -2188,6 +2192,7 @@ class DashboardService:
                 self.settings.ui_defaults()["touchpoint_source"]
             )
             history_df = self._load_nps_df(context)
+            requested_channel = self._resolve_score_channel(history_df, score_channel or context.taxonomy_channel)
             if pop_year == POP_ALL or pop_month == POP_ALL:
                 available = self._apply_population_filters(history_df, pop_year, pop_month)
                 current_window, _ = default_windows(available)
@@ -2198,20 +2203,21 @@ class DashboardService:
             scope = build_publication_scope(
                 owner_support_company=context.service_origin,
                 survey_kind=context.survey_type,
-                taxonomy_channel=context.taxonomy_channel,
+                taxonomy_channel=requested_channel,
                 year=pop_year,
                 month=pop_month,
                 causal_method=active_touchpoint_source,
                 edition_id=datetime.now(timezone.utc).isoformat(),
             )
+            # taxonomy_channel is retained on the wire for older Apps Script consumers.
+            scope["analysis_channel"] = requested_channel
             history_df, _ = self._comment_analysis_frame(
                 context,
                 pop_year=pop_year,
                 pop_month=pop_month,
-                score_channel=DEFAULT_UI_SCORE_CHANNEL,
+                score_channel=requested_channel,
                 nps_group=nps_group,
             )
-            requested_channel = context.taxonomy_channel if context.taxonomy_channel.casefold() != "todos" else DEFAULT_UI_SCORE_CHANNEL
             publish_channel = self._resolve_score_channel(history_df, requested_channel)
             publish_group = self._resolve_nps_group(history_df, nps_group)
             causal_channel = self._resolve_score_channel(history_df, requested_channel)
@@ -2230,6 +2236,7 @@ class DashboardService:
                 history_df=history_df,
                 pop_year=pop_year,
                 pop_month=pop_month,
+                score_channel=publish_channel,
             )
             dashboard_overview = cast(dict[str, object], dashboard.get("overview", {}))
             dashboard["overview"] = {
@@ -2282,7 +2289,8 @@ class DashboardService:
                 "filters": {
                     "service_origin": context.service_origin,
                     "survey_type": context.survey_type,
-                    "taxonomy_channel": context.taxonomy_channel,
+                    "taxonomy_channel": publish_channel,
+                    "analysis_channel": publish_channel,
                     "year": pop_year,
                     "month": pop_month,
                     "nps_group": publish_group,
@@ -2298,7 +2306,7 @@ class DashboardService:
                     "default": {"score_channel": publish_channel, "nps_group": publish_group},
                     "immutable": True,
                 },
-                "newsletter": {**newsletter, "survey_type": context.survey_type, "taxonomy_channel": context.taxonomy_channel},
+                "newsletter": {**newsletter, "survey_type": context.survey_type, "taxonomy_channel": publish_channel, "analysis_channel": publish_channel},
                 "screens": {
                     "dashboard": dashboard,
                     "comments": comments,
@@ -2720,29 +2728,18 @@ class DashboardService:
         frame: pd.DataFrame,
         score_channel: str,
     ) -> pd.DataFrame:
-        if frame.empty or "Canal" not in frame.columns:
-            return frame
-        channel = str(score_channel or POP_ALL).strip()
-        if channel.casefold() in {POP_ALL.casefold(), "all"}:
-            return frame
-        mask = (
-            frame["Canal"].fillna("").astype(str).str.strip().str.casefold().eq(channel.casefold())
-        )
-        return frame.loc[mask]
+        return filter_channels(frame, score_channel)
 
     def _resolve_score_channel(
         self,
         frame: pd.DataFrame,
         score_channel: Optional[str],
     ) -> str:
-        available = self._available_score_channels(frame)
-        requested = str(score_channel or "").strip()
-        if requested:
-            for option in available:
-                if option.casefold() == requested.casefold():
-                    return option
-            return POP_ALL
-        return DEFAULT_UI_SCORE_CHANNEL
+        requested = canonical_channel(str(score_channel or DEFAULT_UI_SCORE_CHANNEL))
+        for option in self._available_score_channels(frame):
+            if option.casefold() == requested.casefold():
+                return option
+        return requested
 
     def _resolve_nps_group(self, frame: pd.DataFrame, nps_group: Optional[str]) -> str:
         available = _DEFAULT_NPS_GROUPS
@@ -2916,7 +2913,6 @@ class DashboardService:
         return [
             f"Owner Support Company: {context.service_origin}",
             f"Tipo NPS: {survey_label(context.survey_type)}",
-            f"Taxonomía: {context.taxonomy_channel}",
             f"Año: {pop_year}",
             f"Mes: {month_label or POP_ALL}",
             f"Canal: {score_channel or POP_ALL}",

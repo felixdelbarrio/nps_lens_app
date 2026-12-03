@@ -5,7 +5,7 @@ import uuid
 from collections import OrderedDict
 from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from hashlib import sha256
 from io import StringIO
@@ -24,7 +24,7 @@ from nps_lens.analytics.taxonomy import (
     signature,
 )
 from nps_lens.domain.models import UploadContext
-from nps_lens.domain.survey_scope import taxonomy_scope_key
+from nps_lens.domain.survey_scope import canonical_channel, taxonomy_scope_key
 from nps_lens.domain.normalization import EquivalenceRegistry, semantic_series
 from nps_lens.repositories.sqlite_repository import SqliteNpsRepository
 from nps_lens.services.classification_protocol import category_catalog, digest, taxonomy_fingerprint
@@ -36,7 +36,7 @@ POLICIES = ("ACTIVE_ONLY", "SOURCE_AND_ACTIVE", "ALL_AVAILABLE")
 
 
 def context_key(context: UploadContext) -> str:
-    return taxonomy_scope_key(context.service_origin, context.survey_type, context.taxonomy_channel)
+    return taxonomy_scope_key(context.service_origin, context.survey_type)
 
 
 def original_labels(frame: pd.DataFrame) -> pd.DataFrame:
@@ -99,6 +99,7 @@ class TaxonomyResolver:
         if mode == "DISCOVERED" and artifact and artifact.get("mode", mode) == "DISCOVERED":
             complete = out["Palanca"].str.strip().ne("") & out["Subpalanca"].str.strip().ne("")
             out.loc[~complete, ["Palanca", "Subpalanca"]] = ""
+        out["Canal"] = out["Canal"].fillna("").astype(str).map(canonical_channel)
         out.attrs["taxonomy_mode"] = mode
         return out
 
@@ -248,7 +249,7 @@ class TaxonomyService:
                     frame = pd.read_json(StringIO(json.dumps(restored["records"])), orient="table")
                     frame["Fecha"] = pd.to_datetime(frame["Fecha"], errors="coerce")
                 else:
-                    frame = self.repository.load_records_df(context)
+                    frame = self.repository.load_records_df(replace(context, taxonomy_channel="Todos"))
                 self._source_frame = frame
                 self._source_key = key
             return self._source_frame.copy()
@@ -352,8 +353,6 @@ class TaxonomyService:
             "model_version": (parent or {}).get("model_version"),
             "input_signature": signature(frame, selected, {}),
         }
-        if context.taxonomy_channel.casefold() != "todos":
-            payload["taxonomy_scope"] = context_key(context)
         sig = digest(payload)
         if self.artifact(sig) is None:
             payload["signature"] = sig
@@ -400,7 +399,7 @@ class TaxonomyService:
             # Use the same validated assignments as progress/export, including exact
             # fingerprint and canonical text reuse after a new ingestion.
             resolved = original_labels(frame)
-            resolved["Canal"] = registry.normalize_series("nps.Canal", resolved["Canal"])
+            resolved["Canal"] = registry.normalize_series("nps.Canal", resolved["Canal"]).map(canonical_channel)
             return cast(
                 pd.DataFrame, TaxonomyExchange(self, Path(".")).apply(context, resolved, selected)
             )
@@ -624,8 +623,6 @@ class TaxonomyService:
             "taxonomy": taxonomy,
             "mapping": sorted((a, b) for a, b in mapping.items()),
         }
-        if context.taxonomy_channel.casefold() != "todos":
-            config["taxonomy_scope"] = context_key(context)
         sig = signature(frame, "COMPLETED", config, "")
         artifact = {
             "mode": "COMPLETED",
@@ -1017,7 +1014,7 @@ class TaxonomyService:
         saved_context = payload.get("context", {})
         if (saved_context.get("service_origin") != context.service_origin
             or (saved_context.get("survey_type") or self._legacy_snapshot_type(context.service_origin)) != context.survey_type
-            or saved_context.get("taxonomy_channel", "Todos").casefold() != context.taxonomy_channel.casefold()):
+            or saved_context.get("taxonomy_channel", "Todos").casefold() != "todos"):
             raise ValueError("El snapshot no corresponde al país, tipo y canal de taxonomía seleccionados. Los snapshots sin tipo deben revisarse antes de restaurar.")
         if payload.get("active") not in payload.get("taxonomies", {}):
             raise ValueError("Faltan las asignaciones de la lente activa.")

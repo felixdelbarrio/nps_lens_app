@@ -24,6 +24,10 @@ class UploadResponse(BaseModel):
     status: str
     service_origin: str
     survey_type: str = "canal"
+    survey_channel: str = ""
+    load_channel: str = ""
+    channel_inferred: bool = False
+    sheet_name: str = ""
     service_origin_n1: str
     service_origin_n2: str
     total_rows: int

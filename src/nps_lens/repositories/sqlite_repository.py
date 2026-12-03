@@ -1,19 +1,26 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from datetime import date, datetime, time
 from pathlib import Path
-from typing import Any, ContextManager, Optional, cast
+from typing import Any, Callable, ContextManager, Optional, cast
 
 import pandas as pd
 
 from nps_lens.core.nps_math import classify_nps_scores
 from nps_lens.domain.models import SummarySnapshot, UploadAttempt, UploadContext
 from nps_lens.domain.record_identity import business_keys
-from nps_lens.repositories.survey_migration import migrate_survey_schema
-from nps_lens.domain.survey_scope import survey_type
+from nps_lens.domain.survey_scope import canonical_channel, deletion_channel, survey_type
+from nps_lens.repositories.survey_migration import (
+    MIGRATION_TIMEOUT_SECONDS,
+    PRE_SURVEY_SCHEMA_VERSION,
+    SURVEY_SCHEMA_VERSION,
+    migrate_survey_database,
+    schema_version,
+)
 
 CORE_COLUMNS = {
     "survey_type",
@@ -59,28 +66,39 @@ class SqliteNpsRepository:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        if self.db_path.exists():
-            with sqlite3.connect(self.db_path) as existing:
+        fresh = not self.db_path.exists()
+        version = 0
+        if not fresh:
+            with closing(
+                sqlite3.connect(self.db_path, timeout=MIGRATION_TIMEOUT_SECONDS)
+            ) as existing:
+                version = schema_version(existing)
+                if version > SURVEY_SCHEMA_VERSION:
+                    raise ValueError(
+                        f"Esquema SQLite v{version} posterior al soportado por esta aplicación."
+                    )
+                fresh = (
+                    version == 0
+                    and existing.execute(
+                        "SELECT 1 FROM sqlite_master "
+                        "WHERE type='table' AND name NOT LIKE 'sqlite_%' LIMIT 1"
+                    ).fetchone() is None
+                )
                 columns = {row[1] for row in existing.execute("PRAGMA table_info(records)")}
                 backup = self.db_path.with_suffix(".before-taxonomy.sqlite3")
                 if "channel" in columns and not backup.exists():
-                    with sqlite3.connect(backup) as target:
+                    with closing(sqlite3.connect(backup)) as target:
                         existing.backup(target)
         self._init_schema()
-        with self._connect() as db:
-            version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version == 3:
-                backup = self.db_path.with_suffix(".before-survey.sqlite3")
-                if not backup.exists():
-                    with sqlite3.connect(backup) as target:
-                        db.backup(target)
-            if version < 4 and (version == 3 or not db.execute("SELECT 1 FROM records LIMIT 1").fetchone()):
-                db.execute("BEGIN IMMEDIATE")
-                migrate_survey_schema(db)
+        # New repositories and v3 databases can be opened directly. Existing v0-v2
+        # databases keep the established source/owner migration order in NpsService.
+        if fresh or version >= PRE_SURVEY_SCHEMA_VERSION:
+            self.migrate_survey_types(initialize_empty=fresh)
 
     def _connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(self.db_path)
         connection.row_factory = sqlite3.Row
+        connection.create_function("nps_channel", 1, canonical_channel, deterministic=True)
         connection.execute("PRAGMA foreign_keys = ON")
         return connection
 
@@ -325,18 +343,21 @@ class SqliteNpsRepository:
             connection.execute("DELETE FROM taxonomy_state")
             connection.execute("PRAGMA user_version = 3")
 
-    def migrate_survey_types(self) -> None:
-        with self._connect() as db:
-            if db.execute("PRAGMA user_version").fetchone()[0] < 4:
-                db.execute("BEGIN IMMEDIATE")
-                migrate_survey_schema(db)
+    def migrate_survey_types(self, *, initialize_empty: bool = False) -> None:
+        result = migrate_survey_database(self.db_path, initialize_empty=initialize_empty)
+        if result is not None:
+            logging.getLogger(__name__).info(
+                "Survey schema initialized to v%d; recovery backup created: %s",
+                SURVEY_SCHEMA_VERSION,
+                result["backup"] is not None,
+            )
 
     def unassigned_records(self, owner: str) -> int:
         with self._connect() as db:
             return int(db.execute("SELECT count(*) FROM records WHERE service_origin=? AND survey_type='unassigned'", (owner,)).fetchone()[0])
 
     def find_completed_upload(
-        self, file_hash: str, context: UploadContext
+        self, file_hash: str, context: UploadContext, sheet_name: str = ""
     ) -> Optional[dict[str, Any]]:
         with self._connect() as connection:
             row = connection.execute(
@@ -348,6 +369,7 @@ class SqliteNpsRepository:
                   AND service_origin_n1 = ?
                   AND service_origin_n2 = ?
                   AND survey_type = ?
+                  AND sheet_name = ?
                   AND status = 'completed'
                 ORDER BY uploaded_at DESC
                 LIMIT 1
@@ -358,6 +380,7 @@ class SqliteNpsRepository:
                     context.service_origin_n1,
                     context.service_origin_n2,
                     context.survey_type,
+                    sheet_name,
                 ),
             ).fetchone()
         return self._serialize_upload_row(row) if row is not None else None
@@ -391,8 +414,8 @@ class SqliteNpsRepository:
                     duplicate_historical_rows,
                     extra_columns_json,
                     missing_optional_columns_json,
-                    survey_type
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    survey_type, survey_channel, sheet_name
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(upload_id) DO UPDATE SET
                 filename = excluded.filename,
                 file_hash = excluded.file_hash,
@@ -410,7 +433,9 @@ class SqliteNpsRepository:
                 duplicate_historical_rows = excluded.duplicate_historical_rows,
                 extra_columns_json = excluded.extra_columns_json,
                 missing_optional_columns_json = excluded.missing_optional_columns_json,
-                survey_type = excluded.survey_type
+                survey_type = excluded.survey_type,
+                survey_channel = excluded.survey_channel,
+                sheet_name = excluded.sheet_name
                 """,
                 (
                     attempt.upload_id,
@@ -431,6 +456,8 @@ class SqliteNpsRepository:
                     json.dumps(attempt.extra_columns, ensure_ascii=False),
                     json.dumps(attempt.missing_optional_columns, ensure_ascii=False),
                     attempt.context.survey_type,
+                    attempt.context.survey_channel,
+                    attempt.sheet_name,
                 ),
             )
             connection.execute(
@@ -514,6 +541,7 @@ class SqliteNpsRepository:
         uploaded_at: str,
         frame: pd.DataFrame,
         _connection: Optional[sqlite3.Connection] = None,
+        _track_upload_events: bool = True,
     ) -> tuple[int, int, int]:
         rows = frame.to_dict(orient="records")
         if not rows:
@@ -740,18 +768,19 @@ class SqliteNpsRepository:
                 updates,
             )
 
-            connection.executemany(
-                """
-                INSERT OR REPLACE INTO upload_records (
-                    upload_id,
-                    business_key,
-                    row_number,
-                    status,
-                    record_fingerprint
-                ) VALUES (?, ?, ?, ?, ?)
-                """,
-                upload_events,
-            )
+            if _track_upload_events:
+                connection.executemany(
+                    """
+                    INSERT OR REPLACE INTO upload_records (
+                        upload_id,
+                        business_key,
+                        row_number,
+                        status,
+                        record_fingerprint
+                    ) VALUES (?, ?, ?, ?, ?)
+                    """,
+                    upload_events,
+                )
 
         return inserted, updated, duplicate_historical
 
@@ -817,59 +846,189 @@ class SqliteNpsRepository:
             rows = connection.execute(query, params).fetchall()
         return [self._serialize_upload_row(row) for row in rows]
 
-    def delete_upload(self, upload_id: str, owner_support_company: str) -> dict[str, int]:
-        """Delete one NPS ingestion and the records whose current version came from it."""
-        with self._connect() as connection:
-            upload = connection.execute(
-                "SELECT service_origin FROM uploads WHERE upload_id = ?", (upload_id,)
-            ).fetchone()
-            if upload is None or str(upload["service_origin"]) != owner_support_company:
-                raise ValueError("La ingesta NPS no existe para el Owner Support Company activo.")
-            removed_records = connection.execute(
-                "DELETE FROM records WHERE service_origin = ? AND last_upload_id = ?",
-                (owner_support_company, upload_id),
-            ).rowcount
-            removed_uploads = connection.execute(
-                "DELETE FROM uploads WHERE upload_id = ?", (upload_id,)
-            ).rowcount
+    @staticmethod
+    def _deletion_scope(
+        owner: str, kind: str, channel: str, upload_id: str | None = None
+    ) -> tuple[str, list[str]]:
+        kind = survey_type(kind)
+        channel = deletion_channel(kind, channel)
+        if not owner.strip():
+            raise ValueError("Selecciona una geografía antes de borrar.")
+        where = "service_origin=? AND survey_type=?"
+        params = [owner, kind]
+        if channel != "Todos":
+            where += " AND COALESCE(NULLIF(survey_channel,''),legacy_channel)=?"
+            params.append(channel)
+        if upload_id is not None:
+            where += " AND upload_id=?"
+            params.append(upload_id)
+        return where, params
+
+    def deletion_inventory(
+        self, owner: str, kind: str, channel: str, *, offset: int = 0, limit: int = 50
+    ) -> dict[str, Any]:
+        where, params = self._deletion_scope(owner, kind, channel)
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN")
+            total = int(db.execute(f"SELECT count(*) FROM uploads WHERE {where}", params).fetchone()[0])
+            total_records = int(db.execute("SELECT count(*) FROM records WHERE service_origin=? AND survey_type=?", (owner,kind)).fetchone()[0]) if channel == "Todos" else 0
+            rows = db.execute(
+                f"SELECT * FROM uploads WHERE {where} ORDER BY uploaded_at DESC,upload_id DESC LIMIT ? OFFSET ?",
+                (*params, limit, offset),
+            ).fetchall()
+            ambiguous = int(db.execute(
+                "SELECT count(*) FROM uploads WHERE service_origin=? AND survey_type='canal' "
+                "AND COALESCE(NULLIF(survey_channel,''),legacy_channel) NOT IN ('Web','App')",
+                (owner,),
+            ).fetchone()[0]) if kind == "canal" else 0
         return {
-            "removed_records": max(0, removed_records),
-            "removed_uploads": max(0, removed_uploads),
+            "total_uploads": total,
+            "total_records": total_records,
+            "offset": offset,
+            "limit": limit,
+            "unscoped_uploads": ambiguous,
+            "uploads": [self._serialize_upload_row(row, include_issues=False) for row in rows],
         }
 
-    def rebuild_owner_records(
+    def delete_scoped_uploads(
         self,
-        owner_support_company: str,
-        uploads: list[tuple[str, str, pd.DataFrame]],
-        *, kind: str | None = None, deleted_upload_id: str | None = None,
-    ) -> int:
-        """Replay retained NPS ingestions so deleting one upload restores prior versions."""
-        with self._connect() as connection:
-            connection.execute("BEGIN IMMEDIATE")
-            clause = " AND survey_type = ?" if kind is not None else ""
-            params = (owner_support_company, kind) if kind is not None else (owner_support_company,)
-            if deleted_upload_id is not None:
-                if not connection.execute(f"SELECT 1 FROM uploads WHERE upload_id=? AND service_origin=?{clause}", (deleted_upload_id,*params)).fetchone():
-                    raise ValueError("La carga no pertenece al ámbito seleccionado.")
-                connection.execute("DELETE FROM uploads WHERE upload_id=?", (deleted_upload_id,))
-            connection.execute(f"DELETE FROM records WHERE service_origin = ?{clause}", params)
-            connection.execute(
-                f"""
-                DELETE FROM upload_records
-                WHERE upload_id IN (
-                    SELECT upload_id FROM uploads WHERE service_origin = ?{clause}
-                )
-                """,
-                params,
-            )
-            for upload_id, uploaded_at, frame in uploads:
-                self.upsert_records(
-                    upload_id=upload_id,
-                    uploaded_at=uploaded_at,
-                    frame=frame,
-                    _connection=connection,
-                )
-        return len(uploads)
+        owner: str,
+        kind: str,
+        channel: str,
+        *,
+        upload_id: str | None,
+        load_history: Callable[[dict[str, Any]], pd.DataFrame],
+        expected_uploads: int | None = None,
+    ) -> tuple[dict[str, int], list[str]]:
+        """Delete whole selected uploads; recover only affected response versions.
+
+        The plan, overlap checks and writes share a single writer transaction.
+        An unrelated missing workbook never blocks deletion. Existing events and
+        opaque response identities of retained uploads are not rewritten.
+        """
+        kind = survey_type(kind)
+        channel = deletion_channel(kind, channel)
+        where, params = self._deletion_scope(owner, kind, channel, upload_id)
+        scope = (owner, kind)
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute(
+                "SELECT 1 FROM uploads WHERE service_origin=? AND survey_type=? AND status='processing' LIMIT 1",
+                scope,
+            ).fetchone():
+                raise ValueError("Hay una ingesta en curso. Finalízala antes de borrar datos.")
+            db.execute("CREATE TEMP TABLE nps_delete_uploads(upload_id TEXT PRIMARY KEY)")
+            db.execute(f"INSERT INTO nps_delete_uploads SELECT upload_id FROM uploads WHERE {where}", params)
+            ids = [str(row[0]) for row in db.execute("SELECT upload_id FROM nps_delete_uploads")]
+            if expected_uploads is not None and len(ids) != expected_uploads:
+                raise ValueError("El número de cargas ha cambiado. Actualiza el histórico antes de confirmar el borrado.")
+            if upload_id is not None and not ids:
+                raise ValueError("La ingesta no pertenece a la geografía, tipo y canal seleccionados.")
+            unscoped = int(db.execute(
+                "SELECT count(*) FROM uploads WHERE service_origin=? AND survey_type='canal' "
+                "AND COALESCE(NULLIF(survey_channel,''),legacy_channel) NOT IN ('Web','App')",
+                (owner,),
+            ).fetchone()[0]) if kind == "canal" and channel != "Todos" else 0
+            result = {"removed_uploads": len(ids), "removed_records": 0,
+                      "restored_records": 0, "retained_records": 0, "unscoped_uploads": unscoped}
+            # The complete type can be erased without replay, including legacy
+            # records whose original workbook or audit reference is unavailable.
+            if upload_id is None and channel == "Todos":
+                result["removed_records"] = db.execute(
+                    "DELETE FROM records WHERE service_origin=? AND survey_type=?", scope
+                ).rowcount
+                db.execute("DELETE FROM uploads WHERE upload_id IN (SELECT upload_id FROM nps_delete_uploads)")
+                return result, ids
+            if not ids:
+                return result, ids
+
+            db.execute("CREATE TEMP TABLE nps_delete_keys(business_key TEXT PRIMARY KEY)")
+            db.execute("""
+                INSERT OR IGNORE INTO nps_delete_keys
+                SELECT r.business_key FROM records r JOIN upload_records e USING(business_key)
+                JOIN nps_delete_uploads d ON d.upload_id=e.upload_id
+                WHERE r.service_origin=? AND r.survey_type=?
+            """, scope)
+            db.execute("""
+                INSERT OR IGNORE INTO nps_delete_keys SELECT business_key FROM records
+                WHERE service_origin=? AND survey_type=? AND
+                  (first_upload_id IN (SELECT upload_id FROM nps_delete_uploads)
+                   OR last_upload_id IN (SELECT upload_id FROM nps_delete_uploads))
+            """, scope)
+            # A corrupt/missing audit must not cause deletion of a surviving
+            # observation. Fail before any write to persistent data in that case.
+            missing_audit = db.execute("""
+                SELECT 1 FROM records r JOIN nps_delete_keys k USING(business_key)
+                JOIN uploads u ON u.upload_id=r.first_upload_id OR u.upload_id=r.last_upload_id
+                WHERE u.status='completed' AND u.upload_id NOT IN (SELECT upload_id FROM nps_delete_uploads)
+                  AND NOT EXISTS (SELECT 1 FROM upload_records e WHERE e.upload_id=u.upload_id AND e.business_key=r.business_key)
+                LIMIT 1
+            """).fetchone()
+            if missing_audit is not None:
+                raise ValueError("Falta trazabilidad de una carga conservada. No se ha borrado ningún dato.")
+
+            db.execute("""
+                CREATE TEMP TABLE nps_retained_versions AS
+                WITH events AS (
+                    SELECT e.business_key,e.record_fingerprint,e.row_number,u.upload_id,u.uploaded_at,
+                        row_number() OVER (PARTITION BY e.business_key ORDER BY u.uploaded_at DESC,u.rowid DESC,e.row_number DESC) AS position,
+                        first_value(u.upload_id) OVER (PARTITION BY e.business_key ORDER BY u.uploaded_at,u.rowid,e.row_number) AS first_id,
+                        min(u.uploaded_at) OVER (PARTITION BY e.business_key) AS first_at,
+                        count(*) OVER (PARTITION BY e.business_key) AS occurrences
+                    FROM nps_delete_keys k JOIN upload_records e USING(business_key)
+                    JOIN uploads u ON u.upload_id=e.upload_id
+                    WHERE u.service_origin=? AND u.survey_type=? AND u.status='completed'
+                      AND u.upload_id NOT IN (SELECT upload_id FROM nps_delete_uploads)
+                ) SELECT business_key,record_fingerprint,row_number,upload_id,uploaded_at,first_id,first_at,occurrences
+                  FROM events WHERE position=1
+            """, scope)
+            db.execute("CREATE UNIQUE INDEX nps_retained_key ON nps_retained_versions(business_key)")
+            restore = db.execute("""
+                SELECT v.* FROM nps_retained_versions v JOIN records r USING(business_key)
+                WHERE r.record_fingerprint<>v.record_fingerprint
+                ORDER BY v.upload_id,v.row_number
+            """).fetchall()
+            by_upload: dict[str, list[sqlite3.Row]] = {}
+            for version in restore:
+                by_upload.setdefault(str(version["upload_id"]), []).append(version)
+            for retained_id, versions in by_upload.items():
+                upload = db.execute("SELECT * FROM uploads WHERE upload_id=?", (retained_id,)).fetchone()
+                if upload is None:
+                    raise ValueError("Falta una carga conservada. No se ha borrado ningún dato.")
+                parsed = load_history(dict(upload))
+                # Verify both the persisted event fingerprint and the original
+                # response identity. Never reconstruct by a mutable display ID.
+                expected = pd.DataFrame([dict(version) for version in versions])
+                source_rows = parsed.loc[parsed["_source_row_number"].isin(expected["row_number"])].copy()
+                if len(source_rows) != len(expected):
+                    raise ValueError("No se pueden recuperar todas las versiones históricas; no se ha borrado ningún dato.")
+                expected_by_row = expected.set_index("row_number")
+                identities = dict(db.execute(
+                    "SELECT base_key,business_key FROM nps_response_identity WHERE owner=? AND survey_type=? "
+                    "AND business_key IN (SELECT business_key FROM nps_retained_versions WHERE upload_id=?)",
+                    (*scope, retained_id),
+                ))
+                keys = source_rows["_business_key"].map(identities)
+                expected_keys = source_rows["_source_row_number"].map(expected_by_row["business_key"])
+                fingerprints = source_rows["_source_row_number"].map(expected_by_row["record_fingerprint"])
+                if (keys.isna().any() or not keys.eq(expected_keys).all() or
+                    not source_rows["_record_fingerprint"].eq(fingerprints).all()):
+                    raise ValueError("La identidad o huella de una versión histórica no coincide. No se ha borrado ningún dato.")
+                self.upsert_records(upload_id=retained_id, uploaded_at=str(upload["uploaded_at"]),
+                                    frame=source_rows, _connection=db, _track_upload_events=False)
+            result["restored_records"] = len(restore)
+            result["retained_records"] = int(db.execute("SELECT count(*) FROM nps_retained_versions").fetchone()[0])
+            result["removed_records"] = db.execute("""
+                DELETE FROM records WHERE business_key IN (SELECT business_key FROM nps_delete_keys)
+                  AND business_key NOT IN (SELECT business_key FROM nps_retained_versions)
+            """).rowcount
+            db.execute("""
+                UPDATE records AS r SET first_upload_id=v.first_id,first_seen_at=v.first_at,
+                    last_upload_id=v.upload_id,last_seen_at=v.uploaded_at,times_seen=v.occurrences
+                FROM nps_retained_versions v WHERE r.business_key=v.business_key
+            """)
+            db.execute("DELETE FROM uploads WHERE upload_id IN (SELECT upload_id FROM nps_delete_uploads)")
+        return result, ids
 
     def delete_owner_data(self, owner_support_company: str) -> dict[str, int]:
         """Delete all NPS records and ingestion history for one owner company."""
@@ -947,7 +1106,7 @@ class SqliteNpsRepository:
             """
             params.extend((context.service_origin, context.survey_type))
         if context is not None and context.taxonomy_channel.casefold() != "todos":
-            query += " AND lower(trim(source_channel)) = lower(trim(?))"
+            query += " AND lower(nps_channel(source_channel)) = lower(nps_channel(?))"
             params.append(context.taxonomy_channel)
         query += " ORDER BY response_at ASC"
 
@@ -981,7 +1140,7 @@ class SqliteNpsRepository:
     def records_profile(self, context: UploadContext) -> dict[str, object]:
         """Return navigation metadata without materializing the customer corpus."""
         with self._connect() as connection:
-            channel_clause = "" if context.taxonomy_channel.casefold() == "todos" else " AND lower(trim(source_channel))=lower(trim(?))"
+            channel_clause = "" if context.taxonomy_channel.casefold() == "todos" else " AND lower(nps_channel(source_channel))=lower(nps_channel(?))"
             params = (context.service_origin, context.survey_type) if not channel_clause else (context.service_origin, context.survey_type, context.taxonomy_channel)
             rows = connection.execute(
                 f"""
@@ -1006,7 +1165,7 @@ class SqliteNpsRepository:
             year, month = str(row["year"] or ""), str(row["month"] or "")
             if len(year) == 4 and len(month) == 2:
                 periods.add((year, month))
-            channel = str(row["channel"] or "").strip()
+            channel = canonical_channel(str(row["channel"] or ""))
             if channel and channel not in seen_channels:
                 seen_channels.add(channel)
                 channels.append(channel)
@@ -1038,7 +1197,9 @@ class SqliteNpsRepository:
         for row in rows:
             owner = str(row["service_origin"])
             if owner in result:
-                result[owner].append(str(row["source_channel"]))
+                channel = canonical_channel(str(row["source_channel"]))
+                if channel not in result[owner]:
+                    result[owner].append(channel)
         return result
 
     def build_summary(self, context: Optional[UploadContext] = None) -> SummarySnapshot:
@@ -1120,8 +1281,8 @@ class SqliteNpsRepository:
             latest_uploads=uploads,
         )
 
-    def _serialize_upload_row(self, row: sqlite3.Row) -> dict[str, Any]:
-        issues = self.get_upload_issues(str(row["upload_id"]))
+    def _serialize_upload_row(self, row: sqlite3.Row, *, include_issues: bool = True) -> dict[str, Any]:
+        issues = self.get_upload_issues(str(row["upload_id"])) if include_issues else []
         return {
             "upload_id": str(row["upload_id"]),
             "filename": str(row["filename"]),
@@ -1131,6 +1292,10 @@ class SqliteNpsRepository:
             "status": str(row["status"]),
             "service_origin": str(row["service_origin"]),
             "survey_type": str(row["survey_type"]),
+            "survey_channel": str(row["survey_channel"]),
+            "load_channel": "Todos" if row["survey_type"] == "termico" else str(row["survey_channel"] or row["legacy_channel"]),
+            "channel_inferred": bool(not row["survey_channel"] and row["legacy_channel"]),
+            "sheet_name": str(row["sheet_name"]),
             "service_origin_n1": str(row["service_origin_n1"]),
             "service_origin_n2": str(row["service_origin_n2"]),
             "total_rows": int(row["total_rows"]),

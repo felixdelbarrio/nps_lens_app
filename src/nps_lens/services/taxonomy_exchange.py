@@ -20,6 +20,7 @@ from pydantic import BaseModel, ValidationError
 from nps_lens.analytics.signal_quality import audit_classifications
 from nps_lens.analytics.taxonomy import signature
 from nps_lens.domain.models import UploadContext
+from nps_lens.domain.survey_scope import filter_channels
 from nps_lens.platform.downloads import persist_download
 from nps_lens.services.analysis_horizon import required_comments
 from nps_lens.services.classification_protocol import (
@@ -449,12 +450,22 @@ class TaxonomyExchange:
                     stale,
                 )
 
-    def _load(self, context: UploadContext, job_id: str) -> dict[str, Any]:
+    def _load(self, context: UploadContext, job_id: str, *, legacy_classifier: bool = False) -> dict[str, Any]:
         with self.repository._connect() as db:
             row = db.execute(
                 "SELECT payload FROM taxonomy_exchange WHERE id=? AND context=?",
                 (job_id, context_key(context)),
             ).fetchone()
+            if row is None and legacy_classifier:
+                prefix = context_key(context) + ":channel:"
+                row = db.execute(
+                    "SELECT payload,context FROM taxonomy_exchange WHERE id=? AND context>=? AND context<? AND json_extract(payload,'$.stage') IN ('classifier','complete')",
+                    (job_id, prefix, context_key(context) + ":channel;"),
+                ).fetchone()
+                if row is not None:
+                    job = dict(strict_json(row[0].encode()))
+                    job["legacy_channel_context"] = row[1]
+                    return job
         if row is None:
             raise ValueError("El ZIP no corresponde a un intercambio de este dataset.")
         return dict(strict_json(row[0].encode()))
@@ -510,6 +521,36 @@ class TaxonomyExchange:
         artifact = artifact or self.taxonomy.classification_artifact(
             context, mode, fingerprint=fingerprint
         )
+        if artifact.get("taxonomy_fingerprint") != fingerprint:
+            artifact = {}
+        return self._compatible_assignments(context, frame, mode, fingerprint, artifact)
+
+    def _compatible_assignments(self, context: UploadContext, frame: Any, mode: str, fingerprint: str, artifact: dict[str, Any]) -> dict[str, Any]:
+        shared = self._artifact_assignments(frame, fingerprint, artifact)
+        prefix = context_key(context) + ":channel:"
+        with self.repository._connect() as db:
+            rows = db.execute(
+                "SELECT signature, context FROM taxonomy_artifacts WHERE context>=? AND context<? "
+                "AND mode=? AND json_extract(payload,'$.taxonomy_fingerprint')=? "
+                "AND json_extract(payload,'$.config.instructions_version')=? ORDER BY rowid DESC",
+                (prefix, context_key(context) + ":channel;", mode, fingerprint, COMMENT_CLASSIFIER_INSTRUCTIONS_VERSION),
+            ).fetchall()
+        seen: set[str] = set()
+        inherited: dict[str, Any] = {}
+        conflicts: set[str] = set()
+        for sig, legacy_context in rows:
+            if legacy_context in seen:
+                continue
+            seen.add(legacy_context)
+            for key, value in self._artifact_assignments(frame, fingerprint, self.taxonomy.artifact(sig) or {}).items():
+                if key in shared:
+                    continue
+                if key in inherited and inherited[key] != value:
+                    conflicts.add(key)
+                inherited[key] = value
+        return {**{key: value for key, value in inherited.items() if key not in conflicts}, **shared}
+
+    def _artifact_assignments(self, frame: Any, fingerprint: str, artifact: dict[str, Any]) -> dict[str, Any]:
         if (
             artifact.get("config", {}).get("instructions_version")
             != COMMENT_CLASSIFIER_INSTRUCTIONS_VERSION
@@ -560,6 +601,7 @@ class TaxonomyExchange:
     def progress(self, context: UploadContext, **scope: Any) -> dict[str, Any]:
         full_frame = self._frame(context)
         frame, horizon = required_comments(full_frame, **scope)
+        frame = filter_channels(frame, scope.get("score_channel"))
         state = self.taxonomy.state(context)
         mode = self.taxonomy.state(context)["active"]
         catalog = self.taxonomy.catalog(context, mode)
@@ -625,6 +667,7 @@ class TaxonomyExchange:
         horizon = None
         if pending:
             frame, horizon = required_comments(full_frame, **scope)
+            frame = filter_channels(frame, scope.get("score_channel"))
         horizon_keys = frame["_business_key"].tolist() if pending else []
         state = self.taxonomy.state(context)
         mode = state["active"] if pending else "DISCOVERED"
@@ -867,13 +910,17 @@ class TaxonomyExchange:
             name.removeprefix("results/").removesuffix(".json"): value
             for name, value in files.items()
         }
-        job = self._load(context, manifest["job_id"])
+        job = self._load(context, manifest["job_id"], legacy_classifier=True)
         mode = job.get("mode")
         if mode not in ("SOURCE", "COMPLETED", "DISCOVERED"):
             raise ValueError("Exporta un nuevo intercambio con la lente LLM seleccionada.")
         allowed_batches = validate_manifest(manifest, self._manifest(job, "classifier"))
-        if self._corpus(context, frame, job.get("legacy_corpus_context")) != job["corpus"]:
+        legacy_context = job.get("legacy_channel_context")
+        corpus_frame = filter_channels(frame, legacy_context.rsplit(":channel:", 1)[1]) if legacy_context else frame
+        if self._corpus(context, corpus_frame, legacy_context or job.get("legacy_corpus_context")) != job["corpus"]:
             raise ValueError("El corpus ha cambiado. Exporta un nuevo ZIP; no se importó nada.")
+        if legacy_context and taxonomy_fingerprint(self.taxonomy.catalog(context, mode)) != taxonomy_fingerprint(job["taxonomy"]):
+            raise ValueError("El ZIP usa una taxonomía histórica de canal distinta del catálogo común activo.")
         if job["taxonomy"] is None:
             raise ValueError("Importa primero la taxonomía.")
         categories = category_catalog(job["taxonomy"])
@@ -908,10 +955,8 @@ class TaxonomyExchange:
         prior_artifact = self.taxonomy.classification_artifact(
             context, mode, fingerprint=taxonomy_fingerprint(job["taxonomy"])
         )
-        retained = (
-            self.assignments(context, frame, mode, prior_artifact)
-            if prior_artifact.get("taxonomy_fingerprint") == taxonomy_fingerprint(job["taxonomy"])
-            else {}
+        retained = self._compatible_assignments(
+            context, frame, mode, taxonomy_fingerprint(job["taxonomy"]), prior_artifact
         )
         with self.repository._connect() as db:
             existing = dict(
@@ -983,8 +1028,6 @@ class TaxonomyExchange:
             "manual_revision": job["manual_revision"],
             "instructions_version": job["instructions_version"],
         }
-        if context.taxonomy_channel.casefold() != "todos":
-            config["taxonomy_scope"] = context_key(context)
         sig = signature(frame, "DISCOVERED", {**config, "assignments": merged})
         artifact = {
             "mode": mode,

@@ -48,10 +48,16 @@
   let initialCommentFilters=null;
   const ownerOf = payload => String(payload.scope?.owner_support_company || payload.filters?.service_origin || '');
   const publishedOwner = item => String(item.ownerSupportCompany || (item.scopeKey===publication.scope?.key ? ownerOf(publication) : ''));
-  function geographyEntries(){
-    // The catalog already exposes only the latest public edition per owner. Newsletter stays locked.
-    const current={scopeKey:publication.scope?.key||viewer.scopeKey,ownerSupportCompany:ownerOf(publication)};
+  const surveyLabel=type=>({canal:'Canal',termico:'Térmico',unassigned:'Sin asignar'}[type]||'Sin asignar');
+  const activeSurvey=()=>publication.scope?.survey_type||viewer.surveyType||'unassigned';
+  const activeTaxonomy=()=>publication.scope?.taxonomy_channel||viewer.taxonomyChannel||'Todos';
+  const sameTaxonomy=(left,right)=>String(left||'Todos').toLowerCase()===String(right||'Todos').toLowerCase();
+  function populationEntries(){
+    const current={scopeKey:publication.scope?.key||viewer.scopeKey,ownerSupportCompany:ownerOf(publication),surveyType:activeSurvey(),taxonomyChannel:activeTaxonomy()};
     return viewer.causalMethodLocked?[current]:[...scopeCatalog,...(scopeCatalog.some(item=>item.scopeKey===current.scopeKey)?[]:[current])].filter(item=>publishedOwner(item));
+  }
+  function geographyEntries(){
+    return populationEntries().filter(item=>item.surveyType===activeSurvey()&&sameTaxonomy(item.taxonomyChannel,activeTaxonomy()));
   }
   function renderGeographies(){
     const target=$('screen-markets');
@@ -64,6 +70,8 @@
   }
   async function selectGeography(entry){
     if(geographyLoading||viewer.causalMethodLocked||entry.scopeKey===(publication.scope?.key||viewer.scopeKey))return;
+    const scopeChanged=entry.surveyType!==activeSurvey()||!sameTaxonomy(entry.taxonomyChannel,activeTaxonomy());
+    const countryChanged=publishedOwner(entry)!==ownerOf(publication);
     geographyLoading=true;geographyError='';renderNavigation();renderGeographies();renderScreenFilters();
     const content=$('content');purgeCharts();content.innerHTML='<section class="panel loading-state"><div class="loading-bar"></div><h3>Cargando geografía</h3></section>';
     try{
@@ -71,7 +79,10 @@
       const response=await rpc('getPublishedShell',[entry.scopeKey,compressed]);
       const next=compressed?await decodePublication(response.payload):response.payload;
       if(!next||next.scope?.key!==entry.scopeKey||ownerOf(next)!==publishedOwner(entry))throw Error('La edición recibida no corresponde a la geografía seleccionada.');
+      if ((next.scope?.survey_type && next.scope.survey_type!==entry.surveyType) || (next.scope?.taxonomy_channel && !sameTaxonomy(next.scope.taxonomy_channel,entry.taxonomyChannel))) throw Error('La edición no corresponde a la población seleccionada.');
+      viewer.surveyType=entry.surveyType;viewer.taxonomyChannel=entry.taxonomyChannel;
       applyPublication(next,true);viewer.scopeKey=entry.scopeKey;
+      if(scopeChanged&&countryChanged)geographyError='El país anterior no dispone de esta edición. Se muestra '+publishedOwner(entry)+' para el tipo de NPS y canal solicitados.';
       applyEvolutionNpsVisibility({visible:response.evolutionNpsVisible,reportUrl:response.reportUrl});updatePublicationChrome();
       // Apps Script browser history keeps direct links to the current published audience.
       if(!viewer.local&&typeof google!=='undefined'&&google.script?.history?.replace)google.script.history.replace({}, {scope:entry.scopeKey}, location.hash.slice(1));
@@ -126,7 +137,7 @@
     const initial={channel:defaults.channel||defaultView.score_channel,group:defaults.group||defaultView.nps_group,dimension:defaults.dimension||'Palanca'};
     if(!initialCommentFilters)initialCommentFilters=initial;
     const keep=(value,options,fallback)=>preserveFilters&&rows(options).includes(value)?value:fallback;
-    state.scoreChannel=keep(state.scoreChannel,comments.controls?.channels,initial.channel);
+    state.scoreChannel=publication.scope?.analysis_channel||keep(state.scoreChannel,comments.controls?.channels,initial.channel);
     state.npsGroup=keep(state.npsGroup,comments.controls?.groups,initial.group);
     state.gapDimension=keep(state.gapDimension,comments.controls?.dimensions,initial.dimension);
     linking=publication.screens?.linking||{};
@@ -199,15 +210,29 @@
     const filters=publication.filters||{},scope=publication.scope||{},method=scope.causal_method_label||filters.touchpoint_source||'—';
     const values={year:String(filters.year||'—'),month:String(monthLabels[filters.month]||filters.month||'—'),channel:state.scoreChannel,group:state.npsGroup,dimension:state.gapDimension,method:String(method)};
     const fields=[fixedField('year','Año',values.year),fixedField('month','Mes',values.month)];
+    values.survey=activeSurvey();values.taxonomy=activeTaxonomy();
+    const editions=populationEntries();
+    const types=[...new Set(editions.map(item=>item.surveyType))];
+    const lensesByType=Object.fromEntries(types.map(type=>[type,[...new Set(editions.filter(item=>item.surveyType===type).map(item=>item.taxonomyChannel||'Todos'))].map(value=>({value,label:value==='App'?'Móvil':value==='BBVA'?'BBVA en general':value}))]));
+    const lenses=lensesByType[values.survey]||[];
+    fields.unshift(viewer.causalMethodLocked?fixedField('taxonomy','Canal de la edición',values.taxonomy):{key:'taxonomy',label:'Canal de la edición',options:lenses,optionsBy:lensesByType,dependsOn:'survey',always:true});
+    fields.unshift(viewer.causalMethodLocked?{key:'survey',label:'Tipo de NPS',fixed:true,always:true,options:[{value:values.survey,label:surveyLabel(values.survey)}]}:{key:'survey',label:'Tipo de NPS',options:types.map(value=>({value,label:surveyLabel(value)})),always:true});
     if(state.area==='insights'&&state.section==='nps-analysis'){
       const controls=comments.controls||{};
-      if(rows(controls.channels).length)fields.push({key:'channel',label:'Canal',options:filterOptions(controls.channels),clear:controls.channels.includes('Todos')?'Todos':undefined,always:true,testId:'comments-channel'});
+      if(!scope.analysis_channel&&rows(controls.channels).length)fields.push({key:'channel',label:'Canal',options:filterOptions(controls.channels),clear:controls.channels.includes('Todos')?'Todos':undefined,always:true,testId:'comments-channel'});
       if(state.view!=='gaps'&&rows(controls.groups).length)fields.push({key:'group',label:'Grupo Score',options:filterOptions(controls.groups),clear:controls.groups.includes('Todos')?'Todos':undefined,always:true,testId:'comments-group'});
       if(state.view==='gaps'&&rows(controls.dimensions).length)fields.push({key:'dimension',label:'Dimensión',options:filterOptions(controls.dimensions),always:true,testId:'comments-dimension'});
     }else if(state.area==='insights'&&state.section==='linking'){
-      values.channel='Web';fields.push(fixedField('channel','Canal',values.channel),fixedField('method','Método de agrupación',method));
+      values.channel=scope.analysis_channel||filters.causal_channel||'Web';if(!scope.analysis_channel)fields.push(fixedField('channel','Canal',values.channel));fields.push(fixedField('method','Método de agrupación',method));
     }
     disposeScreenFilters=window.NpsUI.mountFilters(root,{fields,values,initial:{...values,...(initialCommentFilters||{})},disabled:geographyLoading,commit(next){
+      if(!viewer.causalMethodLocked&&(next.survey!==values.survey||!sameTaxonomy(next.taxonomy,values.taxonomy))){
+        const candidates=editions.filter(item=>item.surveyType===next.survey&&sameTaxonomy(item.taxonomyChannel,next.taxonomy));
+        const sameCountry=candidates.find(item=>publishedOwner(item)===ownerOf(publication));
+        const entry=sameCountry||candidates[0];
+        if(entry){void selectGeography(entry);return;}
+        geographyError='No hay una edición publicada de ese tipo de NPS y canal.';render();return;
+      }
       if(state.area==='insights'&&state.section==='nps-analysis'){state.scoreChannel=next.channel;state.npsGroup=next.group;state.gapDimension=next.dimension;}
       render();
     }});

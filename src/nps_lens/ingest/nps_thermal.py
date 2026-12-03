@@ -10,7 +10,7 @@ import pandas as pd
 from nps_lens import PIPELINE_VERSION
 from nps_lens.core.nps_math import classify_nps_scores, normalize_nps_scores
 from nps_lens.domain.column_aliases import ColumnAliasRegistry
-from nps_lens.domain.survey_scope import normalized_label, survey_type
+from nps_lens.domain.survey_scope import CHANNELS_BY_SURVEY, canonical_channel, normalized_label, survey_type, upload_channel
 from nps_lens.domain.record_identity import business_keys, hash_rows, resolve_response_identity
 from nps_lens.ingest.base import IngestResult, ValidationIssue, require_columns
 from nps_lens.ingest.features import add_precomputed_features
@@ -149,6 +149,7 @@ def read_nps_thermal_excel(
     survey_kind: str = "canal",
     validate_company: bool = False,
     country_attested: bool = False,
+    survey_channel: str = "",
 ) -> IngestResult:
     sheet: Union[str, int] = sheet_name if sheet_name is not None and sheet_name != "" else 0
     df = pd.read_excel(path, sheet_name=sheet, engine="openpyxl", dtype=object)
@@ -315,6 +316,24 @@ def read_nps_thermal_excel(
     for column in NPS_THERMAL_OPTIONAL:
         if column not in work.columns:
             work[column] = ""
+
+    if survey_channel:
+        declared = upload_channel(survey_kind, survey_channel)
+        actual = work["Canal"].fillna("").astype(str).map(canonical_channel)
+        if declared == "Todos":
+            # Todos describes the upload, never an individual response. Each row
+            # must identify an allowed channel; do not infer missing channels.
+            mismatch = ~actual.isin(CHANNELS_BY_SURVEY[survey_type(survey_kind)])
+            message = "Para cargar Todos, cada fila debe identificar un canal válido para el tipo de NPS."
+        else:
+            mismatch = actual.ne("") & actual.ne(declared)
+            message = "El fichero contiene un canal distinto al seleccionado."
+        if bool(mismatch.any()):
+            issues.append(ValidationIssue(level="ERROR", code="survey_channel_mismatch", message=message, details={"mismatched_rows": int(mismatch.sum())}))
+            return IngestResult(work.iloc[:0], issues, dataset_id_for(path, str(service_origin), ""), {"raw_rows": raw_rows})
+        # Preserve source labels. Fill missing values only for a specific channel.
+        if declared != "Todos":
+            work.loc[actual.eq(""), "Canal"] = declared
 
     for column, source in [
         ("Canal", "source_channel"),

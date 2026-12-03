@@ -4,6 +4,8 @@ from __future__ import annotations
 import unicodedata
 from typing import Literal, cast
 
+import pandas as pd
+
 SurveyType = Literal["canal", "termico"]
 SURVEY_TYPES = ("canal", "termico")
 DEFAULT_SURVEY_TYPE: SurveyType = "canal"
@@ -27,3 +29,53 @@ def taxonomy_scope_key(owner: str, kind: str, channel: str = "Todos") -> str:
 
 def survey_label(kind: str) -> str:
     return {"canal": "Canal", "termico": "Térmico"}.get(kind, "Sin asignar")
+
+
+# Keep App as the existing wire/data value; the UI presents it as Móvil.
+CHANNELS_BY_SURVEY = {"canal": ("Web", "App"), "termico": ("BBVA", "Web", "App", "Otros Canales")}
+_CHANNEL_ALIASES = {
+    "web": "Web", "app": "App", "movil": "App", "mobile": "App",
+    "banca movil": "App", "bbva movil": "App", "app movil": "App",
+    "app bbva": "App", "bbva app": "App", "banca web": "Web", "bbva web": "Web", "bbva": "BBVA",
+    "bbva en general": "BBVA", "general": "BBVA",
+    "otros": "Otros Canales", "otros canales": "Otros Canales",
+    "todos": "Todos", "all": "Todos",
+}
+
+def canonical_channel(value: str) -> str:
+    label = str(value or "").strip()
+    return _CHANNEL_ALIASES.get(normalized_label(label), label)
+
+def upload_channel(kind: str, value: str) -> str:
+    channel = canonical_channel(value)
+    if channel not in ("Todos", *CHANNELS_BY_SURVEY[survey_type(kind)]):
+        raise ValueError("El canal seleccionado no es válido para este tipo de NPS.")
+    return channel
+
+def ingest_scope_channel(kind: str, value: str = "") -> str:
+    """Canal imports are single-channel; thermal imports retain the whole file."""
+    kind = survey_type(kind)
+    selected = upload_channel(kind, value or ("Web" if kind == "canal" else "Todos"))
+    if kind == "canal" and selected == "Todos":
+        raise ValueError("Para NPS Canal selecciona Web o Móvil antes de cargar.")
+    if kind == "termico" and selected != "Todos":
+        raise ValueError("NPS Térmico se carga completo: selecciona Todos.")
+    return selected
+
+
+def deletion_channel(kind: str, value: str = "Todos") -> str:
+    """The deletion scope refers to whole uploads, not to individual responses."""
+    selected = upload_channel(kind, value)
+    if kind == "termico" and selected != "Todos":
+        raise ValueError("El borrado de NPS Térmico se realiza por carga completa.")
+    return selected
+
+
+def filter_channels(frame: pd.DataFrame, channel: str | None) -> pd.DataFrame:
+    """Explicit selection never falls back to all on an empty country/channel."""
+    selected = canonical_channel(channel or "Todos")
+    if selected == "Todos":
+        return frame
+    if "Canal" not in frame:
+        return frame.iloc[:0]
+    return frame.loc[frame["Canal"].fillna("").astype(str).map(canonical_channel).str.casefold().eq(selected.casefold())]

@@ -57,7 +57,7 @@ def test_publication_all_periods_resolves_latest_month_and_preserves_llm(
     )
     monkeypatch.setattr(service, "generate_ppt_report", lambda **kwargs: report)
     monkeypatch.setattr(service, "_persist_artifact", lambda content, name: tmp_path / name)
-    artifacts = [service.generate_publication(context=context) for _ in range(2)]
+    artifacts = [service.generate_publication(context=context, score_channel="Web") for _ in range(2)]
     publications = []
     for artifact in artifacts:
         with ZipFile(BytesIO(artifact.content)) as archive:
@@ -67,6 +67,9 @@ def test_publication_all_periods_resolves_latest_month_and_preserves_llm(
     assert first["scope"]["year"] == "2026"
     assert first["scope"]["key"] != second["scope"]["key"]
     assert first["scope"]["audience_key"] == second["scope"]["audience_key"]
+    assert first["scope"]["analysis_channel"] == "Web"
+    assert first["filters"]["causal_channel"] == "Web"
+    assert first["screens"]["comments"]["controls"]["channels"] == ["Web"]
     gaps = first["screens"]["comments"]["gaps"]["Web"]["Palanca"]
     assert gaps["base_nps"] == pytest.approx(100 / 3)
     assert gaps["table"][0]["value"] == "Atención"

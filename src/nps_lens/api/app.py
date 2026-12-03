@@ -7,7 +7,7 @@ from typing import Any, Awaitable, Callable, Optional, cast
 from urllib.parse import quote
 
 import pandas as pd
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -33,7 +33,7 @@ from nps_lens.core.store import DatasetContext
 from nps_lens.core.telemetry import RequestTimer, TelemetryCollector
 from nps_lens.domain.column_aliases import ColumnAliasRegistry
 from nps_lens.domain.models import UploadContext
-from nps_lens.domain.survey_scope import survey_type
+from nps_lens.domain.survey_scope import deletion_channel, ingest_scope_channel, survey_type
 from nps_lens.domain.normalization import CATEGORICAL_DIMENSIONS, EquivalenceRegistry
 from nps_lens.platform.downloads import persist_download
 from nps_lens.reports.taxonomy_excel import taxonomy_excel
@@ -77,7 +77,7 @@ def _resolve_context(
         service_origin_n1="",
         service_origin_n2="",
         survey_type=kind,
-        taxonomy_channel=taxonomy_channel.strip() or "Todos",
+        taxonomy_channel="Todos",
     )
 
 
@@ -318,6 +318,63 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     ) -> list[dict[str, object]]:
         return dashboard_layer.list_helix_uploads(service_origin)
 
+    def _after_nps_deletion(
+        dashboard_layer: DashboardService, owner: str, kind: str, result: dict[str, int]
+    ) -> None:
+        if result["removed_uploads"] or result["removed_records"]:
+            context = UploadContext(owner, survey_type=kind)
+            if dashboard_layer.taxonomy.state(context).get("restored"):
+                dashboard_layer.taxonomy.resume_local(context)
+            dashboard_layer.clear_caches()
+
+    @app.get("/api/data/nps")
+    def nps_deletion_inventory(
+        request: Request,
+        service_origin: str,
+        kind: str = Query(..., alias="survey_type"),
+        channel: str = "Todos",
+        offset: int = Query(0, ge=0),
+        limit: int = Query(50, ge=1, le=100),
+        service_layer: NpsService = Depends(get_service),
+    ) -> dict[str, Any]:
+        require_admin(request)
+        if service_origin not in request.app.state.settings.allowed_service_origins:
+            raise HTTPException(422, "La compañía no está configurada.")
+        try:
+            selected_type = survey_type(kind)
+            return service_layer.repository.deletion_inventory(
+                service_origin, selected_type, deletion_channel(selected_type, channel),
+                offset=offset, limit=limit,
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.delete("/api/data/nps")
+    def delete_nps_scope(
+        request: Request,
+        service_origin: str,
+        kind: str = Query(..., alias="survey_type"),
+        channel: str = "Todos",
+        upload_id: str | None = None,
+        expected_uploads: int | None = Query(None, ge=0),
+        service_layer: NpsService = Depends(get_service),
+        dashboard_layer: DashboardService = Depends(get_dashboard_service),
+    ) -> dict[str, int]:
+        require_admin(request)
+        try:
+            selected_type = survey_type(kind)
+            selected_channel = deletion_channel(selected_type, channel)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        try:
+            result = service_layer.delete_scoped_uploads(
+                service_origin, selected_type, selected_channel, upload_id=upload_id, expected_uploads=expected_uploads,
+            )
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        _after_nps_deletion(dashboard_layer, service_origin, selected_type, result)
+        return result
+
     @app.delete("/api/uploads/nps/{upload_id}")
     def delete_nps_upload(
         upload_id: str,
@@ -327,15 +384,16 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         dashboard_layer: DashboardService = Depends(get_dashboard_service),
     ) -> dict[str, int]:
         require_admin(request)
+        target = service_layer.repository.get_upload(upload_id)
+        if target is None or target["service_origin"] != service_origin:
+            raise HTTPException(404, "La ingesta no pertenece a la geografía seleccionada.")
         try:
-            kind = request.query_params.get("survey_type")
-            target = service_layer.repository.get_upload(upload_id)
-            if kind is not None and (target is None or target["survey_type"] != survey_type(kind)):
-                raise ValueError("La carga no corresponde al tipo de NPS seleccionado.")
-            result = service_layer.delete_upload(upload_id, service_origin)
+            kind = survey_type(request.query_params.get("survey_type") or str(target["survey_type"]))
+            channel = deletion_channel(kind, request.query_params.get("channel", "Todos"))
+            result = service_layer.delete_upload(upload_id, service_origin, kind=kind, channel=channel)
         except ValueError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        dashboard_layer.clear_caches()
+            raise HTTPException(409, str(exc)) from exc
+        _after_nps_deletion(dashboard_layer, service_origin, kind, result)
         return result
 
     @app.delete("/api/uploads/helix/{upload_id}")
@@ -352,17 +410,10 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     @app.delete("/api/data")
-    def delete_owner_data(
-        service_origin: str,
-        request: Request,
-        service_layer: NpsService = Depends(get_service),
-        dashboard_layer: DashboardService = Depends(get_dashboard_service),
-    ) -> dict[str, object]:
+    def delete_owner_data(service_origin: str, request: Request) -> None:
         require_admin(request)
-        nps = service_layer.delete_owner_data(service_origin)
-        helix = dashboard_layer.delete_owner_helix_data(service_origin)
-        dashboard_layer.clear_caches()
-        return {"owner_support_company": service_origin, "nps": nps, "helix": helix}
+        # Older clients must not silently erase all survey types and Helix.
+        raise HTTPException(409, "El borrado global de la compañía ya no está disponible. Selecciona país, tipo y cargas en Ingesta > Borrado de datos.")
 
     @app.get("/api/summary", response_model=SummaryResponse)
     def summary(
@@ -399,6 +450,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         sheet_name: str = Form(""),
         survey_kind: str = Form("canal", alias="survey_type"),
         country_attested: bool = Form(False),
+        survey_channel: str = Form(""),
         service_layer: NpsService = Depends(get_service),
         dashboard_layer: DashboardService = Depends(get_dashboard_service),
     ) -> dict[str, object]:
@@ -416,17 +468,21 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             raise HTTPException(422, "La compañía no está configurada.")
         try:
             kind = survey_type(survey_kind or "canal")
+            channel = ingest_scope_channel(kind, survey_channel)
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
-        context = UploadContext(service_origin, survey_type=kind)
-        result = service_layer.ingest_excel(
-            filename=filename,
-            payload=payload,
-            context=context,
-            sheet_name=sheet_name,
-            validate_company=True,
-            country_attested=country_attested,
-        )
+        context = UploadContext(service_origin, survey_type=kind, survey_channel=channel)
+        try:
+            result = service_layer.ingest_excel(
+                filename=filename,
+                payload=payload,
+                context=context,
+                sheet_name=sheet_name,
+                validate_company=True,
+                country_attested=country_attested,
+            )
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
         if result["status"] == "completed" and dashboard_layer.taxonomy.state(
             context
         ).get("restored"):
@@ -1301,6 +1357,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         pop_year: str = "Todos",
         pop_month: str = "Todos",
         nps_group: Optional[str] = None,
+        score_channel: Optional[str] = None,
         min_n: int = 200,
         min_similarity: float = LINK_MIN_SIMILARITY,
         max_days_apart: int = LINK_MAX_DAYS_APART,
@@ -1322,6 +1379,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 pop_year=pop_year,
                 pop_month=pop_month,
                 nps_group=nps_group,
+                score_channel=score_channel or request.query_params.get("taxonomy_channel"),
                 min_n=min_n,
                 min_similarity=min_similarity,
                 max_days_apart=max_days_apart,

@@ -9,8 +9,8 @@ import {
   downloadExecutiveReport,
   downloadWebPublication,
   deleteHelixUpload,
-  deleteNpsUpload,
-  deleteOwnerData,
+  deleteNpsScope,
+  fetchNpsDeletionInventory,
   fetchConfig,
   fetchDashboard,
   fetchDatasetTable,
@@ -76,6 +76,18 @@ const ADMIN_TABS = [
 ];
 const BUSINESS_CATALOGS = SETTINGS_TABS.filter(tab => tab.id !== "telemetry");
 const SURVEY_OPTIONS = [{value:"canal",label:"Canal"},{value:"termico",label:"Térmico"}];
+const ANALYSIS_CHANNELS = {
+  canal: [{value:"Todos",label:"Todos"},{value:"Web",label:"Web"},{value:"App",label:"Móvil"}],
+  termico: [{value:"Todos",label:"Todos"},{value:"Web",label:"Web"},{value:"App",label:"Móvil"},{value:"BBVA",label:"BBVA en general"},{value:"Otros Canales",label:"Otros Canales"}]
+};
+// Canal is ingested in separate files; Térmico is a complete multi-channel file.
+const UPLOAD_CHANNELS = {
+  canal: ANALYSIS_CHANNELS.canal.filter(option=>option.value!=="Todos"),
+  termico: [{value:"Todos",label:"Todos (fichero completo)"}]
+};
+const DELETION_CHANNELS = {canal: ANALYSIS_CHANNELS.canal, termico: UPLOAD_CHANNELS.termico};
+const validChannel = (kind: SurveyType, channel: string, fallback = "Todos") =>
+  ANALYSIS_CHANNELS[kind].some(option=>option.value===channel) ? channel : fallback;
 const PRIMARY_VIEWS = [...PUBLIC_VIEWS, {id:"admin",label:"Administración"}];
 const VIEW_COPY: Record<string,string> = {
   summary: "Sigue la evolución del NPS y la composición de las opiniones de tus clientes.",
@@ -86,6 +98,7 @@ const VIEW_COPY: Record<string,string> = {
 
 const INGEST_TABS = [
   { id: "new", label: "Nueva carga" },
+  { id: "delete", label: "Borrado de datos" },
   { id: "publication", label: "Publicación Web" }
 ];
 
@@ -226,7 +239,12 @@ function formatKpiValue(
 
 export function App() {
   const [surveyType, setSurveyType] = useState<SurveyType>("canal");
-  const [taxonomyChannel, setTaxonomyChannel] = useState("Todos");
+  const [ingestChannel, setIngestChannel] = useState("Web");
+  const [deleteChannel, setDeleteChannel] = useState("Todos");
+  const [deletionOffset, setDeletionOffset] = useState(0);
+  const [deletionFeedback, setDeletionFeedback] = useState("");
+  const effectiveIngestChannel = surveyType === "termico" ? "Todos" : ingestChannel === "App" ? "App" : "Web";
+  const effectiveDeletionChannel = surveyType === "termico" ? "Todos" : validChannel("canal", deleteChannel);
   const [insightScope, setInsightScope] = useState<OperationScope>(INITIAL_SCOPE);
   const [adminScope, setAdminScope] = useState<OperationScope | null>(null);
   const [geographicOwners, setGeographicOwners] = useState<string[]>([]);
@@ -256,7 +274,6 @@ export function App() {
   }
   const setPopYear = (value: string) => updateScope({ popYear: value });
   const setPopMonth = (value: string) => updateScope({ popMonth: value });
-  const setScoreChannel = (value: string) => updateScope({ scoreChannel: value });
   const setNpsGroup = (value: string) => updateScope({ npsGroup: value });
   const [mobile, setMobile] = useState(() => typeof window.matchMedia === "function" && window.matchMedia("(max-width:780px)").matches);
   useEffect(() => {
@@ -278,8 +295,7 @@ export function App() {
   const [npsTab, setNpsTab] = useState("topics");
   const [linkingTab, setLinkingTab] = useState("situation");
   const [ingestTab, setIngestTab] = useState("new");
-  const selectedLens = mainArea === "ingest" && ingestTab === "new" ? "Todos" : taxonomyChannel;
-  const effectiveChannel = selectedLens === "Todos" ? scoreChannel : selectedLens;
+  const effectiveChannel = validChannel(surveyType, scoreChannel);
   const [dataTab, setDataTab] = useState<"nps" | "helix">("nps");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const [logRecord, setLogRecord] = useState<"telemetry" | "history" | "traceability">("telemetry");
@@ -295,7 +311,7 @@ export function App() {
   const [latestNpsUpload, setLatestNpsUpload] = useState<UploadResult | null>(null);
   const [latestHelixUpload, setLatestHelixUpload] = useState<HelixUploadResult | null>(null);
   const didHydrate = useRef(false);
-  const configKey = ["dashboard-context", serviceOrigin || "default", surveyType, selectedLens];
+  const configKey = ["dashboard-context", serviceOrigin || "default", surveyType];
 
   const {
     data: config,
@@ -309,7 +325,6 @@ export function App() {
       fetchConfig({
         service_origin: serviceOrigin || undefined,
         survey_type: surveyType,
-        taxonomy_channel: selectedLens,
         service_origin_n1: serviceOriginN1 || undefined,
         service_origin_n2: serviceOriginN2 || undefined
       }),
@@ -334,7 +349,7 @@ export function App() {
       serviceOrigin: config.default_service_origin,
       popYear: latestYear,
       popMonth: latestMonth,
-      scoreChannel: chooseDefaultOption(config.score_channels || ["Todos"], "Todos", config.preferences.score_channel),
+      scoreChannel: validChannel(surveyType, config.preferences.score_channel || "Todos"),
       npsGroup: chooseDefaultOption(config.nps_groups || ["Todos"], "Detractores", config.preferences.nps_group_choice)
     });
     setDownloadsPath(config.preferences.downloads_path || "");
@@ -374,7 +389,6 @@ export function App() {
     () => ({
       service_origin: serviceOrigin,
       survey_type: surveyType,
-      taxonomy_channel: selectedLens,
       service_origin_n1: serviceOriginN1,
       service_origin_n2: serviceOriginN2,
       pop_year: popYear,
@@ -399,7 +413,6 @@ export function App() {
       popYear,
       effectiveChannel,
       surveyType,
-      selectedLens,
       serviceOrigin,
       serviceOriginN1,
       serviceOriginN2,
@@ -426,8 +439,7 @@ export function App() {
           "linking",
           serviceOrigin,
           surveyType,
-          selectedLens,
-          serviceOriginN1,
+              serviceOriginN1,
           serviceOriginN2,
           popYear,
           popMonth,
@@ -449,7 +461,6 @@ export function App() {
     fetchLinkingDashboard({
       service_origin: serviceOrigin,
       survey_type: surveyType,
-      taxonomy_channel: selectedLens,
       service_origin_n1: serviceOriginN1,
       service_origin_n2: serviceOriginN2,
       pop_year: popYear,
@@ -482,6 +493,14 @@ export function App() {
     { keepPreviousData: false, revalidateOnFocus: false }
   );
 
+  const { data: deletionInventory, error: deletionError, isLoading: deletionLoading,
+    isValidating: deletionValidating, mutate: mutateDeletion } = useSWR(
+    mainArea === "ingest" && ingestTab === "delete" && serviceOrigin
+      ? ["nps-deletion", serviceOrigin, surveyType, effectiveDeletionChannel, deletionOffset] : null,
+    () => fetchNpsDeletionInventory(serviceOrigin, surveyType, effectiveDeletionChannel, deletionOffset),
+    { keepPreviousData: false, revalidateOnFocus: false }
+  );
+
   const { data: helixUploads = [], mutate: mutateHelixUploads } = useSWR<HelixUploadHistoryItem[]>(
     serviceOrigin ? ["helix-uploads", serviceOrigin] : null,
     () => fetchHelixUploads(serviceOrigin),
@@ -495,8 +514,7 @@ export function App() {
           dataTab,
           serviceOrigin,
           surveyType,
-          selectedLens,
-          serviceOriginN1,
+              serviceOriginN1,
           serviceOriginN2,
           popYear,
           popMonth,
@@ -516,7 +534,6 @@ export function App() {
     fetchDatasetTable(dataTab, {
       service_origin: serviceOrigin,
       survey_type: surveyType,
-      taxonomy_channel: selectedLens,
       service_origin_n1: serviceOriginN1,
       service_origin_n2: serviceOriginN2,
       pop_year: popYear,
@@ -631,7 +648,7 @@ export function App() {
       pop_year: insightScope.popYear,
       pop_month: insightScope.popMonth,
       nps_group_choice: insightScope.npsGroup,
-      score_channel: insightScope.scoreChannel,
+      score_channel: validChannel(surveyType, insightScope.scoreChannel),
       theme_mode: themeMode,
       downloads_path: downloadsPath,
       helix_base_url: helixBaseUrl,
@@ -682,6 +699,7 @@ export function App() {
         ...payload,
         serviceOrigin,
         surveyType,
+        surveyChannel: effectiveIngestChannel,
         serviceOriginN1,
         serviceOriginN2
       });
@@ -744,14 +762,25 @@ export function App() {
     }
   }
 
-  async function handleDeleteNpsUpload(upload: UploadResult) {
-    if (!globalThis.confirm(`¿Borrar definitivamente la ingesta NPS “${toBusinessCopy(upload.filename)}”?`)) {
-      return;
-    }
+  async function handleDeleteNpsUpload(upload?: UploadResult) {
+    if (actionsDisabled) return;
+    const fromDeletion = mainArea === "ingest" && ingestTab === "delete";
+    if (!upload && (!fromDeletion || !deletionInventory || deletionLoading || deletionValidating || deletionError)) return;
+    const channel = fromDeletion ? effectiveDeletionChannel : surveyType === "canal" && (upload?.load_channel === "Web" || upload?.load_channel === "App") ? upload.load_channel : "Todos";
+    const label = DELETION_CHANNELS[surveyType].find(item=>item.value===channel)?.label || channel;
+    const scope = `${serviceOrigin} · ${surveyType === "canal" ? "Canal" : "Térmico"} · ${label}`;
+    const detail = upload ? `la ingesta “${toBusinessCopy(upload.filename)}” (${new Date(upload.uploaded_at).toLocaleString("es-ES")})` : `las ${deletionInventory?.total_uploads ?? 0} cargas del ámbito seleccionado${channel === "Todos" ? ` y sus ${deletionInventory?.total_records ?? 0} respuestas actuales` : ""}`;
+    if (!globalThis.confirm(`¿Borrar ${detail} de ${scope}? Las respuestas respaldadas por otras cargas se conservarán. No se borrarán las incidencias Helix ni el trabajo LLM reutilizable.`)) return;
     setIsMutating(true);
+    setError(null);
+    setDeletionFeedback("");
     try {
-      await deleteNpsUpload(upload.upload_id, serviceOrigin, surveyType);
-      await Promise.all([mutateConfig(), mutateUploads(), mutateDashboard(), mutateDataset(), mutateLinking()]);
+      const result = await deleteNpsScope(serviceOrigin, surveyType, channel, upload?.upload_id, upload ? undefined : deletionInventory?.total_uploads);
+      setLatestNpsUpload(null);
+      setActiveUploadId(null);
+      setDeletionOffset(0);
+      setDeletionFeedback(`${result.removed_uploads} cargas eliminadas · ${result.removed_records} respuestas eliminadas · ${result.retained_records} conservadas (${result.restored_records} versiones restauradas).${result.unscoped_uploads ? ` ${result.unscoped_uploads} cargas históricas sin canal único quedan fuera del borrado.` : ""}${result.files_pending_cleanup ? ` Quedan ${result.files_pending_cleanup} ficheros locales pendientes de limpieza.` : ""}`);
+      await Promise.all([mutateConfig(), mutateUploads(), mutateDashboard(), mutateDataset(), mutateLinking(), mutateDeletion()]);
     } catch (caughtError) {
       setError(caughtError instanceof Error ? caughtError.message : "Error desconocido");
     } finally {
@@ -774,25 +803,8 @@ export function App() {
     }
   }
 
-  async function handleDeleteOwnerData() {
-    if (!globalThis.confirm(`¿Borrar COMPLETAMENTE los datos de Canal, Térmico e incidencias de ${serviceOrigin}? Esta acción no se puede deshacer.`)) {
-      return;
-    }
-    setIsMutating(true);
-    try {
-      await deleteOwnerData(serviceOrigin);
-      setLatestNpsUpload(null);
-      setLatestHelixUpload(null);
-      await Promise.all([mutateConfig(), mutateUploads(), mutateHelixUploads(), mutateDashboard(), mutateDataset(), mutateLinking()]);
-    } catch (caughtError) {
-      setError(caughtError instanceof Error ? caughtError.message : "Error desconocido");
-    } finally {
-      setIsMutating(false);
-    }
-  }
-
-  const taxonomyContext = { service_origin: serviceOrigin, service_origin_n1: serviceOriginN1, service_origin_n2: serviceOriginN2, survey_type:surveyType, taxonomy_channel:selectedLens };
-  const classificationContext = {...taxonomyContext,pop_year:mainArea === "taxonomy" ? "Todos" : popYear,pop_month:mainArea === "taxonomy" ? "Todos" : popMonth,score_channel:mainArea === "taxonomy" ? taxonomyChannel : effectiveChannel,nps_group:npsGroup,max_days_apart:String(maxDaysApart)};
+  const taxonomyContext = { service_origin: serviceOrigin, service_origin_n1: serviceOriginN1, service_origin_n2: serviceOriginN2, survey_type:surveyType };
+  const classificationContext = {...taxonomyContext,pop_year:mainArea === "taxonomy" ? "Todos" : popYear,pop_month:mainArea === "taxonomy" ? "Todos" : popMonth,score_channel:effectiveChannel,nps_group:npsGroup,max_days_apart:String(maxDaysApart)};
   async function refreshTaxonomy() {
     await Promise.all([mutateConfig(), mutateDashboard(), mutateDataset(), mutateLinking()]);
   }
@@ -804,7 +816,6 @@ export function App() {
       await reprocessSummary({
         service_origin: serviceOrigin,
       survey_type: surveyType,
-      taxonomy_channel: selectedLens,
         service_origin_n1: serviceOriginN1,
         service_origin_n2: serviceOriginN2
       });
@@ -853,13 +864,12 @@ export function App() {
       const savedPath = await downloadExecutiveReport({
         service_origin: insightScope.serviceOrigin,
         survey_type: surveyType,
-        taxonomy_channel: taxonomyChannel,
         service_origin_n1: serviceOriginN1,
         service_origin_n2: serviceOriginN2,
         pop_year: insightScope.popYear,
         pop_month: insightScope.popMonth,
         nps_group: LINKING_NPS_GROUP,
-        score_channel: taxonomyChannel === "Todos" ? insightScope.scoreChannel : taxonomyChannel,
+        score_channel: validChannel(surveyType, insightScope.scoreChannel),
         min_similarity: minSimilarity,
         max_days_apart: maxDaysApart,
         touchpoint_source: touchpointSource,
@@ -877,7 +887,7 @@ export function App() {
     return {
       service_origin: serviceOrigin,
       survey_type: surveyType,
-      taxonomy_channel: selectedLens,
+      score_channel: effectiveChannel,
       service_origin_n1: serviceOriginN1,
       service_origin_n2: serviceOriginN2,
       pop_year: popYear,
@@ -935,6 +945,9 @@ export function App() {
   function clearCompanyFeedback() {
     setError(null);
     setTableOffset(0);
+    setDeletionOffset(0);
+    setDeletionFeedback("");
+    setHistoryFilter("");
     setActiveUploadId(null);
     setLatestNpsUpload(null);
     setLatestHelixUpload(null);
@@ -952,30 +965,32 @@ export function App() {
     const cohortsView = mainArea === "insights" && insightTab === "summary" && summaryTab === "cohorts";
     const gapsView = commentsView && npsTab === "gaps";
     const analysisView = commentsView || linkingView || mainArea === "data";
-    const showLens = inInsights || classificationAdmin || publicationAdmin || mainArea === "data";
     const showPeriod = inInsights || adminNeedsPeriod;
-    const showChannel = analysisView && taxonomyChannel === "Todos";
-    const allChannels = Array.from(new Set(["Todos", taxonomyChannel, scoreChannel, ...Object.values(config?.service_origin_n1_map || {}).flat(), ...(config?.score_channels || [])]));
+    const showChannel = analysisView || classificationAdmin || publicationAdmin;
+    const showUploadChannel = mainArea === "ingest" && ingestTab === "new";
+    const showDeletionChannel = mainArea === "ingest" && ingestTab === "delete";
     const groupView = (analysisView && !linkingView && !gapsView && !classificationAdmin) || publicationAdmin;
     const years = config?.available_years || ["Todos"];
     const byYear = Object.fromEntries(Object.entries(config?.available_months_by_year || {}).map(([year, months])=>[year,filterOptions(months,formatMonthOptionLabel)]));
     const fields: FilterField[] = [{key:"surveyType",label:"Tipo de NPS",options:SURVEY_OPTIONS,clear:"canal",always:true,testId:"survey-type-select"}];
-    if (showLens) fields.push({key:"taxonomyChannel",label:"Canal de la taxonomía",options:filterOptions(allChannels),clear:"Todos",always:true,testId:"taxonomy-channel-select"});
+    if (showUploadChannel) fields.push({key:"ingestChannel",label:"Canal de ingesta NPS",options:UPLOAD_CHANNELS[surveyType],optionsBy:UPLOAD_CHANNELS,dependsOn:"surveyType",clear:"Web",always:true,testId:"ingest-channel-select"});
+    if (showDeletionChannel) fields.push({key:"deleteChannel",label:"Canal de las cargas",options:DELETION_CHANNELS[surveyType],optionsBy:DELETION_CHANNELS,dependsOn:"surveyType",clear:"Todos",always:true,testId:"deletion-channel-select"});
     if (showPeriod) fields.push(
       {key:"year",label:"Año",options:filterOptions(years),clear:years.includes("Todos")?"Todos":undefined,always:true,testId:"period-year-select"},
       {key:"month",label:"Mes",options:filterOptions(monthOptions,formatMonthOptionLabel),optionsBy:byYear,dependsOn:"year",clear:"Todos",fallback:"latest",always:true,testId:"period-month-select"}
     );
-    const values: FilterValues = {surveyType,taxonomyChannel,year:popYear,month:popMonth,channel:scoreChannel,group:npsGroup,method:touchpointSource,dimension:gapDimension,row:cohortRow,column:cohortCol};
-    if (showChannel) fields.push({key:"channel",label:"Canal",options:filterOptions(allChannels),clear:"Todos",always:true,testId:"score-channel-select"});
+    const values: FilterValues = {surveyType,ingestChannel:effectiveIngestChannel,deleteChannel:effectiveDeletionChannel,year:popYear,month:popMonth,channel:effectiveChannel,group:npsGroup,method:touchpointSource,dimension:gapDimension,row:cohortRow,column:cohortCol};
+    if (showChannel) fields.push({key:"channel",label:mainArea==="taxonomy"?"Canal de clasificación y vinculación":"Canal",options:ANALYSIS_CHANNELS[surveyType],optionsBy:ANALYSIS_CHANNELS,dependsOn:"surveyType",clear:"Todos",always:true,testId:"score-channel-select"});
     if (groupView) fields.push({key:"group",label:"Grupo Score",options:filterOptions(config?.nps_groups || ["Todos"]),clear:"Todos",always:true,testId:"score-group-select"});
     if (linkingView) fields.push({key:"method",label:"Método de agrupación",options:causalMethodOptions,always:true});
     if (gapsView) fields.push({key:"dimension",label:"Dimensión",options:filterOptions(dashboard?.controls.dimensions || [gapDimension]),always:true});
     if (cohortsView) fields.push({key:"row",label:"Filas",options:filterOptions(dashboard?.controls.cohort_rows || [cohortRow]),always:true},{key:"column",label:"Columnas",options:filterOptions(dashboard?.controls.cohort_columns || [cohortCol]),always:true});
     const initial = inInsights ? initialFilters : initialAdminFilters;
-    if (config && serviceOrigin && !initial.current) initial.current = {...values,surveyType:"canal",taxonomyChannel:"Todos"};
+    if (config && serviceOrigin && !initial.current) initial.current = {...values,surveyType:"canal",ingestChannel:"Web",deleteChannel:"Todos",channel:"Todos"};
     return <FilterPanel testId="analysis-filters" fields={fields} values={values} initial={initial.current || values} disabled={actionsDisabled || !serviceOrigin} commit={next=>{
       if (next.surveyType && next.surveyType !== surveyType) { clearCompanyFeedback(); setSurveyType(next.surveyType as SurveyType); }
-      if (showLens && next.taxonomyChannel && next.taxonomyChannel !== taxonomyChannel) { clearCompanyFeedback(); setTaxonomyChannel(next.taxonomyChannel); }
+      if (showUploadChannel && next.surveyType === "canal" && next.ingestChannel !== ingestChannel) { clearCompanyFeedback(); setIngestChannel(next.ingestChannel === "App" ? "App" : "Web"); }
+      if (showDeletionChannel && next.surveyType === "canal" && next.deleteChannel !== deleteChannel) { clearCompanyFeedback(); setDeleteChannel(validChannel("canal", next.deleteChannel)); }
       updateScope({ ...(showPeriod ? {popYear: next.year, popMonth: next.month} : {}),
         ...(showChannel ? {scoreChannel: next.channel} : {}),
         ...(groupView ? {npsGroup: next.group} : {}) });
@@ -1359,16 +1374,16 @@ export function App() {
           </article>
         </div>
 
-        {!record ? <NavigationTabs disabled={actionsDisabled} items={INGEST_TABS} onChange={setIngestTab} value={ingestTab}/> : null}
+        {!record ? <NavigationTabs disabled={actionsDisabled} items={INGEST_TABS} onChange={value=>{setIngestTab(value);setDeletionOffset(0);setDeletionFeedback("");setHistoryFilter("");}} value={ingestTab}/> : null}
 
         {activeTab === "new" ? (
           <section className="ingest-grid">
             <DatasetUploadCard
-              key={`nps:${serviceOrigin}:${surveyType}`}
+              key={`nps:${serviceOrigin}:${surveyType}:${effectiveIngestChannel}`}
               countryAttestation={serviceOrigin}
               ctaLabel="Importar / actualizar NPS"
               datasetStatus={npsDatasetStatus}
-              description={`Importa NPS ${surveyType === "canal" ? "de Canal" : "Térmico"} de ${serviceOrigin}. El país y el tipo declarado se validan antes de guardar. La carga es acumulativa.`}
+              description={`Importa NPS ${surveyType === "canal" ? "de Canal" : "Térmico"} de ${serviceOrigin} · ${UPLOAD_CHANNELS[surveyType].find(option=>option.value===effectiveIngestChannel)?.label || "Web"}. Se validan el país, el tipo y el canal antes de guardar. La carga es acumulativa.`}
               disabled={actionsDisabled && !isMutating}
               eyebrow="Carga NPS"
               feedback={latestNpsUpload}
@@ -1390,15 +1405,34 @@ export function App() {
               title="Dataset Helix"
               uploading={isMutating}
             />
-            <section className="panel">
-              <div className="panel-heading"><div><p className="eyebrow">Zona de borrado</p><h2>Datos de la compañía</h2></div></div>
-              <p className="panel-copy">Elimina todo el histórico NPS (Canal y Térmico), sus taxonomías e incidencias de la compañía, independientemente del filtro activo.</p>
-              <button className="button secondary button danger" disabled={actionsDisabled} onClick={() => void handleDeleteOwnerData()} type="button">
-                Borrar completamente {serviceOrigin}
-              </button>
-            </section>
           </section>
         ) : null}
+
+        {activeTab === "delete" ? (
+          <div className="settings-section-stack">
+            <section className="panel stack-panel">
+              <div className="panel-heading"><div><p className="eyebrow">Mantenimiento selectivo</p><h2>Borrado de cargas NPS</h2></div></div>
+              <p><strong>{serviceOrigin} · {surveyType === "canal" ? "Canal" : "Térmico"} · {DELETION_CHANNELS[surveyType].find(item=>item.value===effectiveDeletionChannel)?.label}</strong></p>
+              <p className="panel-copy">Elimina una ingesta concreta o todas las del ámbito, incluidas las páginas no visibles. La búsqueda de texto solo filtra la página. Las respuestas presentes en otras cargas se conservan; no se borran las incidencias Helix ni las clasificaciones LLM reutilizables.</p>
+              {deletionInventory?.unscoped_uploads ? <p className="muted">{deletionInventory.unscoped_uploads} cargas históricas mixtas o sin canal acreditado: solo disponibles desde Todos.</p> : null}
+              {deletionError ? <p role="alert">{deletionError instanceof Error ? deletionError.message : "No se ha podido consultar el histórico."}</p> : null}
+              {deletionFeedback ? <p role="status">{deletionFeedback}</p> : null}
+              <div className="inline-actions">
+                <button className="button secondary danger" disabled={actionsDisabled || deletionLoading || deletionValidating || !!deletionError || !deletionInventory || (!deletionInventory.total_uploads && !(effectiveDeletionChannel === "Todos" && deletionInventory.total_records))} onClick={()=>void handleDeleteNpsUpload()} type="button">Borrar todas las cargas del ámbito</button>
+              </div>
+            </section>
+            {deletionLoading ? <p role="status">Consultando cargas…</p> : deletionInventory && !deletionError ? <>
+              <UploadsTable activeUploadId={null} filter={historyFilter} filterPlaceholder="Filtrar esta página" onFilterChange={setHistoryFilter} disabled={actionsDisabled || deletionValidating} onDeleteUpload={upload=>void handleDeleteNpsUpload(upload)} uploads={deletionInventory.uploads} />
+              <div className="inline-actions">
+                <button className="button secondary" type="button" disabled={actionsDisabled || deletionValidating || deletionOffset===0} onClick={()=>setDeletionOffset(Math.max(0,deletionOffset-deletionInventory.limit))}>Anterior</button>
+                <span>{deletionInventory.total_uploads ? `${deletionOffset+1}–${Math.min(deletionOffset+deletionInventory.limit,deletionInventory.total_uploads)} de ${deletionInventory.total_uploads}` : "Sin cargas"}</span>
+                <button className="button secondary" type="button" disabled={actionsDisabled || deletionValidating || deletionOffset+deletionInventory.limit>=deletionInventory.total_uploads} onClick={()=>setDeletionOffset(deletionOffset+deletionInventory.limit)}>Siguiente</button>
+              </div>
+            </> : null}
+          </div>
+        ) : null}
+
+        {record && deletionFeedback ? <section className="panel" role="status">{deletionFeedback}</section> : null}
 
         {activeTab === "history" ? (
           <div className="settings-section-stack">
@@ -1410,6 +1444,7 @@ export function App() {
                 setActiveUploadId(uploadId);
                 setLogRecord("traceability");
               }}
+              disabled={actionsDisabled}
               onDeleteUpload={(upload) => void handleDeleteNpsUpload(upload)}
               uploads={uploads}
             />
@@ -1434,7 +1469,8 @@ export function App() {
                 filter={historyFilter}
                 onFilterChange={setHistoryFilter}
                 onSelectUpload={setActiveUploadId}
-                onDeleteUpload={(upload) => void handleDeleteNpsUpload(upload)}
+                disabled={actionsDisabled}
+              onDeleteUpload={(upload) => void handleDeleteNpsUpload(upload)}
                 uploads={uploads}
               />
             </section>
@@ -1690,10 +1726,10 @@ export function App() {
             </>
           ) : null}
 
-          {config?.unassigned_nps_rows ? <section className="panel" role="status">{formatNumber(config.unassigned_nps_rows)} respuestas históricas sin tipo asignado. No participan en Canal ni Térmico; ejecuta la migración indicada en la documentación.</section> : null}
+          {config?.unassigned_nps_rows ? <section className="panel" role="status">{formatNumber(config.unassigned_nps_rows)} respuestas históricas sin tipo asignado. No participan en Canal ni Térmico; requieren una asignación explícita de su tipo.</section> : null}
           {mainArea === "insights" && config && !dashboardLoading && !dashboardValidating ? renderInsightsArea() : null}
           {canAdmin && mainArea === "taxonomy" && config ? <TaxonomyStudio key={JSON.stringify(taxonomyContext)} context={taxonomyContext} classificationContext={classificationContext} onChange={refreshTaxonomy} disabled={actionsDisabled} /> : null}
-          {!mobile && canAdmin && mainArea === "ingest" && config ? <TaxonomyIngestNotice context={taxonomyContext} revision={latestNpsUpload?.upload_id || ""} onOpen={() => setMainArea("taxonomy")} /> : null}
+          {!mobile && canAdmin && mainArea === "ingest" && ingestTab === "new" && config ? <TaxonomyIngestNotice context={taxonomyContext} revision={latestNpsUpload?.upload_id || ""} onOpen={() => setMainArea("taxonomy")} /> : null}
           {!mobile && canAdmin && mainArea === "ingest" && config ? renderIngestArea() : null}
           {canAdmin && mainArea === "data" && config ? renderDataArea() : null}
 
