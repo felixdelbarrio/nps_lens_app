@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -181,3 +183,38 @@ def eligible_helix(
     eligible.attrs["window_total"] = len(window)
     eligible.attrs["without_temporal_pair"] = int(envelope.sum() - period.sum())
     return incidents, eligible
+
+
+def calendar_months(dates: pd.Series[Any]) -> pd.Series[Any]:
+    """Use the same UTC calendar date convention as the analytical horizon."""
+    return pd.to_datetime(dates, errors="coerce", utc=True).dt.strftime("%Y-%m").fillna("")
+
+
+def classification_month(value: str) -> str:
+    if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", value) or value.startswith("0000"):
+        raise ValueError("El mes de clasificación debe ser AAAA-MM.")
+    return value
+
+
+def classification_month_horizon(value: str) -> AnalysisHorizon:
+    start = date.fromisoformat(f"{classification_month(value)}-01")
+    end = start.replace(day=monthrange(start.year, start.month)[1])
+    return AnalysisHorizon(start, end, 0, None, None)
+
+
+def monthly_coverage(
+    months: pd.Series[Any], processed: pd.Series[Any]
+) -> dict[str, dict[str, int]]:
+    counts = (
+        pd.DataFrame({"month": months, "processed": processed.astype(int)})
+        .groupby("month")["processed"]
+        .agg(["size", "sum"])
+    )
+    return {
+        str(month): {
+            "total": int(row["size"]),
+            "received": int(row["sum"]),
+            "pending": int(row["size"] - row["sum"]),
+        }
+        for month, row in counts.iterrows()
+    }

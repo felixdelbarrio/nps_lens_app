@@ -7,6 +7,7 @@ import { taxonomyRequest, taxonomyUrl, type TaxonomyContext, type TaxonomyDiscov
 import { TAXONOMY_NAMES as NAMES } from "../utils/taxonomy";
 import { ManualTaxonomyEditor } from "./ManualTaxonomyEditor";
 import { NavigationTabs } from "./NavigationTabs";
+import { TaxonomyCoverage } from "./TaxonomyCoverage";
 import { HelixClassifier } from "./HelixClassifier";
 import { TaxonomyProject } from "./TaxonomyProject";
 import { TaxonomyDownload } from "./TaxonomyDownload";
@@ -29,7 +30,7 @@ export function TaxonomyStudio({ context, classificationContext = context, onCha
     await mutate();
     await revalidate(key => {
       const url = Array.isArray(key) ? key[0] : key;
-      return typeof url === "string" && /^\/api\/taxonomy\/(manual|comments\/engine|helix(?:\/engine)?|discovery\/progress|explore|compare)(\?|$)/.test(url);
+      return typeof url === "string" && /^\/api\/taxonomy\/(manual|comments\/engine|helix(?:\/engine)?|discovery\/progress|coverage|explore|compare)(\?|$)/.test(url);
     });
     await onChange();
   }
@@ -49,8 +50,8 @@ export function TaxonomyStudio({ context, classificationContext = context, onCha
   return <section className="panel taxonomy-studio">
     <div className="panel-heading"><div><p className="eyebrow">Análisis local · mismo corpus</p><h2>Taxonomy Studio</h2><p>{formatVolume(data.detection.rows)} respuestas</p></div></div>
       <section className="taxonomy-lens"><p className="eyebrow">Marco de clasificación</p><p>Se aplica a Insights, comentarios, incidencias y presentaciones. La taxonomía es común a todos los canales, años y meses del país y tipo de NPS. El filtro de canal limita la clasificación de comentarios y la evaluación de vínculos; no cambia el catálogo ni duplica las categorías Helix.</p><label>Marco de clasificación<select value={hasFramework ? activeMode : ""} disabled={locked || !available.length} onChange={e => void action(() => taxonomyRequest("/settings",context,jsonRequest("PUT",{active:e.target.value})))}><option value="" disabled>No hay una taxonomía seleccionada</option>{available.map(item => <option key={item.mode} value={item.mode}>{NAMES[item.mode]}</option>)}</select></label></section>
-    <NavigationTabs items={[{id:"static",label:"Análisis estático"},{id:"llm",label:"Análisis con LLM"}]} value={tab} onChange={setTab} />
-    {tab === "static" ? <div className="settings-section-stack">
+    <NavigationTabs items={[{id:"static",label:"Análisis estático"},{id:"llm",label:"Análisis con LLM"},{id:"coverage",label:"Cobertura LLM"}]} value={tab} onChange={setTab} />
+    {tab === "coverage" ? (data.discovery_local_available && discovery && !data.restored && hasFramework ? <TaxonomyCoverage key={`${exchangeKey}:${data.active_fingerprint}`} context={context} classificationContext={classificationContext} fingerprint={data.active_fingerprint} helixUrl={discovery.helix_classifier_url} disabled={locked} onChange={refresh} /> : <p>Selecciona una taxonomía disponible en el dataset local para consultar la cobertura.</p>) : tab === "static" ? <div className="settings-section-stack">
       {data.taxonomies.filter(item => item.mode !== "DISCOVERED").map(item => <article className="settings-subsection" key={item.mode}>
         <h3>{NAMES[item.mode]}</h3>
         {item.available && item.selectable !== false ? <><p>{item.levers} Palancas · {item.sublevers} Subpalancas · {formatPercentage(item.coverage || 0)} cobertura</p><TaxonomyExplorer key={`${item.mode}-${item.created_at || ""}`} context={context} mode={item.mode} /></> : <p>{item.stale ? "Los datos han cambiado; revisa esta taxonomía." : "Aún no disponible."}</p>}

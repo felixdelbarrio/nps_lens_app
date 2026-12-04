@@ -226,13 +226,40 @@ criteria debe contener exactamente todos los IDs de taxonomy.json, una vez cada 
 No devuelvas categorías, clasificaciones, puntuaciones ni archivos adicionales.
 """
 
-PROJECT_INSTRUCTIONS = {
+SEMANTIC_PROJECT_INSTRUCTIONS = {
     "semantic": SEMANTIC_INSTRUCTIONS + SAFE_IO + SEMANTIC_CRITERIA,
     "normalizer": NORMALIZER_INSTRUCTIONS + SAFE_IO + SEMANTIC_CRITERIA,
     "designer": DESIGNER_INSTRUCTIONS + SAFE_IO + SEMANTIC_CRITERIA,
     "classifier": CLASSIFIER_INSTRUCTIONS + SAFE_IO + SEMANTIC_CRITERIA,
     "helix": (HELIX_INSTRUCTIONS + SAFE_IO + SEMANTIC_CRITERIA + LINK_EVIDENCE),
 }
+
+
+# Transport-only clarification: preserve the existing semantic contract, including
+# fingerprints of already accepted classifications and outstanding jobs.
+PROJECT_INSTRUCTIONS = dict(SEMANTIC_PROJECT_INSTRUCTIONS)
+PROJECT_INSTRUCTIONS["classifier"] = PROJECT_INSTRUCTIONS["classifier"].replace(
+    "Procesa todos los lotes completos posibles; ante un límite real devuelve solo los\n"
+    "terminados e indica fuera del ZIP cuántos faltan. Procesa únicamente este ZIP.",
+    "Cada ZIP es autónomo: procesa solo sus lotes, en cualquier orden de llegada, sin\n"
+    "esperar otros ZIP ni usar respuestas previas. Ante límite real devuelve lotes completos\n"
+    "e indica fuera del ZIP los pendientes. Copia manifest.json sin modificarlo.",
+)
+PROJECT_INSTRUCTIONS["helix"] = (
+    PROJECT_INSTRUCTIONS["helix"]
+    .replace(
+        "Lee manifest.json, taxonomies.json e incidents/*.json.\n"
+        "Valida taxonomies.json contra manifest.taxonomies_sha256.",
+        "Cada ZIP autónomo: procesa solo sus lotes, en cualquier orden. Lee manifest.json,\n"
+        "taxonomies.json e incidents/*.json; valida taxonomies_sha256.",
+    )
+    .replace(
+        "Entrega lotes completos, conserva índice/total y el sufijo _clasificadas.zip.\n"
+        "Valida campos, catálogo, citas, links, conteos, IDs y orden.",
+        "Conserva manifiesto exacto e índice/total (_clasificadas.zip). Solo lotes completos.\n"
+        "Si category_only=true: links=[]. Valida campos, catálogo, citas, IDs y orden.",
+    )
+)
 
 
 if oversized := {
@@ -246,7 +273,7 @@ if oversized := {
 def instructions_version(role: str) -> str:
     return hashlib.sha256(
         json.dumps(
-            [role, PROJECT_INSTRUCTIONS[role], MAX_LEVERS, MAX_SUBLEVERS],
+            [role, SEMANTIC_PROJECT_INSTRUCTIONS[role], MAX_LEVERS, MAX_SUBLEVERS],
             ensure_ascii=False,
             sort_keys=True,
         ).encode()

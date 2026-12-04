@@ -34,9 +34,17 @@ from nps_lens.domain.models import UploadContext
 from nps_lens.domain.record_identity import analytical_response_ids
 from nps_lens.domain.survey_scope import canonical_channels, filter_channels
 from nps_lens.ingest.helix_dates import incident_creation_dates
-from nps_lens.ingest.helix_incidents import deduplicate_helix_incidents
+from nps_lens.ingest.helix_incidents import deduplicate_helix_incidents, incident_number_series
 from nps_lens.repositories.analysis_revision import ensure_analysis_revisions
-from nps_lens.services.analysis_horizon import analysis_horizon, eligible_helix
+from nps_lens.services.analysis_horizon import (
+    AnalysisHorizon,
+    analysis_horizon,
+    calendar_months,
+    classification_month,
+    classification_month_horizon,
+    eligible_helix,
+    monthly_coverage,
+)
 from nps_lens.services.classification_protocol import (
     HELIX_SCHEMA,
     CompactClassification,
@@ -577,6 +585,68 @@ class HelixExchange:
             "link_frame": frame.loc[relevant],
         }
 
+    def classification_inputs(
+        self, context: UploadContext, incidents: pd.DataFrame, mode: str, month: str | None = None
+    ) -> dict[str, Any]:
+        """Classification inventory, independent of eligible linking pairs or channel."""
+        if self.taxonomy.state(context).get("restored"):
+            raise ValueError("Vuelve al dataset local para usar el intercambio Helix.")
+        catalog = self.taxonomy.catalog(context, mode)
+        fingerprint = taxonomy_fingerprint(catalog)
+        scope = self.category_scope(mode, fingerprint)
+        frame = deduplicate_helix_incidents(incidents)
+        ids = incident_number_series(frame)
+        unidentified = int(ids.eq("").sum())
+        frame = frame.loc[ids.ne("")].copy()
+        frame["Incident Number"] = ids.loc[ids.ne("")]
+        if month is not None:
+            frame = frame.loc[
+                calendar_months(incident_creation_dates(frame)).eq(classification_month(month))
+            ]
+        rows = [
+            {
+                "id": str(key),
+                "description": text,
+                "date": stamp.isoformat() if pd.notna(stamp) else "",
+            }
+            for key, text, stamp in zip(
+                frame["Incident Number"],
+                build_incident_text(frame),
+                incident_creation_dates(frame),
+                strict=True,
+            )
+        ]
+        return {
+            "category_only": True,
+            "scope": {"classification_month": month},
+            "analysis_horizon": (
+                classification_month_horizon(month)
+                if month is not None
+                else AnalysisHorizon(None, None, 0, None, None)
+            ).payload(),
+            "incident_frame": frame,
+            "frame": pd.DataFrame(),
+            "incidents": rows,
+            "comments": [],
+            "modes": [mode],
+            "taxonomies": {mode: catalog},
+            "classification_scopes": {mode: scope},
+            "scopes": {mode: digest(["classification-only", scope])},
+            "legacy_compatible": False,
+            "unidentified": unidentified,
+        }
+
+    def monthly_coverage(
+        self, context: UploadContext, inputs: dict[str, Any]
+    ) -> dict[str, dict[str, int]]:
+        mode = inputs["modes"][0]
+        categories = self.classifications(context, inputs)[mode]
+        frame = inputs["incident_frame"]
+        return monthly_coverage(
+            calendar_months(incident_creation_dates(frame)),
+            frame["Incident Number"].isin(categories),
+        )
+
     def classifications(
         self, context: UploadContext, inputs: dict[str, Any]
     ) -> dict[str, dict[str, Any]]:
@@ -823,8 +893,8 @@ class HelixExchange:
         for mode in inputs["modes"]:
             self.taxonomy.guard_export(context, mode)
         categories = self.classifications(context, inputs)
-        known = self.current(context, inputs, categories=categories)
-        category_only = bool(inputs.get("comment_pending"))
+        category_only = bool(inputs.get("category_only") or inputs.get("comment_pending"))
+        known = self.current(context, inputs, categories=categories) if not category_only else {}
         pending = []
         for row in inputs["incidents"]:
             modes = [
@@ -868,10 +938,14 @@ class HelixExchange:
                     lambda key: categories[mode].get(str(key), {}).get("sublever", "")
                 ),
             )
-        retrieved = retrieve_incident_candidates(
-            inputs.get("link_frame", inputs["frame"]),
-            pending_frame,
-            max_days_apart=inputs["analysis_horizon"]["max_days_apart"],
+        retrieved = (
+            pd.DataFrame()
+            if category_only
+            else retrieve_incident_candidates(
+                inputs.get("link_frame", inputs["frame"]),
+                pending_frame,
+                max_days_apart=inputs["analysis_horizon"]["max_days_apart"],
+            )
         )
         for link in retrieved.itertuples(index=False):
             row = comments[link.nps_id]
@@ -904,14 +978,14 @@ class HelixExchange:
                     ],
                 }
         diagnostic = {
-            "classification_signature": inputs["frame"].attrs["classification_signature"],
+            "classification_signature": inputs["frame"].attrs.get("classification_signature", ""),
             **evaluation_diagnostic(
                 eligible=int(retrieved.attrs.get("eligible_incidents", len(pending))),
                 candidate_count=sum(len(row["candidates"]) for row in pending),
                 with_candidates=sum(bool(row["candidates"]) for row in pending),
                 reason=(
                     "classification_pending"
-                    if inputs["frame"].attrs.get("classification_pending")
+                    if category_only or inputs["frame"].attrs.get("classification_pending")
                     else "evaluation_pending" if candidates else "no_candidates"
                 ),
             ),
@@ -923,6 +997,7 @@ class HelixExchange:
             "schema_version": HELIX_SCHEMA,
             "instructions_version": HELIX_INSTRUCTIONS_VERSION,
             "reevaluate": reevaluate,
+            "category_only": category_only,
             "taxonomies_sha256": digest(catalogs),
             "taxonomy_fingerprint": taxonomy_fingerprint(inputs["taxonomies"][mode]),
             "taxonomy_mode": mode,
@@ -1036,6 +1111,7 @@ class HelixExchange:
             "comment_total": job.get("comment_total"),
             "comment_pending": job.get("comment_pending", 0),
             "effective_scopes": job.get("effective_scopes", {}),
+            "legacy_compatible": not job.get("category_only", False),
         }
         validated: dict[tuple[str, str], dict[str, Any]] = {}
         if not files:
@@ -1065,6 +1141,8 @@ class HelixExchange:
                 expanded = row.expand(catalogs[mode])
                 primary = expanded["primary_classification"]
                 supplied = {candidate["id"] for candidate in original["candidates"]}
+                if job.get("category_only", False) and row.links:
+                    raise ValueError("El ZIP de solo clasificación no admite vínculos.")
                 if len({link.nps_id for link in row.links}) != len(row.links):
                     raise ValueError("Vínculos NPS duplicados.")
                 for link in row.links:
@@ -1099,35 +1177,45 @@ class HelixExchange:
                     },
                     "links": [link.model_dump() for link in row.links],
                 }
-        categories = self.classifications(context, frozen_inputs)
-        existing = self.current(context, frozen_inputs, categories=categories)
-        decisions: dict[tuple[str, str], tuple[Any, ...]] = {}
-        for mode in frozen_inputs["modes"]:
-            candidates = {
-                **categories[mode],
-                **{key: value for (lens, key), value in validated.items() if lens == mode},
-            }
-            for key, value in candidates.items():
-                incident = source[key]
-                identity = (mode, incident["description"])
-                decision = (
-                    value["lever"],
-                    value["sublever"],
-                    tuple(
-                        sorted(
-                            (pair["lever"], pair["sublever"])
-                            for pair in value["secondary_classifications"]
-                        )
-                    ),
-                )
-                if identity in decisions and decisions[identity] != decision:
-                    raise ValueError(
-                        "Narrativas idénticas tienen categorías diferentes entre lotes. Revisa el criterio; no se importó nada."
-                    )
-                decisions[identity] = decision
         accepted = category_saved = stale = unchanged = 0
-        processed = set(job.get("processed", []))
         with self.repository._connect() as db:
+            # Concurrent imports must merge against the latest committed categories,
+            # link decisions and set of already processed incident IDs.
+            db.execute("BEGIN IMMEDIATE")
+            live_job = db.execute(
+                "SELECT payload FROM helix_exchange WHERE id=? AND context=?",
+                (manifest["job_id"], context_key(context)),
+            ).fetchone()
+            if live_job is None:
+                raise ValueError("El intercambio Helix ya no está disponible.")
+            job = strict_json(live_job[0].encode())
+            processed = set(job.get("processed", []))
+            categories = self.classifications(context, frozen_inputs)
+            existing = self.current(context, frozen_inputs, categories=categories)
+            decisions: dict[tuple[str, str], tuple[Any, ...]] = {}
+            for mode in frozen_inputs["modes"]:
+                candidates = {
+                    **categories[mode],
+                    **{key: value for (lens, key), value in validated.items() if lens == mode},
+                }
+                for key, value in candidates.items():
+                    incident = source[key]
+                    identity = (mode, incident["description"])
+                    decision = (
+                        value["lever"],
+                        value["sublever"],
+                        tuple(
+                            sorted(
+                                (pair["lever"], pair["sublever"])
+                                for pair in value["secondary_classifications"]
+                            )
+                        ),
+                    )
+                    if identity in decisions and decisions[identity] != decision:
+                        raise ValueError(
+                            "Narrativas idénticas tienen categorías diferentes entre lotes. Revisa el criterio; no se importó nada."
+                        )
+                    decisions[identity] = decision
             for (mode, key), value in validated.items():
                 live = current_source.get(key)
                 original = source[key]
