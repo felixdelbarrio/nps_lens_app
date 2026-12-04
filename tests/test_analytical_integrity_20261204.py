@@ -111,3 +111,70 @@ def test_common_link_gate_inclusive_day_creation_threshold_and_unique_pairs(engi
     assert accepted_evidence_pairs(
         links, comments=comments, incidents=incidents, min_similarity=0.15, max_days_apart=0
     ).incident_id.tolist() == ["same"]
+
+
+def test_exact_cosine_roundoff_and_ambiguous_evidence_identity():
+    comments = pd.DataFrame(
+        {"ID": ["a", "ambiguous", "ambiguous"], "Fecha": ["2026-08-31"] * 3}
+    )
+    incidents = pd.DataFrame(
+        {
+            "Incident Number": ["exact", "invalid", "duplicate", "duplicate"],
+            "Submit Date": ["2026-08-31 23:00", "2026-08-01", "2026-08-01", "2026-08-02"],
+        }
+    )
+    links = pd.DataFrame(
+        {
+            "nps_id": ["a", "a", "a", "ambiguous"],
+            "incident_id": ["exact", "invalid", "duplicate", "exact"],
+            "text_similarity": [1.0000001192092896, 1.01, 1.0, 1.0],
+        }
+    )
+    links.attrs.update(candidate_count=4, evaluation_state="MATCHED")
+    result = accepted_evidence_pairs(
+        links, comments=comments, incidents=incidents, min_similarity=1, max_days_apart=90
+    )
+    assert result.incident_id.tolist() == ["exact"]
+    assert result.text_similarity.tolist() == [1.0]
+    rejected = accepted_evidence_pairs(
+        links.iloc[1:], comments=comments, incidents=incidents, min_similarity=1, max_days_apart=90
+    )
+    assert rejected.empty
+    assert rejected.attrs["evaluation_state"] == "EVALUATED_NO_MATCH"
+
+
+def test_llm_final_similarity_uses_same_active_corpus_as_rules():
+    from nps_lens.analytics.nps_helix_link import (
+        link_incidents_to_nps_topics,
+        rescore_evidence_pairs,
+        retrieve_incident_candidates,
+    )
+
+    comments = pd.DataFrame(
+        {
+            "ID": ["a", "b"],
+            "Fecha": ["2026-08-31", "2026-08-31 10:45"],
+            "NPS": [0, 1],
+            "Comment": ["Transferencia retenida sin comprobante", "Firma bloqueada"],
+            "Palanca": ["Pagos", "Acceso"],
+            "Subpalanca": ["Transferencia", "Firma"],
+        }
+    )
+    incidents = pd.DataFrame(
+        {
+            "Incident Number": ["i", "j"],
+            "Submit Date": ["2026-08-30", "2026-08-30"],
+            "summary": ["Transferencia retenida comprobante pendiente", "Comprobante impreso"],
+        }
+    )
+    cached = retrieve_incident_candidates(comments, incidents.iloc[:1])
+    cached = cached.loc[cached.nps_id.eq("a")].copy()
+    cached["semantic_confidence"] = 0.9
+    score_at_export = cached.text_similarity.iloc[0]
+    _, rules = link_incidents_to_nps_topics(comments, incidents, min_similarity=0)
+    expected = rules.loc[rules.incident_id.eq("i") & rules.nps_id.eq("a"), "text_similarity"]
+    rescored = rescore_evidence_pairs(cached, comments, incidents)
+    assert rescored.text_similarity.iloc[0] == pytest.approx(expected.iloc[0], abs=1e-7)
+    assert abs(rescored.text_similarity.iloc[0] - score_at_export) > 1e-5
+    assert cached.text_similarity.iloc[0] == score_at_export
+    assert rescored.semantic_confidence.iloc[0] == 0.9

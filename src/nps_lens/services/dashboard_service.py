@@ -56,6 +56,7 @@ from nps_lens.analytics.nps_helix_link import (
     link_incidents_to_nps_topics,
     missing_link_classification,
     nps_matchable_mask,
+    rescore_evidence_pairs,
     weekly_aggregates,
 )
 from nps_lens.analytics.signal_quality import actionable_rows, signal_quality
@@ -1237,6 +1238,7 @@ class DashboardService:
                 "insight_bullets": topics_bullets,
             },
             "cohorts": {
+                "analysis_channel": resolved_channel,
                 "row_dimension": cohort_row,
                 "column_dimension": cohort_col,
                 "figure": self._serialize_figure(
@@ -3170,7 +3172,9 @@ class DashboardService:
                 max_days_apart=max_days_apart,
             )
         else:
-            links_df = imported_links
+            links_df = rescore_evidence_pairs(
+                imported_links, focus_df, helix_df, max_days_apart=max_days_apart
+            )
         links_df = accepted_evidence_pairs(
             links_df,
             comments=focus_df,

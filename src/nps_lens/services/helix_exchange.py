@@ -1220,13 +1220,16 @@ class HelixExchange:
             raise ValueError(
                 "Importa la respuesta Helix completa para la lente activa antes de usar vinculación semántica LLM."
             )
-        nps_topics = dict(zip(analytical_response_ids(focus), build_nps_topic(focus), strict=False))
+        response_ids = analytical_response_ids(focus)
+        nps_topics = dict(zip(response_ids, build_nps_topic(focus), strict=False))
         nps_dates = dict(
             zip(
-                analytical_response_ids(focus),
+                response_ids,
                 pd.to_datetime(
                     focus.get("Fecha", pd.Series(index=focus.index, dtype="datetime64[ns]")),
                     errors="coerce",
+                    format="mixed",
+                    utc=True,
                 ),
                 strict=False,
             )
@@ -1238,6 +1241,24 @@ class HelixExchange:
                 strict=False,
             )
         )
+        # Evaluate the bounded candidate set once, not once per candidate and again
+        # per accepted link. The common policy remains the only temporal predicate.
+        candidate_pairs = pd.DataFrame.from_records(
+            (
+                (key, comment)
+                for key in incident_ids
+                for comment in current[key]["candidates"]
+                if comment in nps_topics
+            ),
+            columns=["incident_id", "nps_id"],
+        )
+        temporal = temporal_mask(
+            candidate_pairs["nps_id"].map(nps_dates),
+            candidate_pairs["incident_id"].map(incident_dates),
+            max_days_apart,
+        )
+        candidate_pairs = candidate_pairs.loc[temporal]
+        eligible_pairs = set(candidate_pairs.itertuples(index=False, name=None))
         rows = [
             {
                 "nps_id": link["nps_id"],
@@ -1261,10 +1282,7 @@ class HelixExchange:
             for key, row in current.items()
             if key in incident_ids
             for link in row["links"]
-            if link["nps_id"] in nps_topics
-            and temporal_mask(
-                nps_dates.get(link["nps_id"]), incident_dates.get(key), max_days_apart
-            )
+            if (key, link["nps_id"]) in eligible_pairs
         ]
         result = pd.DataFrame(
             rows,
@@ -1286,23 +1304,14 @@ class HelixExchange:
             ],
         )
 
-        candidates = {
-            key: [
-                comment
-                for comment in current[key]["candidates"]
-                if comment in nps_topics
-                and temporal_mask(nps_dates.get(comment), incident_dates.get(key), max_days_apart)
-            ]
-            for key in incident_ids
-        }
         result.attrs = cast(
             Any,
             {
                 **result.attrs,
                 **evaluation_diagnostic(
                     eligible=len(incident_ids),
-                    candidate_count=sum(map(len, candidates.values())),
-                    with_candidates=sum(bool(values) for values in candidates.values()),
+                    candidate_count=len(eligible_pairs),
+                    with_candidates=int(candidate_pairs["incident_id"].nunique()),
                     matches=len(result),
                     reason=(
                         "classification_pending"

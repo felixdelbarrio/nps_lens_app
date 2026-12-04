@@ -150,13 +150,14 @@ export type DashboardPayload = {
     period_aggregates?: PeriodAggregate[];
   };
   cohorts: {
+    analysis_channel?: string;
     row_dimension?: string;
     column_dimension?: string;
     figure?: PlotlyFigureSpec | null;
   };
   gaps: {
     dimension?: string;
-    base_nps?: number;
+    base_nps?: number | null;
     comparison_basis?: string;
     min_n?: number;
     base_label?: string;

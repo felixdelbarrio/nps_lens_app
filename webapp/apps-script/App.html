@@ -303,7 +303,7 @@
     }
     if (view === 'daily') return tabs+`<section class="panel stack-panel">${heading('','NPS acumulado del mes','Cada día incorpora las respuestas desde el inicio del mes.')}${figure(overview.daily_kpis_figure,'daily-kpis')}${figure(overview.daily_mix_figure,'daily-mix')}${noteList(overview.daily_explanation_bullets)}</section>`;
     if (view === 'volume-mix') return tabs+`<section class="panel">${figure(overview.daily_volume_mix_figure,'volume-chart')}</section>`;
-    const cohorts=dashboard.cohorts||{}; return tabs+`<section class="panel stack-panel">${heading('Cohortes','Bolsas de fricción','',`<div class="inline-actions">${readonlyField('Canal',state.scoreChannel)}${readonlyField('Filas',cohorts.row_dimension)}${readonlyField('Columnas',cohorts.column_dimension)}</div>`)}${figure(cohorts.figure,'cohort-chart')}</section>`;
+    const cohorts=dashboard.cohorts||{}; return tabs+`<section class="panel stack-panel">${heading('Cohortes','Bolsas de fricción','',`<div class="inline-actions">${readonlyField('Canal',channelLabel(cohorts.analysis_channel||publication.scope?.analysis_channel||'Web'))}${readonlyField('Filas',cohorts.row_dimension)}${readonlyField('Columnas',cohorts.column_dimension)}</div>`)}${figure(cohorts.figure,'cohort-chart')}</section>`;
   }
   function npsAnalysis(view) {
     const tabs=contentTabs(npsViews);

@@ -968,7 +968,7 @@ export function App() {
     const gapsView = commentsView && npsTab === "gaps";
     const analysisView = commentsView || linkingView || mainArea === "data";
     const showPeriod = inInsights || adminNeedsPeriod;
-    const showChannel = analysisView || classificationAdmin || publicationAdmin;
+    const showChannel = inInsights || analysisView || classificationAdmin || publicationAdmin;
     const showUploadChannel = mainArea === "ingest" && ingestTab === "new";
     const showDeletionChannel = mainArea === "ingest" && ingestTab === "delete";
     const groupView = (analysisView && !linkingView && !gapsView && !classificationAdmin) || publicationAdmin;

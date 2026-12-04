@@ -17,6 +17,7 @@ from nps_lens.analytics.linking_policy import (
     LINK_MIN_SIMILARITY,
     LINK_TOP_K_PER_INCIDENT,
     evaluation_diagnostic,
+    normalize_text_similarity,
     temporal_mask,
     temporal_scope_mask,
 )
@@ -283,44 +284,16 @@ def _safe_id(series: pd.Series) -> pd.Series:
     return series.astype(str).fillna("").replace({"nan": ""})
 
 
-def retrieve_incident_candidates(
-    nps_detractors: pd.DataFrame,
-    helix_incidents: pd.DataFrame,
-    max_features: int = LINK_MAX_FEATURES,
-    top_k_per_incident: int = LINK_TOP_K_PER_INCIDENT,
-    evidence_chunk_size: int = LINK_EVIDENCE_CHUNK_SIZE,
-    max_days_apart: int = LINK_MAX_DAYS_APART,
-    acceptance: Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray] | None = None,
-) -> pd.DataFrame:
-    """Shared batched retrieval; acceptance is optional and runs after candidate ordering."""
-
-    empty = pd.DataFrame(columns=EvidenceLink.__dataclass_fields__)
-    empty.attrs.update(
-        evaluation_diagnostic(
-            eligible=len(helix_incidents),
-            reason=(
-                "classification_pending"
-                if nps_detractors.attrs.get("classification_pending")
-                else "no_candidates"
-            ),
-        )
-    )
-    empty.attrs["classification_signature"] = nps_detractors.attrs.get(
-        "classification_signature", ""
-    )
-    if nps_detractors.attrs.get("classification_pending"):
-        return empty
-    if nps_detractors.empty or helix_incidents.empty:
-        return empty
-
+def _link_corpus(
+    nps_detractors: pd.DataFrame, helix_incidents: pd.DataFrame, max_days_apart: int
+) -> tuple[pd.DataFrame, pd.DataFrame, list[str], pd.Series, int]:
+    """Prepare the same eligible population and narratives for both engines."""
     nps_text = build_nps_text(nps_detractors)
     matchable = nps_matchable_mask(nps_detractors)
     nps = nps_detractors.loc[matchable].copy()
     nps_text = nps_text.loc[matchable].map(preprocess_text)
     helix = filter_linkable_incidents(helix_incidents)
-    empty.attrs.update(evaluation_diagnostic(eligible=len(helix)))
-    if helix.empty or nps.empty:
-        return empty
+    eligible = len(helix)
 
     nps["nps_id"] = analytical_response_ids(nps)
     helix["incident_id"] = _safe_id(
@@ -329,17 +302,21 @@ def retrieve_incident_candidates(
             helix.get("ID de la Incidencia", pd.Series(helix.index, index=helix.index)),
         )
     )
-    nps["nps_date"] = pd.to_datetime(
-        nps.get("Fecha", pd.Series([pd.NaT] * len(nps), index=nps.index)),
-        errors="coerce",
-    ).dt.normalize()
+    nps["nps_date"] = (
+        pd.to_datetime(
+            nps.get("Fecha", pd.Series([pd.NaT] * len(nps), index=nps.index)),
+            errors="coerce",
+            format="mixed",
+            utc=True,
+        )
+        .dt.normalize()
+        .dt.tz_localize(None)
+    )
     helix["incident_date"] = incident_creation_dates(helix).dt.normalize()
 
     # Restrict the semantic search space before vectorisation.  Previously every incident in the
     # historical export competed for a period even when it could never pass the temporal policy.
     helix = helix.loc[temporal_scope_mask(nps["nps_date"], helix["incident_date"], max_days_apart)]
-    if helix.empty:
-        return empty
 
     nps["nps_topic"] = build_nps_topic(nps)
     helix["incident_topic"] = build_incident_topic(helix)
@@ -349,9 +326,10 @@ def retrieve_incident_candidates(
         helix_text = build_incident_text(helix)
     helix_text = helix_text.map(preprocess_text)
     corpus = nps_text.tolist() + helix_text.tolist()
-    if not any(str(t).strip() for t in corpus):
-        return empty
+    return nps, helix, corpus, helix_text, eligible
 
+
+def _link_vectorizer(max_features: int) -> TfidfVectorizer:
     # Literal narrative evidence only. Character fragments inflated text_similarity on
     # unrelated words and accounted for most of the vectorizer's memory footprint.
     stopwords = sorted(
@@ -405,6 +383,96 @@ def retrieve_incident_candidates(
         stop_words=stopwords,
         dtype=np.float32,
     )
+    return word_vec
+
+
+def rescore_evidence_pairs(
+    links: pd.DataFrame,
+    comments: pd.DataFrame,
+    incidents: pd.DataFrame,
+    *,
+    max_days_apart: int = LINK_MAX_DAYS_APART,
+    max_features: int = LINK_MAX_FEATURES,
+) -> pd.DataFrame:
+    """Recompute only evaluated pairs against the active corpus, not the export batch.
+
+    Cached candidate scores remain provenance for the LLM exchange. IDF and vocabulary
+    must be shared with the rules engine at analysis time. Paired sparse products are
+    bounded; this does not repeat the top-k search or ask the LLM to classify again.
+    """
+    if links.empty:
+        return links
+    result = links.copy()
+    result["text_similarity"] = np.nan
+    nps, helix, corpus, _, _ = _link_corpus(comments, incidents, max_days_apart)
+    if nps.empty or helix.empty:
+        return result
+
+    def positions(ids: pd.Series) -> pd.Series:
+        valid = ids.ne("") & ~ids.duplicated(keep=False)
+        return pd.Series(np.flatnonzero(valid), index=ids.loc[valid])
+
+    comment_positions = result["nps_id"].map(positions(nps["nps_id"]))
+    incident_positions = result["incident_id"].map(positions(helix["incident_id"]))
+    valid = comment_positions.notna() & incident_positions.notna()
+    if not valid.any():
+        return result
+    # No vocabulary is a measured absence of shared terms, not semantic confidence.
+    vectorizer = _link_vectorizer(max_features)
+    try:
+        matrix = vectorizer.fit_transform(corpus).tocsr()
+    except ValueError:
+        result.loc[valid, "text_similarity"] = 0.0
+        return result
+    nps_rows = comment_positions.loc[valid].to_numpy(dtype=int)
+    inc_rows = incident_positions.loc[valid].to_numpy(dtype=int) + len(nps)
+    scores = np.empty(len(nps_rows), dtype=np.float32)
+    for start in range(0, len(scores), LINK_EVIDENCE_CHUNK_SIZE):
+        block = slice(start, start + LINK_EVIDENCE_CHUNK_SIZE)
+        scores[block] = np.asarray(
+            matrix[nps_rows[block]].multiply(matrix[inc_rows[block]]).sum(axis=1)
+        ).ravel()
+    result.loc[valid, "text_similarity"] = normalize_text_similarity(scores)
+    return result
+
+
+def retrieve_incident_candidates(
+    nps_detractors: pd.DataFrame,
+    helix_incidents: pd.DataFrame,
+    max_features: int = LINK_MAX_FEATURES,
+    top_k_per_incident: int = LINK_TOP_K_PER_INCIDENT,
+    evidence_chunk_size: int = LINK_EVIDENCE_CHUNK_SIZE,
+    max_days_apart: int = LINK_MAX_DAYS_APART,
+    acceptance: Callable[[np.ndarray, np.ndarray, np.ndarray], np.ndarray] | None = None,
+) -> pd.DataFrame:
+    """Shared batched retrieval; acceptance is optional and runs after candidate ordering."""
+
+    empty = pd.DataFrame(columns=EvidenceLink.__dataclass_fields__)
+    empty.attrs.update(
+        evaluation_diagnostic(
+            eligible=len(helix_incidents),
+            reason=(
+                "classification_pending"
+                if nps_detractors.attrs.get("classification_pending")
+                else "no_candidates"
+            ),
+        )
+    )
+    empty.attrs["classification_signature"] = nps_detractors.attrs.get(
+        "classification_signature", ""
+    )
+    if nps_detractors.attrs.get("classification_pending"):
+        return empty
+    if nps_detractors.empty or helix_incidents.empty:
+        return empty
+
+    nps, helix, corpus, helix_text, eligible = _link_corpus(
+        nps_detractors, helix_incidents, max_days_apart
+    )
+    empty.attrs.update(evaluation_diagnostic(eligible=eligible))
+    if nps.empty or helix.empty:
+        return empty
+    word_vec = _link_vectorizer(max_features)
     try:
         word_matrix = word_vec.fit_transform(corpus)
     except ValueError:
@@ -492,7 +560,7 @@ def retrieve_incident_candidates(
             inc_date = incident_dates[inc_row]
             row = sim_block.getrow(bi)
             candidate_idx = row.indices if full else columns[row.indices]
-            candidate_vals = row.data
+            candidate_vals = normalize_text_similarity(row.data)
             if acceptance is None:
                 if np.isnat(inc_date):
                     eligible_idx = np.array([], dtype=int)

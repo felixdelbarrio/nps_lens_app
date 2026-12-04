@@ -46,6 +46,13 @@ LINK_MAX_FEATURES = 50000
 LINK_EVIDENCE_CHUNK_SIZE = 128
 
 
+def normalize_text_similarity(scores: Any) -> Any:
+    """Correct only float32 cosine roundoff at unity, never malformed scores."""
+    import numpy as np
+
+    return np.where(np.abs(scores - 1.0) <= 4 * np.finfo(np.float32).eps, 1.0, scores)
+
+
 def temporal_mask(
     comment_dates: Any, incident_dates: Any, max_days_apart: int = LINK_MAX_DAYS_APART
 ) -> Any:
@@ -54,7 +61,7 @@ def temporal_mask(
     import pandas as pd
 
     def days(values):
-        dates = pd.to_datetime(values, errors="coerce", utc=True)
+        dates = pd.to_datetime(values, errors="coerce", utc=True, format="mixed")
         if isinstance(dates, pd.Series):
             return dates.dt.normalize()
         if isinstance(dates, pd.DatetimeIndex):
@@ -71,15 +78,17 @@ def temporal_scope_mask(
     """Cheap envelope prefilter; individual pairs still pass temporal_mask."""
     import pandas as pd
 
-    comments = pd.to_datetime(comment_dates, errors="coerce", utc=True).dropna()
-    incidents = pd.to_datetime(incident_dates, errors="coerce", utc=True)
+    comments = (
+        pd.to_datetime(comment_dates, errors="coerce", utc=True, format="mixed")
+        .dt.normalize()
+        .dropna()
+    )
+    incidents = pd.to_datetime(
+        incident_dates, errors="coerce", utc=True, format="mixed"
+    ).dt.normalize()
     if comments.empty:
         return incidents.notna() & False
-    return (
-        incidents.between(comments.min(), comments.max())
-        | temporal_mask(comments.min(), incidents, max_days_apart)
-        | temporal_mask(comments.max(), incidents, max_days_apart)
-    )
+    return incidents.between(comments.min() - pd.Timedelta(days=max_days_apart), comments.max())
 
 
 def pairable_comment_mask(comment_dates: Any, incident_dates: Any, max_days_apart: int) -> Any:
@@ -91,9 +100,13 @@ def pairable_comment_mask(comment_dates: Any, incident_dates: Any, max_days_apar
     import numpy as np
     import pandas as pd
 
-    comments = pd.to_datetime(comment_dates, errors="coerce", utc=True).dt.normalize()
+    comments = pd.to_datetime(
+        comment_dates, errors="coerce", utc=True, format="mixed"
+    ).dt.normalize()
     incident_days = (
-        pd.to_datetime(incident_dates, errors="coerce", utc=True).dt.normalize().dropna()
+        pd.to_datetime(incident_dates, errors="coerce", utc=True, format="mixed")
+        .dt.normalize()
+        .dropna()
     )
     if incident_days.empty:
         return pd.Series(False, index=comments.index)
@@ -114,8 +127,14 @@ def pairable_incident_mask(comment_dates: Any, incident_dates: Any, max_days_apa
     import numpy as np
     import pandas as pd
 
-    comments = pd.to_datetime(comment_dates, errors="coerce", utc=True).dt.normalize().dropna()
-    incidents = pd.to_datetime(incident_dates, errors="coerce", utc=True).dt.normalize()
+    comments = (
+        pd.to_datetime(comment_dates, errors="coerce", utc=True, format="mixed")
+        .dt.normalize()
+        .dropna()
+    )
+    incidents = pd.to_datetime(
+        incident_dates, errors="coerce", utc=True, format="mixed"
+    ).dt.normalize()
     if comments.empty:
         return pd.Series(False, index=incidents.index)
     days = np.unique(comments.to_numpy(dtype="datetime64[D]"))
@@ -176,23 +195,35 @@ def accepted_evidence_pairs(
 
     from nps_lens.domain.record_identity import analytical_response_ids
     from nps_lens.ingest.helix_dates import incident_creation_dates
+    from nps_lens.ingest.helix_incidents import incident_number_series
 
     if not math.isfinite(min_similarity) or not 0 <= min_similarity <= 1:
         raise ValueError("La similitud mínima debe estar entre 0 y 1.")
     if not 0 <= max_days_apart <= 365:
         raise ValueError("La ventana de vinculación debe estar entre 0 y 365 días.")
-    comment_dates = dict(zip(analytical_response_ids(comments), comments["Fecha"], strict=False))
-    incident_dates = dict(
-        zip(
-            incidents["Incident Number"].astype(str),
-            incident_creation_dates(incidents),
-            strict=False,
-        )
+
+    def unique_dates(ids: Any, dates: Any) -> Any:
+        # Never attach evidence to an arbitrary row when its identity is ambiguous.
+        unique = ids.ne("") & ~ids.duplicated(keep=False)
+        return pd.Series(dates.loc[unique].to_numpy(), index=ids.loc[unique])
+
+    comment_ids = analytical_response_ids(comments)
+    comment_dates = unique_dates(
+        comment_ids, comments.get("Fecha", pd.Series(pd.NaT, index=comments.index))
     )
+    incident_ids = incident_number_series(incidents)
+    incident_dates = unique_dates(incident_ids, incident_creation_dates(incidents))
     result = links.copy()
     result["nps_date"] = result["nps_id"].map(comment_dates)
     result["incident_date"] = result["incident_id"].map(incident_dates)
-    similarity = pd.to_numeric(result["text_similarity"], errors="coerce")
+    similarity = pd.Series(
+        normalize_text_similarity(
+            pd.to_numeric(result["text_similarity"], errors="coerce").to_numpy(
+                dtype=float, na_value=float("nan")
+            )
+        ),
+        index=result.index,
+    )
     valid = similarity.between(min_similarity, 1) & temporal_mask(
         result["nps_date"], result["incident_date"], max_days_apart
     )
@@ -202,4 +233,15 @@ def accepted_evidence_pairs(
         ["incident_id", "nps_id"]
     )
     result.attrs.update(links.attrs)
+    result.attrs.update(
+        evaluation_diagnostic(
+            eligible=int(links.attrs.get("eligible_incidents", len(incidents))),
+            candidate_count=int(links.attrs.get("candidate_count", len(links))),
+            with_candidates=int(
+                links.attrs.get("incidents_with_candidates", links["incident_id"].nunique())
+            ),
+            matches=len(result),
+            reason=str(links.attrs.get("evaluation_reason", "")) if links.empty else "",
+        )
+    )
     return result
