@@ -48,6 +48,8 @@ from nps_lens.domain.survey_scope import deletion_channel, ingest_scope_channel,
 from nps_lens.platform.downloads import persist_download
 from nps_lens.reports.taxonomy_excel import taxonomy_excel
 from nps_lens.repositories.sqlite_repository import SqliteNpsRepository
+from nps_lens.services.analysis_horizon import classification_month
+from nps_lens.services.classification_protocol import taxonomy_fingerprint
 from nps_lens.services.dashboard_service import DashboardService
 from nps_lens.services.equivalence_exchange import EquivalenceExchange
 from nps_lens.services.helix_exchange import HelixExchange
@@ -55,6 +57,7 @@ from nps_lens.services.nps_service import NpsService
 from nps_lens.services.taxonomy_discovery import TaxonomyDiscoveryError
 from nps_lens.services.taxonomy_exchange import MAX_ZIP_BYTES, TaxonomyExchange
 from nps_lens.services.taxonomy_prompts import INSTRUCTIONS_VERSIONS, PROJECT_INSTRUCTIONS
+from nps_lens.services.taxonomy_service import TaxonomyService
 from nps_lens.settings import (
     Settings,
     load_runtime_dotenv,
@@ -960,6 +963,69 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         )
         return TaxonomyExchange(dashboard_layer.taxonomy, downloads)
 
+    def coverage_scope(
+        request: Request, taxonomy: TaxonomyService, context: UploadContext
+    ) -> tuple[str, str]:
+        mode = str(taxonomy.state(context)["active"])
+        catalog = taxonomy.catalog(context, mode)
+        if not catalog["taxonomy"]:
+            raise ValueError("Crea o selecciona primero una taxonomía.")
+        fingerprint = taxonomy_fingerprint(catalog)
+        expected = request.query_params.get("taxonomy_fingerprint")
+        if expected is not None and expected != fingerprint:
+            raise HTTPException(409, "La taxonomía ha cambiado. Actualiza el panel de cobertura.")
+        return mode, fingerprint
+
+    @app.get("/api/taxonomy/coverage")
+    def taxonomy_coverage(
+        request: Request, dashboard_layer: DashboardService = Depends(get_dashboard_service)
+    ) -> dict[str, Any]:
+        require_admin(request)
+        require_local_taxonomy(request)
+        try:
+            with dashboard_layer._analytics_lock:
+                context = taxonomy_context(request)
+                taxonomy = dashboard_layer.taxonomy
+                mode, fingerprint = coverage_scope(request, taxonomy, context)
+
+                def build() -> dict[str, Any]:
+                    comments = TaxonomyExchange(taxonomy, Path(".")).monthly_coverage(context, mode)
+                    helix = HelixExchange(taxonomy, Path("."))
+                    inputs = helix.classification_inputs(
+                        context, dashboard_layer._load_helix_df(context), mode
+                    )
+                    incidents = helix.monthly_coverage(context, inputs)
+                    empty = {"total": 0, "received": 0, "pending": 0}
+                    return {
+                        "mode": mode,
+                        "taxonomy_fingerprint": fingerprint,
+                        "months": [
+                            {
+                                "month": month,
+                                "comments": comments.get(month, empty),
+                                "incidents": incidents.get(month, empty),
+                            }
+                            for month in sorted(
+                                (set(comments) | set(incidents)) - {""}, reverse=True
+                            )
+                        ],
+                        "undated": {
+                            "comments": comments.get("", empty),
+                            "incidents": incidents.get("", empty),
+                        },
+                        "unidentified_incidents": inputs["unidentified"],
+                    }
+
+                # The inventory depends on Helix ingestion as well as NPS and taxonomy.
+                return dashboard_layer.taxonomy_metadata(
+                    context,
+                    "taxonomy-coverage",
+                    (fingerprint, dashboard_layer._data_revision(context)),
+                    build,
+                )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
     @app.post("/api/taxonomy/discovery/{stage}/export")
     def export_taxonomy_zip(
         request: Request,
@@ -976,6 +1042,12 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                     )
                 try:
                     scope = engine_scope(request)
+                    month = request.query_params.get("classification_month")
+                    if month is not None:
+                        if stage != "classifier":
+                            raise ValueError("El mes exacto solo se aplica a la clasificación.")
+                        coverage_scope(request, handler.taxonomy, context)
+                        scope["classification_month"] = classification_month(month)
                     if stage == "semantic":
                         scope["semantic_mode"] = request.query_params.get(
                             "mode", handler.taxonomy.state(context)["active"]
@@ -1092,6 +1164,19 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         handler = exchange(request, dashboard_layer)
         context = taxonomy_context(request)
         helix = HelixExchange(dashboard_layer.taxonomy, handler.downloads)
+        month = request.query_params.get("classification_month")
+        if month is not None:
+            mode, _ = coverage_scope(request, handler.taxonomy, context)
+            return (
+                helix,
+                context,
+                helix.classification_inputs(
+                    context,
+                    dashboard_layer._load_helix_df(context),
+                    mode,
+                    classification_month(month),
+                ),
+            )
         return (
             helix,
             context,

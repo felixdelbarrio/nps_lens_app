@@ -561,3 +561,11 @@
   .pager{flex-wrap:wrap;justify-content:space-between}
   .pager span{order:-1;flex-basis:100%;text-align:center}
 }
+
+/* Coverage uses the design system's action and alert colors. */
+.taxonomy-coverage-cell { display: grid; gap: .25rem; min-width: 10rem; }
+.taxonomy-coverage-progress { appearance: none; width: 100%; height: .75rem; border: 0; border-radius: .375rem; overflow: hidden; background: var(--color-primary-text-alert); }
+.taxonomy-coverage-progress::-webkit-progress-bar { background: var(--color-primary-text-alert); }
+.taxonomy-coverage-progress::-webkit-progress-value { background: var(--color-primary-bg-action); }
+.taxonomy-coverage-progress::-moz-progress-bar { background: var(--color-primary-bg-action); }
+.taxonomy-coverage-pending { color: var(--color-primary-text-alert); }
