@@ -17,9 +17,12 @@ it("imports independent taxonomy assignments without method selectors and autosa
   expect(screen.queryByRole("switch")).not.toBeInTheDocument();
   expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
   const url = screen.getByLabelText("URL · Clasifica incidencias");
+  await waitFor(() => expect(url).toBeEnabled());
   await user.clear(url); await user.type(url,"https://chatgpt.com/g/updated"); await user.tab();
   await waitFor(() => expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("/discovery"), expect.objectContaining({method:"PUT",body:JSON.stringify({helix_classifier_url:"https://chatgpt.com/g/updated"})})));
-  await user.upload(screen.getByLabelText("Importar ZIP de incidencias clasificadas"), new File(["ZIP"], "response.zip", {type:"application/zip"}));
+  const input = screen.getByLabelText("Importar ZIP de incidencias clasificadas");
+  await waitFor(() => expect(input).toBeEnabled());
+  await user.upload(input, new File(["ZIP"], "response.zip", {type:"application/zip"}));
   await waitFor(() => expect(onChange).toHaveBeenCalled());
 });
 it.each([false,true])("enables the linking toggle only when linking_ready=%s", async ready => {

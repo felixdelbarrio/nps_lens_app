@@ -40,7 +40,7 @@ export function TaxonomyCoverage({context, classificationContext, fingerprint, h
   const years = [...new Set(data?.months.map(row => row.month.slice(0,4)) || [])];
   const selectedYear = year === "all" || years.includes(year) ? year : years[0] || "all";
   const locked = disabled || busy || !data || isValidating;
-  const linkContext = {...classificationContext, pop_year: linkMonth.slice(0,4), pop_month: linkMonth.slice(5), nps_group: "Todos"};
+  const linkContext: TaxonomyContext = {...classificationContext, pop_year: linkMonth.slice(0,4), pop_month: linkMonth.slice(5), nps_group: "Todos"};
   async function run(action: () => Promise<void>) {
     setBusy(true); setMessage("");
     try { await action(); }
