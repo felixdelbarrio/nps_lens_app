@@ -367,8 +367,12 @@ def test_dashboard_context_nps_and_dataset_views_are_restored(tmp_path: Path) ->
     web_all = client.get(
         "/api/dashboard/nps",
         params={
-            "service_origin": "BBVA México", "survey_type": "termico",
-            "pop_year": "2026", "pop_month": "03", "score_channel": "Web", "nps_group": "Todos",
+            "service_origin": "BBVA México",
+            "survey_type": "termico",
+            "pop_year": "2026",
+            "pop_month": "03",
+            "score_channel": "Web",
+            "nps_group": "Todos",
         },
     ).json()
     assert filtered_dashboard_payload["kpis"] == web_all["kpis"]

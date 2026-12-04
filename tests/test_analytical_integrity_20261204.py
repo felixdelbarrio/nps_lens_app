@@ -114,9 +114,7 @@ def test_common_link_gate_inclusive_day_creation_threshold_and_unique_pairs(engi
 
 
 def test_exact_cosine_roundoff_and_ambiguous_evidence_identity():
-    comments = pd.DataFrame(
-        {"ID": ["a", "ambiguous", "ambiguous"], "Fecha": ["2026-08-31"] * 3}
-    )
+    comments = pd.DataFrame({"ID": ["a", "ambiguous", "ambiguous"], "Fecha": ["2026-08-31"] * 3})
     incidents = pd.DataFrame(
         {
             "Incident Number": ["exact", "invalid", "duplicate", "duplicate"],

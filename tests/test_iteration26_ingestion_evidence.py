@@ -119,7 +119,8 @@ def test_occurrence_priority_partial_fallback_and_evidence_window():
         }
     )
     assert incident_creation_dates(frame).tolist() == [
-        pd.Timestamp("2026-09-23"), pd.Timestamp("2026-09-04")
+        pd.Timestamp("2026-09-23"),
+        pd.Timestamp("2026-09-04"),
     ]
     _, links = link_incidents_to_nps_topics(nps, frame, max_days_apart=0)
     assert links.empty  # Neither incident had been registered on September 1.
