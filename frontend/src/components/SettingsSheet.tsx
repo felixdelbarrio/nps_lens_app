@@ -1,5 +1,6 @@
 import useSWR, { useSWRConfig } from "swr";
-import { taxonomyRequest, taxonomyUrl, type TaxonomyDiscoverySettings } from "../api";
+import { useEffect, useState } from "react";
+import { DEFAULT_MIN_N_NPS_GAPS, taxonomyRequest, taxonomyUrl, type TaxonomyDiscoverySettings } from "../api";
 import { TaxonomyProject } from "./TaxonomyProject";
 import type { EngineStatus } from "./ClassificationEngineControl";
 
@@ -29,6 +30,8 @@ type SettingsSheetProps = {
   setMinSimilarity: (value: number) => void;
   maxDaysApart: number;
   setMaxDaysApart: (value: number) => void;
+  minN?: number;
+  setMinN?: (value: number) => void;
   minNCross: number;
   setMinNCross: (value: number) => void;
   serviceOrigins: string[];
@@ -68,6 +71,8 @@ export function SettingsSheet({
   setMinSimilarity,
   maxDaysApart,
   setMaxDaysApart,
+  minN = DEFAULT_MIN_N_NPS_GAPS,
+  setMinN = () => {},
   minNCross,
   setMinNCross,
   serviceOrigins,
@@ -79,6 +84,13 @@ export function SettingsSheet({
   reprocessPending,
   actionsDisabled = false
 }: SettingsSheetProps) {
+  const [gapDraft, setGapDraft] = useState(String(minN));
+  useEffect(() => setGapDraft(String(minN)), [minN]);
+  function commitGapMinimum() {
+    const next = Number(gapDraft);
+    if (!Number.isSafeInteger(next) || next < 1) { setGapDraft(String(minN)); return; }
+    setMinN(next);
+  }
   const {mutate: revalidate} = useSWRConfig();
   const {data: discovery} = useSWR(activeTab === "equivalences" && localTaxonomy ? taxonomyUrl("/discovery",taxonomyContext) : null, () => taxonomyRequest<TaxonomyDiscoverySettings>("/discovery",taxonomyContext));
   const {data: causalEngine} = useSWR(activeTab === "advanced" && localTaxonomy ? taxonomyUrl("/helix/engine",classificationContext) : null, () => taxonomyRequest<EngineStatus>("/helix/engine",classificationContext));
@@ -257,7 +269,7 @@ export function SettingsSheet({
                 <div className="settings-subsection-copy">
                   <h4>Umbrales avanzados</h4>
                   <p className="muted">
-                    Ajusta el volumen mínimo exigido a las comparativas cruzadas.
+                    Criterios de volumen para todo el análisis: comparativas cruzadas y brechas mensuales por tópico. La configuración de brechas se utiliza también en los informes y nuevas ediciones de la WebApp.
                   </p>
                 </div>
                 <div className="field-grid">
@@ -270,6 +282,20 @@ export function SettingsSheet({
                       type="number"
                       value={minNCross}
                     />
+                  </label>
+                  <label>
+                    <span>Mínimo de respuestas válidas por tópico y mes para brechas NPS</span>
+                    <input
+                      disabled={actionsDisabled}
+                      min={1}
+                      onChange={(event) => setGapDraft(event.target.value)}
+                      onBlur={commitGapMinimum}
+                      onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
+                      step={1}
+                      type="number"
+                      value={gapDraft}
+                    />
+                    <small>Por defecto: {DEFAULT_MIN_N_NPS_GAPS}. Se exige en ambos meses. Permite detectar señales de negocio, no garantiza significación estadística.</small>
                   </label>
                 </div>
                 <div className="settings-subsection-actions">

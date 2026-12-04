@@ -77,7 +77,8 @@
     const scopeChanged=entry.surveyType!==activeSurvey()||!sameTaxonomy(entry.taxonomyChannel,activeTaxonomy());
     const countryChanged=publishedOwner(entry)!==ownerOf(publication);
     geographyLoading=true;geographyError='';renderNavigation();renderGeographies();renderScreenFilters();
-    const content=$('content');purgeCharts();content.innerHTML='<section class="panel loading-state"><div class="loading-bar"></div><h3>Cargando geografía</h3></section>';
+    const content=$('content');purgeCharts();content.replaceChildren();
+    const finishLoading=window.NpsUI.beginLoading(content,'replace','Cargando geografía…');
     try{
       const compressed=typeof DecompressionStream==='function';
       const response=await rpc('getPublishedShell',[entry.scopeKey,compressed]);
@@ -91,7 +92,7 @@
       // Apps Script browser history keeps direct links to the current published audience.
       if(!viewer.local&&typeof google!=='undefined'&&google.script?.history?.replace)google.script.history.replace({}, {scope:entry.scopeKey}, location.hash.slice(1));
     }catch(error){geographyError='No se ha podido abrir la geografía: '+String(error.message||error);}
-    finally{geographyLoading=false;render();}
+    finally{finishLoading();geographyLoading=false;render();}
   }
 
   const ADMIN_VIEWS = [['health','Panel de control'],['usage','Adopción'],['usage-analysis','Analítica'],['newsletterAccess','Accesos desde la Newsletter'],['feedback','Feedback'],['subscribers','Suscripciones'],['business','Configuración de negocio'],['logs','Logs']];
@@ -133,9 +134,10 @@
     pendingCharts.forEach(({id,spec})=>{
       const target=$(id);if(!target)return;
       let dispose=()=>{};
-      const mount=()=>{if(!target.isConnected)return;if(window.Plotly)dispose=window.NpsUI.mountChart(target,window.Plotly,spec);else target.innerHTML='<p class="empty-state">No se ha podido cargar la visualización.</p>';};
-      if(window.Plotly||document.readyState==='complete')mount();else document.addEventListener('DOMContentLoaded',mount,{once:true});
-      disposeCharts.push(()=>{document.removeEventListener('DOMContentLoaded',mount);dispose();});
+      const finishLoading=window.NpsUI.beginLoading(target,'replace','Preparando visualización…');
+      const mount=()=>{finishLoading();if(!target.isConnected)return;if(window.Plotly)dispose=window.NpsUI.mountChart(target,window.Plotly,spec);else target.innerHTML='<p class="empty-state">No se ha podido cargar la visualización.</p>';};
+      if(window.Plotly||document.readyState==='complete')mount();else window.addEventListener('load',mount,{once:true});
+      disposeCharts.push(()=>{window.removeEventListener('load',mount);finishLoading();dispose();});
     });
     pendingCharts=[];
   }
@@ -223,8 +225,8 @@
     return `<article class="metric-card"><span>${esc(name)}</span><strong>${esc(format(value))}</strong>${delta?`<small class="metric-delta ${deltaClass}">${esc(delta.display||format(delta.value))}</small>`:''}</article>`;
   }
   function metrics(items, className='') { return `<div class="metric-grid ${className}">${rows(items).map(item=>metric(item.label,item.value,item.delta)).join('')}</div>`; }
-  function figure(spec, id) {
-    if (!spec?.data?.length) return '<div class="empty-state">No hay señal suficiente para construir esta visualización.</div>';
+  function figure(spec, id, emptyMessage = 'No hay señal suficiente para construir esta visualización.') {
+    if (!spec?.data?.length) return `<div class="empty-state">${esc(emptyMessage)}</div>`;
     pendingCharts.push({id,spec});
     return `<div id="${id}" class="chart"></div>`;
   }
@@ -303,7 +305,7 @@
     }
     if (view === 'daily') return tabs+`<section class="panel stack-panel">${heading('','NPS acumulado del mes','Cada día incorpora las respuestas desde el inicio del mes.')}${figure(overview.daily_kpis_figure,'daily-kpis')}${figure(overview.daily_mix_figure,'daily-mix')}${noteList(overview.daily_explanation_bullets)}</section>`;
     if (view === 'volume-mix') return tabs+`<section class="panel">${figure(overview.daily_volume_mix_figure,'volume-chart')}</section>`;
-    const cohorts=dashboard.cohorts||{}; return tabs+`<section class="panel stack-panel">${heading('Cohortes','Bolsas de fricción','',`<div class="inline-actions">${readonlyField('Canal','Web')}${readonlyField('Filas',cohorts.row_dimension)}${readonlyField('Columnas',cohorts.column_dimension)}</div>`)}${figure(cohorts.figure,'cohort-chart')}</section>`;
+    const cohorts=dashboard.cohorts||{}; return tabs+`<section class="panel stack-panel">${heading('Cohortes','Bolsas de fricción','',`<div class="inline-actions">${readonlyField('Canal',channelLabel(cohorts.analysis_channel||publication.scope?.analysis_channel||'Web'))}${readonlyField('Filas',cohorts.row_dimension)}${readonlyField('Columnas',cohorts.column_dimension)}</div>`)}${figure(cohorts.figure,'cohort-chart')}</section>`;
   }
   function npsAnalysis(view) {
     const tabs=contentTabs(npsViews);
@@ -312,9 +314,11 @@
     if (view === 'topics') { const topicRows=rows(topic.rows).map(row=>({[countLabel]:row.n,'Tópico > problema':rows(row.top_terms).join(', '),Ejemplos:rows(row.examples).join(' · ')})); return tabs+`<section class="panel stack-panel">${heading('Problemas observados',topicScope.title||'Qué dicen los clientes',topicScope.subtitle)}${figure(topic.figure,'topics-chart')}${table(topicRows,250,[countLabel,'Tópico > problema','Ejemplos'])}${noteList(topic.insights)}</section>`; }
     if(dashboard.metric_basis!=='calendar_month_v1')return tabs+'<section class="panel"><p class="muted">Regenera y publica esta edición para consultar brechas frente al mes anterior.</p></section>';
     const gaps=comments.gaps?.[state.scoreChannel]?.[state.gapDimension]||{}, gapLabel=gaps.gap_column_label||'Brecha vs Base', periodLabel=compactPeriodLabel(dashboard.context_label);
-    const gapRows=rows(gaps.table).map(row=>({Valor:row.value,'Peso en la muestra':row.sample_share==null?'—':format(row.sample_share*100)+'%',[`Total opiniones [${periodLabel}]`]:row.n,[`Opiniones detractoras [${periodLabel}]`]:row.detractors,[`% promotor [${periodLabel}]`]:row.promoter_rate==null?'—':format(row.promoter_rate*100)+'%',[`% detractor [${periodLabel}]`]:row.detractor_rate==null?'—':format(row.detractor_rate*100)+'%',[`NPS [${periodLabel}]`]:row.nps,[gapLabel]:row.gap_vs_base}));
+    const topicComparison=gaps.comparison_basis==='same_topic_previous_month_v1';
+    const comparisonColumns=['N válido actual','NPS mismo tópico mes anterior','N válido anterior','Comparación'];
+    const gapRows=rows(gaps.table).map(row=>({Valor:row.value,'Peso en la muestra':row.sample_share==null?'—':format(row.sample_share*100)+'%',[`Total opiniones [${periodLabel}]`]:row.n,[`Opiniones detractoras [${periodLabel}]`]:row.detractors,[`% promotor [${periodLabel}]`]:row.promoter_rate==null?'—':format(row.promoter_rate*100)+'%',[`% detractor [${periodLabel}]`]:row.detractor_rate==null?'—':format(row.detractor_rate*100)+'%',[`NPS [${periodLabel}]`]:row.nps,...(topicComparison?{'N válido actual':row.valid_n,'NPS mismo tópico mes anterior':row.base_nps,'N válido anterior':row.base_n,'Comparación':row.comparison_status==='comparable'?'Comparable':row.comparison_status==='missing_baseline'?'Sin base':'Muestra insuficiente'}:{}),[gapLabel]:row.gap_vs_base}));
     const range=gaps.base_range?.start&&gaps.base_range?.end?` (${esc(format(gaps.base_range.start))} - ${esc(format(gaps.base_range.end))})`:'';
-    return tabs+`<section class="panel stack-panel">${heading('Brechas',gaps.title||'Brechas NPS',gaps.subtitle)}<p class="metric-note">NPS global del mes anterior: <strong>${esc(format(gaps.base_nps))}</strong>${range}</p>${figure(gaps.figure,'gaps-chart')}${table(gapRows,250,['Valor','Peso en la muestra',`Total opiniones [${periodLabel}]`,`Opiniones detractoras [${periodLabel}]`,`% promotor [${periodLabel}]`,`% detractor [${periodLabel}]`,`NPS [${periodLabel}]`,gapLabel])}</section>`;
+    return tabs+`<section class="panel stack-panel">${heading('Brechas',gaps.title||'Brechas NPS',gaps.subtitle)}<p class="metric-note">${topicComparison?`Mes de comparación: <strong>${esc(gaps.base_label||'Sin base')}</strong>. ${Number.isInteger(gaps.min_n)&&gaps.min_n>0?`Mínimo: ${esc(format(gaps.min_n))} respuestas válidas por tópico en cada mes.`:'Mínimo no informado en esta edición.'}`:`Edición histórica: comparación con NPS global del mes anterior (<strong>${esc(format(gaps.base_nps))}</strong>). Regenera la edición para comparar el mismo tópico.`}${range}</p>${figure(gaps.figure,'gaps-chart',gaps.empty_state||undefined)}${table(gapRows,250,['Valor','Peso en la muestra',`Total opiniones [${periodLabel}]`,`Opiniones detractoras [${periodLabel}]`,`% promotor [${periodLabel}]`,`% detractor [${periodLabel}]`,`NPS [${periodLabel}]`,...(topicComparison?comparisonColumns:[]),gapLabel])}</section>`;
   }
   function evidenceText(text, segments) {
     return Array.isArray(segments) && segments.length ? segments.map(segment => segment.bold ? `<strong>${esc(segment.text)}</strong>` : esc(segment.text)).join('') : esc(text);
@@ -996,13 +1000,15 @@
   async function start(){
     if(viewer.shellDeferred){
       const shellStarted=performance.now();
-      $('content').innerHTML='<section class="panel loading-state"><div class="loading-bar"></div><h3>Abriendo la edición publicada</h3><p>Preparando el snapshot sin recalcular información.</p></section>';
+      const content=$('content');content.replaceChildren();
+      const finishLoading=window.NpsUI.beginLoading(content,'replace','Abriendo la edición publicada…');
       try{
         const compressed=typeof DecompressionStream==='function';
         const response=await rpc('getPublishedShell',[viewer.scopeKey,compressed,...(viewer.newsletterEdition?[viewer.newsletterEdition]:[])]);
         applyPublication(compressed?await decodePublication(response.payload):response.payload);
         if(typeof response.evolutionNpsVisible==='boolean')applyEvolutionNpsVisibility({visible:response.evolutionNpsVisible,reportUrl:response.reportUrl});
-      }catch(error){telemetryReady=true;queueActivity('snapshot_load','getPublishedShell','error',performance.now()-shellStarted);$('content').innerHTML=`<section class="panel"><p class="error">${esc(error.message||error)}</p></section>`;return;}
+      }catch(error){telemetryReady=true;queueActivity('snapshot_load','getPublishedShell','error',performance.now()-shellStarted);content.innerHTML=`<section class="panel"><p class="error">${esc(error.message||error)}</p></section>`;return;}
+      finally{finishLoading();}
       telemetryReady=true;queueActivity('snapshot_load','getPublishedShell','ok',performance.now()-shellStarted);
     }
     if(!viewer.shellDeferred)applyPublication(publication);

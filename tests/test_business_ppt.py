@@ -304,6 +304,7 @@ def test_generate_business_review_ppt_builds_new_story() -> None:
         period_start=date(2026, 1, 1),
         period_end=date(2026, 1, 31),
         focus_name="detractores",
+        min_n=1,  # This synthetic fixture deliberately has fewer than 20 responses.
         attribution_df=payload["attribution"],
         selected_nps_df=payload["selected_nps"],
         comparison_nps_df=payload["comparison_nps"],
@@ -345,7 +346,9 @@ def test_generate_business_review_ppt_builds_new_story() -> None:
     assert any("acumulado dentro de cada mes" in t for t in texts)
     assert any("El peso detractor pasa" in t for t in texts)
     assert any("En Enero 2026, a 31 de Enero de 2026, alcanza" in t for t in texts)
-    assert any("mayor brecha NPS negativa frente a la base global" in t for t in texts)
+    assert any(
+        "mayor brecha NPS negativa frente al mismo tópico del mes anterior" in t for t in texts
+    )
     assert not any("entre los tópicos observados en Todos" in t for t in texts)
     assert not any("Qué ha cambiado en Subpalanca" in t for t in texts)
     assert any(
@@ -355,7 +358,9 @@ def test_generate_business_review_ppt_builds_new_story() -> None:
     assert not any("oportunidades combinan impacto potencial" in t for t in texts)
     assert not any("Oportunidades priorizadas · Subpalanca" in t for t in texts)
     assert any("Acceso > Login" in t for t in texts)
-    assert any("NPS del tópico − NPS global del mes anterior (puntos)" in t for t in texts)
+    assert any(
+        "NPS del tópico − NPS del mismo tópico del mes anterior (puntos)" in t for t in texts
+    )
     assert not any("Delta NPS Clásico" in t for t in texts)
     assert not any("Lectura ejecutiva" in t for t in texts)
     assert not any("Criterio de recorte" in t for t in texts)
@@ -397,6 +402,7 @@ def test_generate_business_review_ppt_builds_new_story() -> None:
                 entity_summary_df=payload["attribution"],
                 entity_summary_kpis=[],
                 broken_journeys_df=None,
+                min_n=1,
             )
             .dimensions["Palanca"]
             .gap_table_df,
@@ -917,7 +923,7 @@ def test_signal_quality_counts_comments_not_blank_survey_responses() -> None:
     assert "De 3 comentarios" in quality["message"]
 
 
-def test_ppt_channel_selects_topics_but_metrics_use_all_channels() -> None:
+def test_ppt_channel_filters_topic_metric_population() -> None:
     current = pd.DataFrame(
         {
             "Fecha": pd.to_datetime(["2026-02-01", "2026-02-02", "2026-02-02"]),
@@ -941,13 +947,15 @@ def test_ppt_channel_selects_topics_but_metrics_use_all_channels() -> None:
         current_source_period=current,
         baseline_source_period=baseline,
         topic_channel="Web",
+        min_n=1,
     )
 
     assert view.topic_table_df["value"].tolist() == ["Acceso"]
-    assert view.topic_table_df.iloc[0]["n"] == 2
-    assert view.topic_table_df.iloc[0]["nps"] == 5.0
-    assert view.gap_table_df.iloc[0]["n"] == 2
-    assert view.gap_table_df.iloc[0]["nps"] == 0.0
+    assert view.topic_table_df.iloc[0]["n"] == 1
+    assert view.topic_table_df.iloc[0]["nps"] == 0.0
+    assert view.gap_table_df.iloc[0]["n"] == 1
+    assert view.gap_table_df.iloc[0]["nps"] == -100.0
+    assert view.gap_table_df.iloc[0]["gap_vs_base"] == -200.0
 
 
 def test_editorial_content_selectors_are_deterministic() -> None:

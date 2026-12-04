@@ -1,5 +1,6 @@
 import { useState } from "react";
 import useSWR from "swr";
+import { LoadingState } from "./LoadingState";
 import { taxonomyRequest, taxonomyUrl, type TaxonomyContext, type TaxonomyStatus } from "../api";
 import { exportClassification, classificationImportMessage, type ClassificationExport } from "../utils/classificationExchange";
 import { PROJECT_NAMES, taxonomyCounts } from "../utils/taxonomy";
@@ -72,7 +73,7 @@ export function TaxonomyProject({ role, context, url, disabled, canExport, onCha
     {role === "semantic" ? <label>Taxonomía para crear criterios<select value={semanticMode} disabled={locked} onChange={event => setSemanticMode(event.target.value as "SOURCE" | "COMPLETED")}><option value="SOURCE">Taxonomía Original</option><option value="COMPLETED">Taxonomía Manual</option></select></label> : null}
     {role === "classifier" ? <><div className="inline-actions"><label>Ámbito de clasificación de comentarios<select value={commentScope} disabled={locked} onChange={event => { setCommentScope(event.target.value as "all" | "period"); setExported(null); setMessage(""); }}><option value="all">Todo el histórico de la compañía</option><option value="period">Periodo del análisis actual</option></select></label><button className="button secondary" disabled={locked || isValidating} onClick={() => void perform(async () => { await mutate(); })}>Actualizar pendientes</button></div>
     <p className="field-hint">Todo el histórico incluye las nuevas ingestas aunque estén fuera del Año/Mes seleccionado. El motor de clasificación y las incidencias siguen el horizonte del análisis.</p>
-    {isValidating ? <p role="status">Actualizando pendientes…</p> : null}
+    {isValidating ? <LoadingState mode={progress ? "refresh" : "replace"} label="Actualizando pendientes…" panel={false} /> : null}
     {progressError ? <p role="alert">No se pudo consultar el progreso. Pulsa Actualizar pendientes para reintentar.</p> : null}</> : null}
     {counts && role !== "normalizer" ? <ExchangeProgress counts={counts} unit={role === "semantic" ? "categorías" : "comentarios"} metrics={role === "semantic" ? [{label:"Palancas",value:semanticProgress!.levers},{label:"Subpalancas",value:semanticProgress!.sublevers}] : role === "designer" ? [{label:"Palancas",value:progress!.designer.levers},{label:"Subpalancas",value:progress!.designer.sublevers}] : [{...ADDITIONAL_TOPICS,value:progress!.multiple}]} /> : null}
     {role === "semantic" && semanticProgress ? <><p>Fingerprint <code>{semanticProgress.taxonomy_fingerprint.slice(0, 8)}</code></p>{semanticProgress.review ? <p>{semanticProgress.review.reason}</p> : <p className="field-hint">Exporta el catálogo y el corpus; importa el ZIP devuelto por el proyecto para completar los criterios.</p>}</> : null}

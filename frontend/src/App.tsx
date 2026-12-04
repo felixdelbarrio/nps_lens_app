@@ -6,6 +6,7 @@ import { startTransition, useEffect, useMemo, useRef, useState, type ReactNode }
 import useSWR from "swr";
 
 import {
+  DEFAULT_MIN_N_NPS_GAPS,
   downloadExecutiveReport,
   downloadWebPublication,
   deleteHelixUpload,
@@ -45,6 +46,7 @@ import { IssueList } from "./components/IssueList";
 import { LinkingWorkspace } from "./components/LinkingWorkspace";
 import { NavigationTabs } from "./components/NavigationTabs";
 import { PlotFigure } from "./components/PlotFigure";
+import { LoadingState } from "./components/LoadingState";
 import { PrimaryNav } from "./components/PrimaryNav";
 import { GeographyTabs } from "./components/GeographyTabs";
 import { FilterPanel, filterOptions, type FilterField, type FilterValues } from "./components/FilterPanel";
@@ -258,7 +260,7 @@ export function App() {
   const [gapDimension, setGapDimension] = useState("Palanca");
   const [cohortRow, setCohortRow] = useState("Palanca");
   const [cohortCol, setCohortCol] = useState("Canal");
-  const [minN, setMinN] = useState(200);
+  const [minN, setMinN] = useState(DEFAULT_MIN_N_NPS_GAPS);
   const [minNCross, setMinNCross] = useState(30);
   const [minSimilarity, setMinSimilarity] = useState(0.15);
   const [maxDaysApart, setMaxDaysApart] = useState(90);
@@ -358,7 +360,7 @@ export function App() {
     setTouchpointSource(config.preferences.touchpoint_source || "broken_journeys");
     setMinSimilarity(config.preferences.min_similarity ?? 0.15);
     setMaxDaysApart(config.preferences.max_days_apart ?? 90);
-    setMinN(config.preferences.min_n_nps_gaps ?? 200);
+    setMinN(config.preferences.min_n_nps_gaps ?? DEFAULT_MIN_N_NPS_GAPS);
     setMinNCross(config.preferences.min_n_cross_comparisons ?? 30);
   }, [config, mobile]);
 
@@ -501,7 +503,7 @@ export function App() {
     { keepPreviousData: false, revalidateOnFocus: false }
   );
 
-  const { data: helixUploads = [], mutate: mutateHelixUploads } = useSWR<HelixUploadHistoryItem[]>(
+  const { data: helixUploads = [], isLoading: helixUploadsLoading, isValidating: helixUploadsValidating, error: helixUploadsError, mutate: mutateHelixUploads } = useSWR<HelixUploadHistoryItem[]>(
     serviceOrigin ? ["helix-uploads", serviceOrigin] : null,
     () => fetchHelixUploads(serviceOrigin),
     { keepPreviousData: false, revalidateOnFocus: false }
@@ -558,7 +560,8 @@ export function App() {
     dashboardValidating ||
     uploadsValidating ||
     linkingValidating ||
-    datasetValidating;
+    datasetValidating ||
+    deletionLoading || deletionValidating || helixUploadsLoading || helixUploadsValidating;
   const operationalState: OperationalState = isGeneratingReport
     ? "generando"
     : isSynchronizing
@@ -571,6 +574,7 @@ export function App() {
     (uploadsError && !uploadsLoading && !uploadsValidating) ||
     (datasetError && !datasetLoading && !datasetValidating) ||
     (linkingError && !linkingLoading && !linkingValidating) ||
+    (helixUploadsError && !helixUploadsLoading && !helixUploadsValidating) ||
     null;
 
   useEffect(() => {
@@ -583,7 +587,6 @@ export function App() {
 
   useEffect(() => {
     if (stableError) {
-      setError(stableError.message);
       setStatusCopy("La interfaz no pudo sincronizar el contexto operativo.");
       return;
     }
@@ -873,7 +876,8 @@ export function App() {
         min_similarity: minSimilarity,
         max_days_apart: maxDaysApart,
         touchpoint_source: touchpointSource,
-        report_dimension_analysis: reportDimensionAnalysis
+        report_dimension_analysis: reportDimensionAnalysis,
+        min_n: minN
       });
       setStatusCopy(savedPath ? `Informe guardado en ${savedPath}` : "Informe descargado correctamente.");
     } catch (caughtError) {
@@ -894,6 +898,7 @@ export function App() {
       pop_month: popMonth,
       nps_group: npsGroup,
       min_n: minN,
+      min_n_cross: minNCross,
       min_similarity: minSimilarity,
       max_days_apart: maxDaysApart,
       touchpoint_source: touchpointSource,
@@ -966,7 +971,7 @@ export function App() {
     const gapsView = commentsView && npsTab === "gaps";
     const analysisView = commentsView || linkingView || mainArea === "data";
     const showPeriod = inInsights || adminNeedsPeriod;
-    const showChannel = analysisView || classificationAdmin || publicationAdmin;
+    const showChannel = inInsights || analysisView || classificationAdmin || publicationAdmin;
     const showUploadChannel = mainArea === "ingest" && ingestTab === "new";
     const showDeletionChannel = mainArea === "ingest" && ingestTab === "delete";
     const groupView = (analysisView && !linkingView && !gapsView && !classificationAdmin) || publicationAdmin;
@@ -983,8 +988,8 @@ export function App() {
     if (showChannel) fields.push({key:"channel",label:mainArea==="taxonomy"?"Canal de clasificación y vinculación":"Canal",options:ANALYSIS_CHANNELS[surveyType],optionsBy:ANALYSIS_CHANNELS,dependsOn:"surveyType",clear:"Todos",always:true,testId:"score-channel-select"});
     if (groupView) fields.push({key:"group",label:"Grupo Score",options:filterOptions(config?.nps_groups || ["Todos"]),clear:"Todos",always:true,testId:"score-group-select"});
     if (linkingView) fields.push({key:"method",label:"Método de agrupación",options:causalMethodOptions,always:true});
-    if (gapsView) fields.push({key:"dimension",label:"Dimensión",options:filterOptions(dashboard?.controls.dimensions || [gapDimension]),always:true});
-    if (cohortsView) fields.push({key:"row",label:"Filas",options:filterOptions(dashboard?.controls.cohort_rows || [cohortRow]),always:true},{key:"column",label:"Columnas",options:filterOptions(dashboard?.controls.cohort_columns || [cohortCol]),always:true});
+    if (gapsView) fields.push({key:"dimension",label:"Dimensión",options:filterOptions(dashboard?.controls?.dimensions || [gapDimension]),always:true});
+    if (cohortsView) fields.push({key:"row",label:"Filas",options:filterOptions(dashboard?.controls?.cohort_rows || [cohortRow]),always:true},{key:"column",label:"Columnas",options:filterOptions(dashboard?.controls?.cohort_columns || [cohortCol]),always:true});
     const initial = inInsights ? initialFilters : initialAdminFilters;
     if (config && serviceOrigin && !initial.current) initial.current = {...values,surveyType:"canal",ingestChannel:"Web",deleteChannel:"Todos",channel:"Todos"};
     return <FilterPanel testId="analysis-filters" fields={fields} values={values} initial={initial.current || values} disabled={actionsDisabled || !serviceOrigin} commit={next=>{
@@ -1047,6 +1052,9 @@ export function App() {
   }
 
   function renderGapsPanel() {
+    if (dashboard?.empty_state) {
+      return <p className="empty-state">{dashboard.empty_state}</p>;
+    }
     const gapColumnLabel = dashboard?.gaps.gap_column_label || "Brecha vs Base";
     const periodLabel = compactPeriodLabel(dashboard?.context_label || "Periodo");
     const gapRows = (dashboard?.gaps.table || []).map((row) => ({
@@ -1057,12 +1065,18 @@ export function App() {
       [`% promotor [${periodLabel}]`]: row.promoter_rate == null ? "" : formatPercentage(Number(row.promoter_rate)),
       [`% detractor [${periodLabel}]`]: row.detractor_rate == null ? "" : formatPercentage(Number(row.detractor_rate)),
       [`NPS [${periodLabel}]`]: row.nps ?? "",
-      [gapColumnLabel]: row.gap_vs_base ?? ""
+      "N válido actual": row.valid_n ?? "",
+      "NPS mismo tópico mes anterior": row.base_nps ?? "—",
+      "N válido anterior": row.base_n ?? "",
+      [gapColumnLabel]: row.gap_vs_base ?? "—",
+      "Comparación": row.comparison_status === "comparable" ? "Comparable" : row.comparison_status === "missing_baseline" ? "Sin base" : "Muestra insuficiente"
     }));
     const gapTitle = dashboard?.gaps.title || "Brechas NPS";
     const gapSubtitle =
       dashboard?.gaps.subtitle ||
-      "Las barras comparan cada segmento del mes seleccionado con el NPS global del mes anterior.";
+      "Las barras comparan el NPS del mismo tópico entre meses: positivo, mejora; negativo, deterioro. " +
+      "Solo se muestran tópicos con el mínimo de respuestas válidas en ambos meses.";
+    const gapMinN = dashboard?.gaps.min_n ?? minN;
 
     return (
       <section className="panel stack-panel">
@@ -1072,7 +1086,7 @@ export function App() {
                 <h2>{gapTitle}</h2>
                 <p>{gapSubtitle}</p>
                 <p className="metric-note">
-                  NPS global del mes anterior: {formatNumber(dashboard?.gaps.base_nps)}
+                  Mes de comparación: {dashboard?.gaps.base_label || "Sin base"}. Mínimo: {gapMinN} respuestas válidas por tópico en cada mes.
                   {dashboard?.gaps.base_range?.start && dashboard?.gaps.base_range?.end
                     ? ` (${formatDateLabel(dashboard.gaps.base_range.start)} - ${formatDateLabel(dashboard.gaps.base_range.end)})`
                     : ""}
@@ -1080,7 +1094,7 @@ export function App() {
               </div>
             </div>
             <PlotFigure
-              emptyMessage="No hay datos suficientes para calcular brechas."
+              emptyMessage={dashboard?.gaps.empty_state || `No hay tópicos comparables: se necesitan al menos ${gapMinN} respuestas válidas del mismo tópico en cada mes. Consulta los volúmenes y el estado de comparación en la tabla.`}
               figure={dashboard?.gaps.figure}
               testId="gaps-figure"
             />
@@ -1318,6 +1332,14 @@ export function App() {
     );
   }
 
+  const insightPending = inInsights && (dashboardLoading || dashboardValidating ||
+    (insightTab === "linking" && (linkingLoading || linkingValidating)));
+  const insightFailed = inInsights && Boolean(dashboardError || (insightTab === "linking" && linkingError));
+  const dataPending = mainArea === "data" && (datasetLoading || datasetValidating);
+  const historyPending = (mainArea === "ingest" || (mainArea === "logs" && logRecord !== "telemetry")) &&
+    (uploadsLoading || uploadsValidating || helixUploadsLoading || helixUploadsValidating);
+  const viewPending = configLoading || configValidating || insightPending || dataPending || historyPending;
+
   function renderInsightsArea() {
     return (
       <section className="workspace-stack">
@@ -1421,7 +1443,7 @@ export function App() {
                 <button className="button secondary danger" disabled={actionsDisabled || deletionLoading || deletionValidating || !!deletionError || !deletionInventory || (!deletionInventory.total_uploads && !(effectiveDeletionChannel === "Todos" && deletionInventory.total_records))} onClick={()=>void handleDeleteNpsUpload()} type="button">Borrar todas las cargas del ámbito</button>
               </div>
             </section>
-            {deletionLoading ? <p role="status">Consultando cargas…</p> : deletionInventory && !deletionError ? <>
+            {deletionLoading || deletionValidating ? <LoadingState label="Consultando cargas…" /> : deletionInventory && !deletionError ? <>
               <UploadsTable activeUploadId={null} filter={historyFilter} filterPlaceholder="Filtrar esta página" onFilterChange={setHistoryFilter} disabled={actionsDisabled || deletionValidating} onDeleteUpload={upload=>void handleDeleteNpsUpload(upload)} uploads={deletionInventory.uploads} />
               <div className="inline-actions">
                 <button className="button secondary" type="button" disabled={actionsDisabled || deletionValidating || deletionOffset===0} onClick={()=>setDeletionOffset(Math.max(0,deletionOffset-deletionInventory.limit))}>Anterior</button>
@@ -1699,10 +1721,10 @@ export function App() {
           </section>
           {inInsights ? <GeographyTabs owners={geographicOwners} selected={serviceOrigin} disabled={actionsDisabled} onSelect={selectCompany}/> : null}
           <section className="workspace-stack">
-          {error ? (
-            <section className="error-banner" data-testid="error-banner">
+          {stableError || error ? (
+            <section className="error-banner" role="alert" data-testid="error-banner">
               <strong>Fallo operativo</strong>
-              <p>{error}</p>
+              <p>{stableError?.message || error}</p>
             </section>
           ) : null}
 
@@ -1727,13 +1749,13 @@ export function App() {
           ) : null}
 
           {config?.unassigned_nps_rows ? <section className="panel" role="status">{formatNumber(config.unassigned_nps_rows)} respuestas históricas sin tipo asignado. No participan en Canal ni Térmico; requieren una asignación explícita de su tipo.</section> : null}
-          {mainArea === "insights" && config && !dashboardLoading && !dashboardValidating ? renderInsightsArea() : null}
+          {inInsights && config && !viewPending && !insightFailed && dashboard ? renderInsightsArea() : null}
           {canAdmin && mainArea === "taxonomy" && config ? <TaxonomyStudio key={JSON.stringify(taxonomyContext)} context={taxonomyContext} classificationContext={classificationContext} onChange={refreshTaxonomy} disabled={actionsDisabled} /> : null}
           {!mobile && canAdmin && mainArea === "ingest" && ingestTab === "new" && config ? <TaxonomyIngestNotice context={taxonomyContext} revision={latestNpsUpload?.upload_id || ""} onOpen={() => setMainArea("taxonomy")} /> : null}
-          {!mobile && canAdmin && mainArea === "ingest" && config ? renderIngestArea() : null}
-          {canAdmin && mainArea === "data" && config ? renderDataArea() : null}
+          {!mobile && canAdmin && mainArea === "ingest" && config && !viewPending ? renderIngestArea() : null}
+          {canAdmin && mainArea === "data" && config && !viewPending && !datasetError ? renderDataArea() : null}
 
-          {canAdmin && config && mainArea === "logs" && logRecord !== "telemetry" ? renderIngestArea(logRecord) : null}
+          {canAdmin && config && mainArea === "logs" && logRecord !== "telemetry" && !viewPending ? renderIngestArea(logRecord) : null}
           {canAdmin && config && (mainArea === "business" || (mainArea === "logs" && logRecord === "telemetry")) ? (
             <SettingsSheet
               taxonomyContext={taxonomyContext}
@@ -1747,6 +1769,8 @@ export function App() {
               hierarchySaving={isSavingHierarchy}
               reportDimensionAnalysis={reportDimensionAnalysis}
               onReprocess={handleReprocess}
+              minN={minN}
+              setMinN={setMinN}
               minNCross={minNCross}
               minSimilarity={minSimilarity}
               maxDaysApart={maxDaysApart}
@@ -1764,11 +1788,9 @@ export function App() {
             />
           ) : null}
 
-          {(configLoading || dashboardLoading || datasetLoading || (mainArea === "insights" && dashboardValidating)) && (!dashboard || !config || mainArea === "insights") ? (
-            <section className="panel">
-              <p className="empty-state">Preparando la vista operativa...</p>
-            </section>
-          ) : null}
+          {viewPending ? <LoadingState label="Cargando contenido…" /> :
+            isGeneratingReport ? <LoadingState label="Generando informe o edición publicada…" mode="refresh" /> :
+            isMutating || isSavingHierarchy ? <LoadingState label="Procesando operación…" mode="refresh" /> : null}
         </section>
       </main>
       <footer className="footer"><strong>{BRAND.product} · BBVA</strong><span>Digital Client Experience · Banca de Empresas e Instituciones</span><span>{BRAND.initiative_credit} {BRAND.initiative_name}</span></footer>

@@ -1283,7 +1283,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         gap_dimension: str = "Palanca",
         cohort_row: str = "Palanca",
         cohort_col: str = "Canal",
-        min_n: int = 200,
+        min_n: Optional[int] = Query(default=None, ge=1),
         min_n_cross: int = 30,
         theme_mode: str = "light",
         dashboard_layer: DashboardService = Depends(get_dashboard_service),
@@ -1363,6 +1363,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         max_days_apart: int = LINK_MAX_DAYS_APART,
         touchpoint_source: str = "",
         report_dimension_analysis: str = "",
+        min_n: Optional[int] = Query(default=None, ge=1),
         dashboard_layer: DashboardService = Depends(get_dashboard_service),
     ) -> Response:
         try:
@@ -1383,6 +1384,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 max_days_apart=max_days_apart,
                 touchpoint_source=touchpoint_source,
                 report_dimension_analysis=report_dimension_analysis,
+                min_n=min_n,
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1412,7 +1414,8 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         pop_month: str = "Todos",
         nps_group: Optional[str] = None,
         score_channel: Optional[str] = None,
-        min_n: int = 200,
+        min_n: Optional[int] = Query(default=None, ge=1),
+        min_n_cross: int = 30,
         min_similarity: float = LINK_MIN_SIMILARITY,
         max_days_apart: int = LINK_MAX_DAYS_APART,
         touchpoint_source: str = "",
@@ -1435,6 +1438,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 nps_group=nps_group,
                 score_channel=score_channel or request.query_params.get("taxonomy_channel"),
                 min_n=min_n,
+                min_n_cross=min_n_cross,
                 min_similarity=min_similarity,
                 max_days_apart=max_days_apart,
                 touchpoint_source=touchpoint_source,

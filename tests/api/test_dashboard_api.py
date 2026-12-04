@@ -12,9 +12,12 @@ from fastapi.testclient import TestClient
 from pptx import Presentation
 
 from nps_lens.analytics.drivers import compute_nps_from_scores
+from nps_lens.analytics.signal_quality import actionable_rows
 from nps_lens.api.app import create_app
+from nps_lens.core.metrics import summarize
 from nps_lens.domain.helix_links import build_helix_incident_url_lookup, enrich_helix_incident_links
 from nps_lens.domain.models import UploadContext
+from nps_lens.domain.survey_scope import filter_channels
 from nps_lens.reports.executive_ppt import BusinessPptResult
 from nps_lens.settings import Settings
 from nps_lens.testing.fixtures import fixture_excel
@@ -288,20 +291,26 @@ def test_dashboard_context_nps_and_dataset_views_are_restored(tmp_path: Path) ->
         keys(dashboard_payload)
     )
     assert "comparison" not in dashboard_payload
+    assert dashboard_payload["gaps"]["comparison_basis"] == "same_topic_previous_month_v1"
+    assert dashboard_payload["gaps"]["table"]
     for gap in dashboard_payload["gaps"]["table"]:
-        assert gap["gap_vs_base"] == pytest.approx(
-            gap["nps"] - dashboard_payload["gaps"]["base_nps"]
-        )
+        assert gap["gap_vs_base"] is None
+        assert gap["base_nps"] is None
+        assert gap["base_n"] == 0
+        assert gap["comparison_status"] == "missing_baseline"
         assert 0 <= gap["detractors"] <= gap["valid_n"] <= gap["n"]
     assert dashboard_payload["context_label"]
     assert "todos los grupos NPS" in dashboard_payload["overview"]["topic_scope"]["title"]
     assert "tópico > problema" in dashboard_payload["overview"]["topic_scope"]["subtitle"]
-    assert "NPS global del mes anterior" in dashboard_payload["gaps"]["subtitle"]
+    assert "NPS del mismo tópico del mes anterior" in dashboard_payload["gaps"]["subtitle"]
+    assert "ambos meses" in dashboard_payload["gaps"]["subtitle"]
+    assert "significación estadística" in dashboard_payload["gaps"]["subtitle"]
+    assert dashboard_payload["gaps"]["min_n"] == 20
     assert dashboard_payload["kpis"]["samples"] > 0
     assert dashboard_payload["kpis"]["neutral_rate"] is not None
     assert "Canal: Todos" in dashboard_payload["context_pills"]
     assert dashboard_payload["gaps"]["base_nps"] is None
-    assert dashboard_payload["gaps"]["table"] == []
+    assert dashboard_payload["gaps"]["figure"] is None
     assert dashboard_payload["scope"]["cumulative"]["label"].startswith("Datos acumulados hasta")
     assert dashboard_payload["scope"]["cumulative"]["note"].startswith(
         "KPIs agregados para el periodo del "
@@ -350,8 +359,27 @@ def test_dashboard_context_nps_and_dataset_views_are_restored(tmp_path: Path) ->
     )
     assert filtered_dashboard_response.status_code == 200
     filtered_dashboard_payload = filtered_dashboard_response.json()
-    assert filtered_dashboard_payload["kpis"] == dashboard_payload["kpis"]
-    assert filtered_dashboard_payload["gaps"] == dashboard_payload["gaps"]
+    web = filter_channels(scope_records, "Web")
+    expected_web = summarize(web)
+    assert filtered_dashboard_payload["kpis"]["samples"] == expected_web.n
+    assert filtered_dashboard_payload["kpis"]["classic_nps"] == pytest.approx(
+        expected_web.nps_classic_pp
+    )
+    assert filtered_dashboard_payload["kpis"]["samples"] < dashboard_payload["kpis"]["samples"]
+    # Group Score only affects topic exploration, not NPS or gaps.
+    web_all = client.get(
+        "/api/dashboard/nps",
+        params={
+            "service_origin": "BBVA México",
+            "survey_type": "termico",
+            "pop_year": "2026",
+            "pop_month": "03",
+            "score_channel": "Web",
+            "nps_group": "Todos",
+        },
+    ).json()
+    assert filtered_dashboard_payload["kpis"] == web_all["kpis"]
+    assert filtered_dashboard_payload["gaps"] == web_all["gaps"]
 
     data_response = client.get(
         "/api/dashboard/data/nps",
@@ -374,7 +402,7 @@ def test_dashboard_context_nps_and_dataset_views_are_restored(tmp_path: Path) ->
     assert len(data_payload["rows"]) == 5
 
 
-def test_channel_only_selects_gap_topics_and_never_changes_nps_calculations(
+def test_channel_filters_nps_and_same_topic_monthly_gaps(
     tmp_path: Path,
 ) -> None:
     app = create_app(_settings(tmp_path))
@@ -404,16 +432,36 @@ def test_channel_only_selects_gap_topics_and_never_changes_nps_calculations(
     records = app.state.dashboard_service._load_nps_df(context)
     current = app.state.dashboard_service._apply_population_filters(records, "2026", "03")
 
-    assert payload["kpis"] == unfiltered["kpis"]
-    assert payload["scope"] == unfiltered["scope"]
-    assert payload["gaps"]["base_nps"] == unfiltered["gaps"]["base_nps"]
-    spans_multiple_channels = False
+    web = filter_channels(current, "Web")
+    prior = filter_channels(
+        app.state.dashboard_service._apply_population_filters(records, "2026", "02"), "Web"
+    )
+    assert payload["kpis"]["samples"] == summarize(web).n
+    assert payload["kpis"]["classic_nps"] == pytest.approx(summarize(web).nps_classic_pp)
+    assert unfiltered["kpis"]["samples"] == summarize(current).n
+    assert payload["kpis"]["samples"] < unfiltered["kpis"]["samples"]
+    assert payload["cohorts"]["analysis_channel"] == "Web"
+    assert payload["gaps"]["comparison_basis"] == "same_topic_previous_month_v1"
+    current_topics, prior_topics = actionable_rows(web), actionable_rows(prior)
+    comparable = 0
     for row in payload["gaps"]["table"]:
-        topic_population = current.loc[current["Palanca"].eq(row["value"])]
-        spans_multiple_channels |= topic_population["Canal"].nunique() > 1
-        assert row["n"] == len(topic_population)
-        assert row["nps"] == pytest.approx(compute_nps_from_scores(topic_population["NPS"]))
-    assert spans_multiple_channels
+        topic = current_topics.loc[current_topics["Palanca"].str.strip().eq(row["value"])]
+        base = prior_topics.loc[prior_topics["Palanca"].str.strip().eq(row["value"])]
+        assert row["n"] == len(topic)
+        assert row["valid_n"] == summarize(topic).n
+        assert row["base_n"] == summarize(base).n
+        assert row["nps"] == pytest.approx(compute_nps_from_scores(topic["NPS"]))
+        if row["base_n"]:
+            assert row["base_nps"] == pytest.approx(compute_nps_from_scores(base["NPS"]))
+        else:
+            assert row["base_nps"] is None
+        if min(row["valid_n"], row["base_n"]) >= payload["gaps"]["min_n"]:
+            comparable += 1
+            assert row["comparison_status"] == "comparable"
+            assert row["gap_vs_base"] == pytest.approx(row["nps"] - row["base_nps"])
+        else:
+            assert row["gap_vs_base"] is None
+    assert comparable > 0
 
 
 def test_generate_ppt_report_with_valid_nps_and_no_helix_omits_causal_section(
@@ -450,7 +498,8 @@ def test_generate_ppt_report_uses_helix_inside_causal_window_across_month_bounda
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    app = create_app(_settings(tmp_path))
+    settings = _settings(tmp_path)
+    app = create_app(settings)
     client = TestClient(app)
     _upload_nps_link_evidence(client)
     helix_fixture = _build_helix_out_of_period_fixture(tmp_path / "helix-february.xlsx")
@@ -472,6 +521,19 @@ def test_generate_ppt_report_uses_helix_inside_causal_window_across_month_bounda
             },
         )
     assert upload_response.status_code == 200
+    params = {
+        "service_origin": "BBVA México",
+        "survey_type": "termico",
+        "service_origin_n1": "Senda",
+        "pop_year": "2026",
+        "pop_month": "03",
+        "score_channel": "Web",
+    }
+    blocked = client.get("/api/dashboard/linking", params=params).json()
+    assert blocked["available"] is False
+    assert blocked["diagnostics"]["evaluation_reason"] == "channel_mapping_missing"
+    assert blocked["diagnostics"]["evidence_pairs"] == 0
+    settings.service_origin_n2_map["BBVA México"] = {"Web": ["Senda"]}
     service = app.state.dashboard_service
     monkeypatch.setattr(service, "_persist_artifact", _persist_artifact_in_tmp(tmp_path))
 
@@ -490,14 +552,6 @@ def test_generate_ppt_report_uses_helix_inside_causal_window_across_month_bounda
 
     assert report.content
     assert report.slide_count > 6
-    params = {
-        "service_origin": "BBVA México",
-        "survey_type": "termico",
-        "service_origin_n1": "Senda",
-        "pop_year": "2026",
-        "pop_month": "03",
-        "score_channel": "Web",
-    }
     linked = client.get("/api/dashboard/linking", params=params).json()
     assert linked["diagnostics"]["evidence_pairs"] == 2
     outside = client.get("/api/dashboard/linking", params={**params, "max_days_apart": "10"}).json()
@@ -749,7 +803,9 @@ def test_generate_ppt_report_does_not_silently_hide_failed_causal_analysis(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
-    app = create_app(_settings(tmp_path))
+    settings = _settings(tmp_path)
+    settings.service_origin_n2_map["BBVA México"] = {"Web": ["Senda"]}
+    app = create_app(settings)
     client = TestClient(app)
     _upload_nps_march(client)
     helix_fixture = _build_helix_mixed_dates_fixture(tmp_path / "helix-mixed-dates-report.xlsx")
@@ -1060,6 +1116,7 @@ def test_dashboard_report_endpoint_respects_selected_period_and_baseline_history
             "pop_month": "03",
             "nps_group": "Todos",
             "min_n": 50,
+            "score_channel": "Todos",
             "min_similarity": 0.25,
             "max_days_apart": 10,
             "touchpoint_source": "domain_touchpoint",
@@ -1096,7 +1153,11 @@ def test_dashboard_report_endpoint_respects_selected_period_and_baseline_history
                 for paragraph in shape.text_frame.paragraphs:
                     all_texts.append(" ".join((paragraph.text or "").split()))
 
-    assert any("mayor brecha NPS negativa frente a la base global" in text for text in all_texts)
+    assert any(
+        "mayor brecha NPS negativa frente al mismo tópico del mes anterior" in text
+        for text in all_texts
+    )
+    assert not any("frente a la base global" in text for text in all_texts)
     assert not any("Qué ha cambiado en Subpalanca" in text for text in all_texts)
     dashboard = client.get(
         "/api/dashboard/nps",
@@ -1108,12 +1169,16 @@ def test_dashboard_report_endpoint_respects_selected_period_and_baseline_history
             "pop_month": "03",
             "score_channel": "Todos",
             "gap_dimension": "Palanca",
+            "min_n": 50,
         },
     )
     assert dashboard.status_code == 200
     gaps = dashboard.json()["gaps"]
     gap_table = next(shape.table for shape in presentation.slides[4].shapes if shape.has_table)
-    expected = [row for row in gaps["table"] if row["gap_vs_base"] < 0][:4]
+    expected = [
+        row for row in gaps["table"] if row["gap_vs_base"] is not None and row["gap_vs_base"] < 0
+    ][:4]
+    assert expected
     assert len(gap_table.rows) == len(expected) + 1
     for ppt_row, app_row in zip(list(gap_table.rows)[1:], expected, strict=True):
         assert ppt_row.cells[0].text == app_row["value"]
@@ -1121,8 +1186,10 @@ def test_dashboard_report_endpoint_respects_selected_period_and_baseline_history
             app_row["gap_vs_base"], abs=0.0051
         )
         assert float(ppt_row.cells[3].text.replace(",", ".")) == pytest.approx(
-            gaps["base_nps"], abs=0.0051
+            app_row["base_nps"], abs=0.0051
         )
+        assert int(ppt_row.cells[4].text.replace(".", "")) == app_row["valid_n"]
+        assert int(ppt_row.cells[5].text.replace(".", "")) == app_row["base_n"]
 
 
 def test_views_share_canonical_evidence(tmp_path, monkeypatch):
@@ -1182,3 +1249,29 @@ def test_views_share_canonical_evidence(tmp_path, monkeypatch):
     assert len(calls) == 1
     assert first["core"] is second["core"]
     assert set(first["core"]["links_df"]["classification_signature"]) == {"source-artifact"}
+
+
+def test_empty_dashboard_keeps_filter_controls(tmp_path: Path) -> None:
+    app = create_app(_settings(tmp_path))
+    with TestClient(app) as client:
+        _upload_nps_link_evidence(client)
+        response = client.get(
+            "/api/dashboard/nps",
+            params={
+                "service_origin": "BBVA México",
+                "survey_type": "termico",
+                "pop_year": "2025",
+                "pop_month": "08",
+                "min_n": 30,
+                "min_n_cross": 40,
+            },
+        )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["empty_state"]
+    assert payload["kpis"]["samples"] == 0
+    assert payload["controls"]["dimensions"] == ["Palanca", "Subpalanca"]
+    assert payload["controls"]["cohort_rows"]
+    assert payload["controls"]["cohort_columns"]
+    assert payload["controls"]["min_n"] == 30
+    assert payload["controls"]["min_n_cross"] == 40

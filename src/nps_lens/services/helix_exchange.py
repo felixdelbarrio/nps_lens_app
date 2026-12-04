@@ -33,7 +33,7 @@ from nps_lens.analytics.taxonomy import MODES
 from nps_lens.domain.models import UploadContext
 from nps_lens.domain.record_identity import analytical_response_ids
 from nps_lens.domain.survey_scope import canonical_channels, filter_channels
-from nps_lens.ingest.helix_dates import incident_occurrence_dates
+from nps_lens.ingest.helix_dates import incident_creation_dates
 from nps_lens.ingest.helix_incidents import deduplicate_helix_incidents
 from nps_lens.repositories.analysis_revision import ensure_analysis_revisions
 from nps_lens.services.analysis_horizon import analysis_horizon, eligible_helix
@@ -450,7 +450,14 @@ class HelixExchange:
         source = filter_channels(source, scope.get("score_channel"))
         all_incidents = deduplicate_helix_incidents(incidents)
         _, incidents = eligible_helix(
-            all_incidents, horizon, channel_assignments or [], comments=source
+            all_incidents,
+            horizon,
+            channel_assignments or [],
+            comments=source,
+            require_channel_mapping=bool(
+                scope.get("score_channel")
+                and str(scope["score_channel"]).casefold() not in {"todos", "all"}
+            ),
         )
         available = self.taxonomy.available(context, source, self.taxonomy.registry(context))
         frame = (
@@ -461,7 +468,7 @@ class HelixExchange:
         frame.attrs["classification_signature"] = frame.attrs.get(
             "classification_signature", digest([mode, "classification_pending"])
         )
-        incident_dates = incident_occurrence_dates(incidents)[0]
+        incident_dates = incident_creation_dates(incidents)
         pairable = pairable_comment_mask(
             frame.get("Fecha", pd.Series(pd.NaT, index=frame.index)),
             incident_dates,
@@ -488,7 +495,7 @@ class HelixExchange:
             {"id": key, "description": text}
             for key, text in zip(ids, incidents["_incident_semantic_text"], strict=False)
         ]
-        for row, date in zip(rows, incident_occurrence_dates(incidents)[0], strict=False):
+        for row, date in zip(rows, incident_creation_dates(incidents), strict=False):
             row["date"] = date.isoformat() if pd.notna(date) else ""
         labels = {
             mode: frame[["Palanca", "Subpalanca"]].to_numpy().tolist()
@@ -1013,7 +1020,7 @@ class HelixExchange:
             for key, text, stamp in zip(
                 original_frame["Incident Number"],
                 build_incident_text(original_frame),
-                incident_occurrence_dates(original_frame)[0],
+                incident_creation_dates(original_frame),
                 strict=False,
             )
         }
@@ -1213,13 +1220,16 @@ class HelixExchange:
             raise ValueError(
                 "Importa la respuesta Helix completa para la lente activa antes de usar vinculación semántica LLM."
             )
-        nps_topics = dict(zip(analytical_response_ids(focus), build_nps_topic(focus), strict=False))
+        response_ids = analytical_response_ids(focus)
+        nps_topics = dict(zip(response_ids, build_nps_topic(focus), strict=False))
         nps_dates = dict(
             zip(
-                analytical_response_ids(focus),
+                response_ids,
                 pd.to_datetime(
                     focus.get("Fecha", pd.Series(index=focus.index, dtype="datetime64[ns]")),
                     errors="coerce",
+                    format="mixed",
+                    utc=True,
                 ),
                 strict=False,
             )
@@ -1227,10 +1237,28 @@ class HelixExchange:
         incident_dates = dict(
             zip(
                 incidents["Incident Number"].astype(str),
-                incident_occurrence_dates(incidents)[0],
+                incident_creation_dates(incidents),
                 strict=False,
             )
         )
+        # Evaluate the bounded candidate set once, not once per candidate and again
+        # per accepted link. The common policy remains the only temporal predicate.
+        candidate_pairs = pd.DataFrame.from_records(
+            (
+                (key, comment)
+                for key in incident_ids
+                for comment in current[key]["candidates"]
+                if comment in nps_topics
+            ),
+            columns=["incident_id", "nps_id"],
+        )
+        temporal = temporal_mask(
+            candidate_pairs["nps_id"].map(nps_dates),
+            candidate_pairs["incident_id"].map(incident_dates),
+            max_days_apart,
+        )
+        candidate_pairs = candidate_pairs.loc[temporal]
+        eligible_pairs = set(candidate_pairs.itertuples(index=False, name=None))
         rows = [
             {
                 "nps_id": link["nps_id"],
@@ -1254,10 +1282,7 @@ class HelixExchange:
             for key, row in current.items()
             if key in incident_ids
             for link in row["links"]
-            if link["nps_id"] in nps_topics
-            and temporal_mask(
-                nps_dates.get(link["nps_id"]), incident_dates.get(key), max_days_apart
-            )
+            if (key, link["nps_id"]) in eligible_pairs
         ]
         result = pd.DataFrame(
             rows,
@@ -1279,23 +1304,14 @@ class HelixExchange:
             ],
         )
 
-        candidates = {
-            key: [
-                comment
-                for comment in current[key]["candidates"]
-                if comment in nps_topics
-                and temporal_mask(nps_dates.get(comment), incident_dates.get(key), max_days_apart)
-            ]
-            for key in incident_ids
-        }
         result.attrs = cast(
             Any,
             {
                 **result.attrs,
                 **evaluation_diagnostic(
                     eligible=len(incident_ids),
-                    candidate_count=sum(map(len, candidates.values())),
-                    with_candidates=sum(bool(values) for values in candidates.values()),
+                    candidate_count=len(eligible_pairs),
+                    with_candidates=int(candidate_pairs["incident_id"].nunique()),
                     matches=len(result),
                     reason=(
                         "classification_pending"

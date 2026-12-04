@@ -25,10 +25,6 @@ from pptx.oxml.xmlchemy import OxmlElement
 from pptx.util import Inches, Pt
 
 from nps_lens.analytics.causal_evidence import EVIDENCE_COPY, engine_quality, link_confidence_label
-from nps_lens.analytics.channel_topic_scope import (
-    restrict_to_topics,
-    topics_observed_in_channel,
-)
 from nps_lens.analytics.drivers import grouped_driver_stats
 from nps_lens.analytics.incident_attribution import (
     TOUCHPOINT_SOURCE_BROKEN_JOURNEYS,
@@ -47,7 +43,7 @@ from nps_lens.design.tokens import (
 from nps_lens.domain.analysis_labels import TOPIC_METRIC_CAPTION, negative_gap_headline
 from nps_lens.domain.causal_methods import get_causal_method_spec
 from nps_lens.domain.privacy import redact_operational_snippet, redact_public_payload
-from nps_lens.domain.survey_scope import survey_label
+from nps_lens.domain.survey_scope import filter_channels, survey_label
 from nps_lens.domain.topic_labels import topic_paths
 from nps_lens.platform.resources import resource_root
 from nps_lens.reports.chart_renderer import render_png
@@ -85,6 +81,7 @@ from nps_lens.services.analytics.kpis_service import (
     format_percentage,
     format_volume,
 )
+from nps_lens.settings import DEFAULT_UI_MIN_N_NPS_GAPS
 from nps_lens.ui.charts import (
     _compact_axis_label,
     chart_causal_entity_bar,
@@ -466,8 +463,7 @@ def _period_overview(
         temporal_deltas.get("detractor_rate", {}) if isinstance(temporal_deltas, dict) else {}
     )
     driver_col = "Subpalanca" if "Subpalanca" in current_nps_df.columns else "Palanca"
-    topic_keys = topics_observed_in_channel(current_nps_df, driver_col, topic_channel)
-    driver_source = actionable_rows(restrict_to_topics(current_nps_df, driver_col, topic_keys))
+    driver_source = actionable_rows(filter_channels(current_nps_df, topic_channel))
     if driver_col not in driver_source.columns:
         driver_col = "Palanca"
     if driver_col == "Subpalanca":
@@ -638,10 +634,12 @@ def _build_overview_figure(
 
 
 def _build_gap_figure(gap_df: pd.DataFrame, *, panel_height_in: float) -> Optional[go.Figure]:
-    """Style the same globally referenced gap rows used by the dashboard."""
+    """Style the same comparable topic gaps used by the dashboard."""
     if gap_df.empty:
         return None
     fig = chart_driver_bar(gap_df, get_theme("light"))
+    if fig is None:
+        return None
     row_count = min(12, len(gap_df))
     rendered_labels = [str(value) for value in list(getattr(fig.data[0], "y", []))]
     label_count = len(rendered_labels) or row_count
@@ -669,7 +667,7 @@ def _build_gap_figure(gap_df: pd.DataFrame, *, panel_height_in: float) -> Option
         title_text="",
     )
     fig.update_xaxes(
-        title_text="Brecha NPS vs base global (pts)",
+        title_text="Brecha NPS vs mismo tópico (pts)",
         tickfont=dict(size=10, family=BBVA_FONT_BODY),
         title_font=dict(size=11, family=BBVA_FONT_MEDIUM),
         nticks=5,
@@ -1913,17 +1911,17 @@ def _build_dimension_view_model(
     baseline_source_period: pd.DataFrame,
     topic_channel: str,
     gap_population: GapPopulation | None = None,
+    min_n: int = DEFAULT_UI_MIN_N_NPS_GAPS,
 ) -> DimensionViewModel:
-    topic_source = current_source_period if not current_source_period.empty else selected_raw
-    topic_keys = topics_observed_in_channel(topic_source, dimension, topic_channel)
-    selected_raw = restrict_to_topics(selected_raw, dimension, topic_keys)
+    selected_raw = filter_channels(selected_raw, topic_channel)
     gaps = nps_gaps(
         gap_population.current if gap_population else current_source_period,
         gap_population.baseline if gap_population else baseline_source_period,
         dimension,
         channel=topic_channel,
+        min_n=min_n,
     )
-    current_source_period = restrict_to_topics(current_source_period, dimension, topic_keys)
+    current_source_period = filter_channels(current_source_period, topic_channel)
     gap_table = select_negative_gap_rows(gaps.rows, max_rows=EDITORIAL_LIMITS.max_change_rows)
     gap_figure = _build_gap_figure(gaps.rows, panel_height_in=2.58)
     metric_source = current_source_period if not current_source_period.empty else selected_raw
@@ -1933,6 +1931,7 @@ def _build_dimension_view_model(
         base_n=gaps.base_n,
         gap_figure=gap_figure,
         topic_table_df=_build_topic_dimension_table(metric_source, dimension=dimension),
+        gap_min_n=min_n,
     )
 
 
@@ -1986,6 +1985,7 @@ def _build_presentation_context(
     period_kpis: Optional[dict[str, object]] = None,
     evidence_channel: Optional[str] = None,
     gap_population: GapPopulation | None = None,
+    min_n: int = DEFAULT_UI_MIN_N_NPS_GAPS,
 ) -> PresentationContext:
     if period_start > period_end:
         raise ReportCoherenceError("El inicio del periodo no puede ser posterior a su fin.")
@@ -2005,8 +2005,10 @@ def _build_presentation_context(
                     f"Los datos de {column} no corresponden al ámbito del informe."
                 )
     period_label = f"{_safe_date(period_start)} → {_safe_date(period_end)}"
+    if comparison_nps_df is not None:
+        comparison_nps_df = filter_channels(comparison_nps_df, topic_channel)
     if selected_nps_df is not None:
-        selected_nps_df = selected_nps_df.copy()
+        selected_nps_df = filter_channels(selected_nps_df, topic_channel).copy()
         for col in ("Comment", "Comentario", "comment_txt", "_text_norm"):
             if col in selected_nps_df:
                 selected_nps_df[col] = (
@@ -2115,6 +2117,7 @@ def _build_presentation_context(
             baseline_source_period=baseline_source_period,
             topic_channel=topic_channel,
             gap_population=gap_population,
+            min_n=min_n,
         ),
         "Subpalanca": _build_dimension_view_model(
             dimension="Subpalanca",
@@ -2123,6 +2126,7 @@ def _build_presentation_context(
             baseline_source_period=baseline_source_period,
             topic_channel=topic_channel,
             gap_population=gap_population,
+            min_n=min_n,
         ),
     }
 
@@ -3043,7 +3047,7 @@ def _fill_template_deck(
 
     change = prs.slides[4]
     change_rows = [
-        ["Tópico", "Brecha NPS", "NPS tópico", "NPS base global", "n tópico", "n base global"]
+        ["Tópico", "Brecha NPS", "NPS tópico", "NPS base tópico", "n válido", "n base válido"]
     ]
     for row in view.gap_table_df.head(4).itertuples():
         change_rows.append(
@@ -3051,9 +3055,9 @@ def _fill_template_deck(
                 str(row.value),
                 _fmt_signed_or_nd(row.gap_vs_base),
                 _fmt_num_or_nd(row.nps),
-                _fmt_num_or_nd(view.base_nps),
-                _fmt_count_or_nd(row.n),
-                _fmt_count_or_nd(view.base_n),
+                _fmt_num_or_nd(row.base_nps),
+                _fmt_count_or_nd(row.valid_n),
+                _fmt_count_or_nd(row.base_n),
             ]
         )
     worst = change_rows[1] if len(change_rows) > 1 else ["Sin deterioro", "n/d"]
@@ -3062,12 +3066,13 @@ def _fill_template_deck(
         (
             negative_gap_headline(view.gap_table_df) + channel_scope
             if len(change_rows) > 1
-            else "Sin brechas negativas frente al mes anterior global"
+            else "Sin brechas negativas comparables frente al mes anterior"
         ),
     )
     _set_template_text(
         change.shapes[2],
-        "NPS del tópico − NPS global del mes anterior (puntos)\nTodos los grupos NPS",
+        "NPS del tópico − NPS del mismo tópico del mes anterior (puntos)\n"
+        f"Comentarios accionables · Todos los grupos · Mín. {view.gap_min_n} válidas/tópico y mes",
         size=11,
         bold=True,
         color="FFFFFF",
@@ -3077,7 +3082,7 @@ def _fill_template_deck(
     change.shapes[4].height = Inches(0.78)
     _set_template_text(
         change.shapes[4],
-        f"Brechas vs base global\nActual {context.gap_current_label}\nBase {context.gap_baseline_label}",
+        f"Brechas vs mismo tópico\nActual {context.gap_current_label}\nBase {context.gap_baseline_label}",
         size=11,
         bold=True,
         color="FFFFFF",
@@ -3088,7 +3093,7 @@ def _fill_template_deck(
         (
             f"{negative_gap_headline(view.gap_table_df)} ({worst[1]} puntos)."
             if len(change_rows) > 1
-            else "No hay tópicos con un NPS inferior al NPS global del mes anterior."
+            else "No hay deterioros comparables con volumen suficiente frente al mes anterior."
         ),
         size=11,
         bold=True,
@@ -3281,6 +3286,7 @@ def generate_business_review_ppt(
     report_context: Optional[dict[str, object]] = None,
     evidence_channel: Optional[str] = None,
     gap_population: GapPopulation | None = None,
+    min_n: int = DEFAULT_UI_MIN_N_NPS_GAPS,
 ) -> BusinessPptResult:
     """Build the single BBVA thermal-causality deck for the selected period."""
     if attribution_df is not None and not attribution_df.empty:
@@ -3316,6 +3322,7 @@ def generate_business_review_ppt(
         period_kpis=period_kpis,
         evidence_channel=evidence_channel,
         gap_population=gap_population,
+        min_n=min_n,
     )
 
     scope = _dict_payload((report_context or {}).get("scope", {}))
@@ -3354,7 +3361,7 @@ def generate_business_review_ppt(
         f"Periodo VoC: {context.period_label} · Tópicos: {context.topic_channel}\n"
         f"Canal de evidencias Helix–VoC: {context.causal.channel}\n"
         "Los NPS globales usan todas las respuestas válidas, con y sin comentario.\n"
-        "Las métricas de tópicos usan todas sus opiniones; el canal selecciona los tópicos.\n"
+        "Las métricas de tópicos usan opiniones del canal seleccionado, de todos los grupos NPS.\n"
         "Las incidencias pueden preceder al periodo VoC dentro de la ventana de vinculación.\n"
         f"{quality['message']}\n"
         + " ".join(quality["warnings"])

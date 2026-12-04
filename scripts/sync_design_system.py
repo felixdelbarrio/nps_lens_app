@@ -19,7 +19,11 @@ def synchronize(check: bool = False) -> None:
         .read_text(encoding="utf-8")
         .replace("export const icons", "const icons", 1)
     )
+    loading = (
+        (DESIGN / "loading.js").read_text(encoding="utf-8").replace("export function ", "function ")
+    )
     filters = (DESIGN / "filters.js").read_text(encoding="utf-8")
+    filters = filters.replace('import { beginLoading, resetLoading } from "./loading.js";\n', "", 1)
     filters = filters.replace('import { icons } from "./icons.js";\n', "", 1).replace(
         "export function ", "function "
     )
@@ -37,8 +41,8 @@ def synchronize(check: bool = False) -> None:
         WEB
         / "FilterControls.html": (
             f"<script>\n{generated}window.NpsUI = (() => {{\n"
-            f"{icons}\n{filters}\n{geography}\n{tables}\n"
-            "return {icons,mountFilters,chartLayout,mountChart,mountGeographies,geographyOptions,tableColumnKind,recordTableKinds,tableLayout};\n"
+            f"{icons}\n{loading}\n{filters}\n{geography}\n{tables}\n"
+            "return {icons,loadingMarkup,beginLoading,resetLoading,mountFilters,chartLayout,mountChart,mountGeographies,geographyOptions,tableColumnKind,recordTableKinds,tableLayout};\n"
             "})();\n</script>\n"
         ),
     }

@@ -2,7 +2,9 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from io import BytesIO
 from threading import Barrier
+from zipfile import ZipFile
 
 import pandas as pd
 import pytest
@@ -195,3 +197,53 @@ def test_history_order_tracks_commit_not_parser_start(tmp_path, monkeypatch):
     result = service.delete_upload(last["upload_id"], AR, kind="canal", channel="Web")
     assert result["restored_records"] == 1
     assert frame(client).NPS.tolist() == [2]
+
+
+def test_partial_month_replay_preserves_unique_population_and_survey_scopes(tmp_path, monkeypatch):
+    client = client_for(tmp_path, monkeypatch)
+    partial = [row(id="a", Fecha="2026-08-01", score=0), row(id="b", Fecha="2026-08-15", score=10)]
+    full = partial + [row(id="c", Fecha="2026-08-31", score=8)]
+    assert upload(client, partial)["status"] == "completed"
+    full_payload = workbook(full)
+    result = upload(client, full_payload)
+    assert result["status"] == "completed"
+    assert result["inserted_rows"] == 1
+    assert result["duplicate_historical_rows"] == 2
+    assert upload(client, full_payload)["status"] == "duplicate_upload"
+    # XLSX container metadata can change while its records remain identical.
+    # A different file is processed, but must not insert or update any opinion.
+    regenerated = BytesIO(full_payload)
+    with ZipFile(regenerated, "a") as archive:
+        archive.comment = b"regenerated synthetic workbook"
+    different_payload = regenerated.getvalue()
+    assert different_payload != full_payload
+    replay = upload(client, different_payload)
+    assert replay["status"] == "completed"
+    assert replay["inserted_rows"] == replay["updated_rows"] == 0
+    assert replay["duplicate_historical_rows"] == 3
+    assert upload(client, list(reversed(partial)))["status"] == "completed"
+    assert len(frame(client)) == 3
+    assert frame(client)._business_key.is_unique
+    assert upload(client, [row(id="a", score=10)], kind="termico")["status"] == "completed"
+    assert (
+        upload(client, [row(owner="Mexico", id="a", score=10)], country="BBVA México")["status"]
+        == "completed"
+    )
+    assert upload(client, [row(channel="App", id="mobile")], channel="App")["status"] == "completed"
+    assert len(frame(client, channel="Web")) == 3
+    assert len(frame(client, channel="App")) == 1
+    assert len(frame(client, kind="termico")) == 1
+    assert len(frame(client, owner="BBVA México")) == 1
+
+
+def test_conflicting_channel_identity_rolls_back_without_overwriting(tmp_path, monkeypatch):
+    client = client_for(tmp_path, monkeypatch)
+    assert upload(client, [row(id="shared", score=2)])["status"] == "completed"
+    result = upload(
+        client,
+        [row(channel="App", id="shared", score=10), row(channel="App", id="new")],
+        channel="App",
+    )
+    assert result["status"] == "failed"
+    assert frame(client).NPS.tolist() == [2]
+    assert frame(client, channel="App").empty

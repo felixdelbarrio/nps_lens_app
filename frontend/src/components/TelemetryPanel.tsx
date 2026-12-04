@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { LoadingState } from "./LoadingState";
 
 import {
   downloadTelemetry,
@@ -31,7 +32,7 @@ export function TelemetryPanel({ disabled = false }: { disabled?: boolean }) {
               </div>
             ))}
           </div>
-        ) : <p className="field-hint">{error || "Calculando telemetría…"}</p>}
+        ) : error ? <p role="alert">{error}</p> : <LoadingState label="Calculando telemetría…" panel={false} />}
       </article>
       <div className="settings-subsection-actions">
         <button

@@ -701,7 +701,7 @@ class SqliteNpsRepository:
                 placeholders = ",".join("?" for _ in chunk)
                 existing_rows = connection.execute(
                     f"""
-                    SELECT business_key, record_fingerprint, times_seen
+                    SELECT business_key, record_fingerprint, times_seen, source_channel
                     FROM records
                     WHERE business_key IN ({placeholders})
                     """,
@@ -712,6 +712,7 @@ class SqliteNpsRepository:
                         str(row["business_key"]): {
                             "record_fingerprint": str(row["record_fingerprint"]),
                             "times_seen": int(row["times_seen"]),
+                            "source_channel": canonical_channel(str(row["source_channel"])),
                         }
                         for row in existing_rows
                     }
@@ -753,11 +754,19 @@ class SqliteNpsRepository:
                     str(row.get("survey_type", "canal")),
                 )
 
+                new_channel = canonical_channel(payload[7])
+                if business_key in existing:
+                    previous_channel = existing[business_key]["source_channel"]
+                    if previous_channel and new_channel and previous_channel != new_channel:
+                        raise ValueError(
+                            "La misma identidad de respuesta aparece en dos canales distintos."
+                        )
                 if business_key not in existing:
                     inserts.append(payload)
                     existing[business_key] = {
                         "record_fingerprint": record_fingerprint,
                         "times_seen": 1,
+                        "source_channel": new_channel,
                     }
                     inserted += 1
                     upload_events.append(
@@ -807,6 +816,7 @@ class SqliteNpsRepository:
                     )
                 )
                 existing[business_key]["record_fingerprint"] = record_fingerprint
+                existing[business_key]["source_channel"] = new_channel
                 existing[business_key]["times_seen"] = int(existing[business_key]["times_seen"]) + 1
                 updated += 1
                 upload_events.append(
