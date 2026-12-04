@@ -190,6 +190,7 @@ const dashboardPayload = {
   gaps: {
     has_data: true,
     gap_column_label: "Brecha vs Base [Febrero 2026]",
+    min_n: 30,
     table: [
       {
         value: "Acceso",
@@ -757,6 +758,7 @@ describe("App", () => {
       expect(screen.getByRole("columnheader", { name: column })).toBeInTheDocument();
     }
     expect(screen.getByRole("cell", { name: "48" })).toBeInTheDocument();
+    expect(screen.getByText(/Mínimo: 30 respuestas válidas por tópico en cada mes/)).toBeInTheDocument();
 
     await applyFilter(user, "Canal", "App");
     await waitFor(() => {

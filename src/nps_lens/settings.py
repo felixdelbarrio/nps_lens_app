@@ -19,7 +19,7 @@ DEFAULT_UI_REPORT_DIMENSION_ANALYSIS = "palanca"
 DEFAULT_UI_HELIX_BASE_URL = "https://itsmhelixbbva-smartit.onbmc.com/smartit/app/#/incidentPV/"
 DEFAULT_UI_MIN_SIMILARITY = LINK_MIN_SIMILARITY
 DEFAULT_UI_MAX_DAYS_APART = 90
-DEFAULT_UI_MIN_N_NPS_GAPS = 200
+DEFAULT_UI_MIN_N_NPS_GAPS = 20
 DEFAULT_UI_MIN_N_CROSS_COMPARISONS = 30
 DEFAULT_UI_NPS_GROUP = "Detractores"
 DEFAULT_UI_SCORE_CHANNEL = "Todos"
@@ -656,6 +656,14 @@ class Settings:
         origin = str(service_origin or "").strip()
         n1 = str(service_origin_n1 or "").strip()
         return list(self.service_origin_n2_map.get(origin, {}).get(n1, []))
+
+    def resolve_gap_min_n(self, requested: int | None = None) -> int:
+        """Global business preference, unless an API caller explicitly requests a value."""
+        if requested is None:
+            return int(str(self.ui_defaults()["min_n_nps_gaps"]))
+        if requested < 1:
+            raise ValueError("El mínimo de respuestas válidas debe ser positivo.")
+        return requested
 
     def ui_defaults(self) -> dict[str, object]:
         default_service_origin = ui_pref("service_origin", self.default_service_origin)

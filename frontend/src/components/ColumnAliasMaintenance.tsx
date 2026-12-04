@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { LoadingState } from "./LoadingState";
 import useSWR from "swr";
 
 import {
@@ -30,7 +31,7 @@ export function ColumnAliasMaintenance({
   const registry = draft || data;
 
   if (error) return <p role="alert">{error.message}</p>;
-  if (!registry) return <p>Preparando alias de columnas…</p>;
+  if (!registry) return <LoadingState label="Preparando alias de columnas…" panel={false} />;
 
   function editAliases(index: number, aliases: string[]) {
     if (!registry) return;

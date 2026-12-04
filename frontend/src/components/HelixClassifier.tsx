@@ -2,6 +2,7 @@ import { RecordTable } from "./RecordTable";
 import { formatVolume, formatPercentage } from "../utils/numberFormat";
 import { useState } from "react";
 import useSWR from "swr";
+import { LoadingState } from "./LoadingState";
 import { taxonomyRequest, taxonomyUrl, type TaxonomyContext, type TaxonomyMode } from "../api";
 import { TaxonomyProjectInstructions } from "./TaxonomyProjectInstructions";
 import { ExchangeFiles } from "./ExchangeFiles";
@@ -51,6 +52,8 @@ export function HelixClassifier({ context, mode, url, disabled, onChange }: { co
     <TaxonomyProjectInstructions role="helix" context={context} />
     <p>Lente activa: {TAXONOMY_NAMES[mode]} ({data?.mode || mode}) · fingerprint <code>{data?.taxonomy_fingerprint?.slice(0, 8)}</code>. Este intercambio clasifica las incidencias y evalúa sus vínculos con los comentarios. Cada lente conserva sus propios resultados.</p>
     {data?.analysis_horizon?.link_windows?.length ? <div className="field-hint">Ventanas del mes seleccionado por año: {data.analysis_horizon.link_windows.map(window => `${window.comment_start} a ${window.comment_end} (Helix desde ${window.helix_start})`).join(" · ")}</div> : data?.analysis_horizon?.link_comment_start ? <p className="field-hint">Periodo de comentarios: {data.analysis_horizon.link_comment_start} a {data.analysis_horizon.link_comment_end}. Ventana Helix: {data.analysis_horizon.helix_start} a {data.analysis_horizon.helix_end}.</p> : null}
+    {!data && !error ? <LoadingState label="Consultando clasificación Helix…" panel={false} /> : null}
+    {busy ? <LoadingState mode="refresh" label="Procesando clasificación…" panel={false} /> : null}
     {data ? <><ExchangeProgress counts={data} unit="incidencias" metrics={[{label:"Con categoría",value:data.classified},{label:"Sin encaje",value:data.unassigned},{...ADDITIONAL_TOPICS,value:data.multiple}]} /><p>Cobertura temática: {formatPercentage(data.coverage)}. Sin encaje incluye categorías de reserva y resultados sin categoría. Las citas comprueban procedencia; la afinidad semántica requiere revisión.</p>
     {data.categories?.length ? <details><summary>Distribución de incidencias</summary><RecordTable label="Distribución de incidencias" rows={data.categories.map(row => ({ Palanca: row.lever, Subpalanca: row.sublever, Incidencias: row.count }))} emptyMessage="Sin incidencias." /></details> : null}</> : null}
     {data && typeof data.link_received === "number" ? <p><strong>{formatVolume(data.link_received)} de {formatVolume(data.total)}</strong> incidencias con evaluación LLM vigente en el periodo seleccionado.</p> : null}

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 
 import type { PlotlyFigureSpec } from "../api";
 import { mountChart, type PlotlyRenderer } from "../design/filters.js";
+import { beginLoading } from "../design/loading.js";
 
 let plotlyModulePromise: Promise<PlotlyRenderer> | null = null;
 
@@ -30,14 +31,18 @@ export function PlotFigure({ figure, emptyMessage, testId }: PlotFigureProps) {
     const root = rootRef.current!;
     const currentFigure = figure!;
 
+    const finishLoading = beginLoading(root, "replace", "Preparando visualización…");
     let cancelled = false;
     let dispose: (() => void) | undefined;
     void loadPlotlyRenderer().then(plotly => {
-      if (!cancelled) dispose = mountChart(root, plotly, currentFigure);
+      if (!cancelled) { finishLoading(); dispose = mountChart(root, plotly, currentFigure); }
     }).catch(() => {
-      if (!cancelled) root.textContent = "No se ha podido cargar la visualización.";
+      if (!cancelled) {
+        finishLoading();
+        root.textContent = "No se ha podido cargar la visualización.";
+      }
     });
-    return () => { cancelled = true; dispose?.(); };
+    return () => { cancelled = true; finishLoading(); dispose?.(); };
   }, [figure]);
 
   if (!figure?.data || figure.data.length === 0) {

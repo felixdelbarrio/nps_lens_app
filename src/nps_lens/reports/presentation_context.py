@@ -7,6 +7,8 @@ from typing import Any, Optional
 import pandas as pd
 import plotly.graph_objects as go
 
+from nps_lens.settings import DEFAULT_UI_MIN_N_NPS_GAPS
+
 
 @dataclass(frozen=True)
 class CausalEvidenceRecord:
@@ -23,6 +25,7 @@ class DimensionViewModel:
     base_n: int
     gap_figure: Optional[go.Figure]
     topic_table_df: pd.DataFrame
+    gap_min_n: int = DEFAULT_UI_MIN_N_NPS_GAPS
 
 
 @dataclass(frozen=True)

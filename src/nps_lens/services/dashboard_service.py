@@ -70,7 +70,12 @@ from nps_lens.core.nps_math import (
 from nps_lens.core.store import DatasetContext, HelixIncidentStore
 from nps_lens.design.brand import BRAND
 from nps_lens.design.tokens import DesignTokens
-from nps_lens.domain.analysis_labels import GAP_METRIC_BASIS, gap_metric_label, problem_scope_labels
+from nps_lens.domain.analysis_labels import (
+    GAP_METRIC_BASIS,
+    gap_empty_state,
+    gap_metric_label,
+    problem_scope_labels,
+)
 from nps_lens.domain.causal_methods import (
     TOUCHPOINT_SOURCE_BBVA_SOURCE_N2,
     TOUCHPOINT_SOURCE_BROKEN_JOURNEYS,
@@ -128,7 +133,12 @@ from nps_lens.services.classification_protocol import taxonomy_fingerprint
 from nps_lens.services.helix_exchange import HelixExchange
 from nps_lens.services.taxonomy_exchange import TaxonomyExchange
 from nps_lens.services.taxonomy_service import TaxonomyService, context_key
-from nps_lens.settings import DEFAULT_UI_SCORE_CHANNEL, Settings, normalize_downloads_path
+from nps_lens.settings import (
+    DEFAULT_UI_MIN_N_NPS_GAPS,
+    DEFAULT_UI_SCORE_CHANNEL,
+    Settings,
+    normalize_downloads_path,
+)
 from nps_lens.ui.business import (
     PeriodWindow,
     default_windows,
@@ -1072,10 +1082,11 @@ class DashboardService:
         gap_dimension: str = "Palanca",
         cohort_row: str = "Palanca",
         cohort_col: str = "Canal",
-        min_n: int = 200,
+        min_n: int | None = None,
         min_n_cross: int = 30,
         theme_mode: str = "light",
     ) -> dict[str, object]:
+        min_n = self.settings.resolve_gap_min_n(min_n)
         key = (
             "nps-dashboard",
             *self._context_key(context),
@@ -1119,7 +1130,7 @@ class DashboardService:
         gap_dimension: str = "Palanca",
         cohort_row: str = "Palanca",
         cohort_col: str = "Canal",
-        min_n: int = 200,
+        min_n: int = DEFAULT_UI_MIN_N_NPS_GAPS,
         min_n_cross: int = 30,
         theme_mode: str = "light",
     ) -> dict[str, object]:
@@ -1279,7 +1290,7 @@ class DashboardService:
         *,
         base_window: PeriodWindow | None = None,
         channel: str = "Todos",
-        min_n: int = 1,
+        min_n: int = DEFAULT_UI_MIN_N_NPS_GAPS,
     ) -> dict[str, object]:
         gaps = nps_gaps(current_df, base_df, dimension, channel=channel, min_n=min_n)
         base_nps = gaps.base_nps
@@ -1316,10 +1327,13 @@ class DashboardService:
             "base_range": base_range,
             "gap_column_label": gap_metric_label(base_label),
             "title": "Brechas NPS",
-            "subtitle": GAP_METRIC_BASIS,
+            "subtitle": GAP_METRIC_BASIS + " El gráfico muestra hasta 12 tópicos comparables, "
+            "ordenados del mayor deterioro a la mayor mejora; la tabla sigue el mismo orden "
+            "y deja al final los tópicos sin comparación.",
             "figure": self._serialize_figure(chart_driver_bar(stats, theme, base_label=base_label)),
             "table": self._serialize_rows(stats.head(30)),
             "has_data": not stats.empty,
+            "empty_state": gap_empty_state(stats, min_n),
         }
 
     def _build_comments_snapshot(
@@ -1330,7 +1344,7 @@ class DashboardService:
         pop_month: str,
         theme_mode: str = "light",
         score_channel: Optional[str] = None,
-        min_n: int = 200,
+        min_n: int = DEFAULT_UI_MIN_N_NPS_GAPS,
     ) -> dict[str, object]:
         """Materialize the requested channels; publications use one shared analysis scope."""
         theme = get_theme(theme_mode)
@@ -2190,8 +2204,9 @@ class DashboardService:
         max_days_apart: int = LINK_MAX_DAYS_APART,
         touchpoint_source: str = "",
         report_dimension_analysis: str = "",
-        min_n: int = 200,
+        min_n: int | None = None,
     ) -> BusinessPptResult:
+        min_n = self.settings.resolve_gap_min_n(min_n)
         context = replace(context, service_origin_n1="", service_origin_n2="")
         report_context = self._report_classification_context(
             context,
@@ -2324,13 +2339,14 @@ class DashboardService:
         pop_month: str = POP_ALL,
         nps_group: Optional[str] = None,
         score_channel: Optional[str] = None,
-        min_n: int = 200,
+        min_n: int | None = None,
         min_n_cross: int = 30,
         min_similarity: float = LINK_MIN_SIMILARITY,
         max_days_apart: int = LINK_MAX_DAYS_APART,
         touchpoint_source: str = "",
         report_dimension_analysis: str = "",
     ) -> PublicationArtifact:
+        min_n = self.settings.resolve_gap_min_n(min_n)
         with self._analytics_lock, self.taxonomy.snapshot_lens(context):
             active_touchpoint_source = touchpoint_source or str(
                 self.settings.ui_defaults()["touchpoint_source"]

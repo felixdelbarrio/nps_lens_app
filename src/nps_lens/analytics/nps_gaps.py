@@ -9,6 +9,7 @@ from nps_lens.analytics.signal_quality import actionable_rows
 from nps_lens.core.metrics import summarize
 from nps_lens.domain.survey_scope import filter_channels
 from nps_lens.domain.topic_labels import topic_paths
+from nps_lens.settings import DEFAULT_UI_MIN_N_NPS_GAPS
 from nps_lens.ui.business import PeriodWindow, default_windows, slice_by_window
 
 COMPARISON_BASIS = "same_topic_previous_month_v1"
@@ -32,13 +33,23 @@ def _topic_population(frame: pd.DataFrame, dimension: str, channel: str) -> pd.D
     return scoped.loc[labels.ne("")].assign(**{dimension: labels})
 
 
+def order_gap_rows(rows: pd.DataFrame) -> pd.DataFrame:
+    """Worst deterioration first; missing comparisons last; stable business ties."""
+    return rows.sort_values(
+        ["gap_vs_base", "n", "value"],
+        ascending=[True, False, True],
+        na_position="last",
+        kind="stable",
+    ).reset_index(drop=True)
+
+
 def nps_gaps(
     current: pd.DataFrame,
     baseline: pd.DataFrame,
     dimension: str,
     *,
     channel: str = "Todos",
-    min_n: int = 1,
+    min_n: int = DEFAULT_UI_MIN_N_NPS_GAPS,
 ) -> NpsGaps:
     if min_n < 1:
         raise ValueError("El mínimo de respuestas válidas debe ser positivo.")
@@ -66,10 +77,7 @@ def nps_gaps(
     rows["gap_vs_base"] = (rows["nps"] - rows["base_nps"]).where(
         rows["comparison_status"].eq("comparable")
     )
-    rows = rows.sort_values(
-        ["gap_vs_base", "n", "value"], ascending=[True, False, True], kind="stable"
-    ).reset_index(drop=True)
-    return NpsGaps(rows, base_nps, base.n)
+    return NpsGaps(order_gap_rows(rows), base_nps, base.n)
 
 
 @dataclass(frozen=True)

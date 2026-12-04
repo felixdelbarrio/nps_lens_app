@@ -7,6 +7,7 @@ from typing import Any
 import pandas as pd
 
 from nps_lens.analytics.causal_evidence import scenario_impact_score
+from nps_lens.analytics.nps_gaps import order_gap_rows
 from nps_lens.analytics.signal_quality import actionable_rows
 from nps_lens.reports.narrative import text
 
@@ -61,11 +62,7 @@ def select_negative_gap_rows(delta_df: pd.DataFrame, *, max_rows: int) -> pd.Dat
     deteriorations = work[work["gap_vs_base"] < 0].copy()
     if deteriorations.empty:
         return deteriorations
-    return (
-        deteriorations.sort_values(["gap_vs_base", "n", "value"], ascending=[True, False, True])
-        .head(max_rows)
-        .copy()
-    )
+    return order_gap_rows(deteriorations).head(max_rows).copy()
 
 
 def select_causal_scenarios(chain_df: pd.DataFrame, *, max_rows: int) -> pd.DataFrame:

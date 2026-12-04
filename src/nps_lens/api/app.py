@@ -1283,7 +1283,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         gap_dimension: str = "Palanca",
         cohort_row: str = "Palanca",
         cohort_col: str = "Canal",
-        min_n: int = 200,
+        min_n: Optional[int] = Query(default=None, ge=1),
         min_n_cross: int = 30,
         theme_mode: str = "light",
         dashboard_layer: DashboardService = Depends(get_dashboard_service),
@@ -1363,7 +1363,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         max_days_apart: int = LINK_MAX_DAYS_APART,
         touchpoint_source: str = "",
         report_dimension_analysis: str = "",
-        min_n: int = 200,
+        min_n: Optional[int] = Query(default=None, ge=1),
         dashboard_layer: DashboardService = Depends(get_dashboard_service),
     ) -> Response:
         try:
@@ -1414,7 +1414,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         pop_month: str = "Todos",
         nps_group: Optional[str] = None,
         score_channel: Optional[str] = None,
-        min_n: int = 200,
+        min_n: Optional[int] = Query(default=None, ge=1),
         min_n_cross: int = 30,
         min_similarity: float = LINK_MIN_SIMILARITY,
         max_days_apart: int = LINK_MAX_DAYS_APART,

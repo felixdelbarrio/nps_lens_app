@@ -1,3 +1,4 @@
+import { LoadingState } from "./LoadingState";
 import { TableCell, TableFrame, type TableColumn } from "./TableFrame";
 import { formatVolume, formatPercentage, formatMetric } from "../utils/numberFormat";
 import { useState } from "react";
@@ -39,7 +40,7 @@ export function TaxonomyStudio({ context, classificationContext = context, onCha
     finally { setBusy(false); }
   }
   if (error) return <p role="alert">{error.message}</p>;
-  if (!data) return <p>Preparando taxonomías…</p>;
+  if (!data) return <LoadingState label="Preparando taxonomías…" />;
   const locked = disabled || busy;
   const available = data.taxonomies.filter(item => item.available && item.selectable !== false);
   const activeMode = data.active;
@@ -72,7 +73,7 @@ export function TaxonomyStudio({ context, classificationContext = context, onCha
       <label>Taxonomía de partida<select value={left} onChange={e => setLeft(e.target.value as TaxonomyMode)}>{available.map(item => <option key={item.mode} value={item.mode}>{NAMES[item.mode]}</option>)}</select></label>
       <label>Comparar con<select value={right} onChange={e => setRight(e.target.value as TaxonomyMode)}>{data.taxonomies.map(item => <option key={item.mode} value={item.mode} disabled={!item.available || item.selectable === false}>{NAMES[item.mode]}</option>)}</select></label>
     </div>{available.some(item => item.mode === right) && available.some(item => item.mode === left) ? <TaxonomyExplorer key={`${left}-${right}`} context={context} left={left} right={right} /> : null}</details>
-    {busy ? <p role="status">Procesando…</p> : null}{message ? <p role="status">{message}</p> : null}
+    {busy ? <LoadingState mode="refresh" label="Procesando…" panel={false} /> : null}{message ? <p role="status">{message}</p> : null}
   </section>;
 }
 
@@ -85,7 +86,7 @@ function TaxonomyExplorer({ context, mode, left, right }: { context: TaxonomyCon
   const { data: exploration, error, isLoading } = useSWR(open ? taxonomyUrl(path, params) : null, () => taxonomyRequest<Exploration>(path, params));
   return <div>
     <details className="taxonomy-details" onToggle={event => setOpen(event.currentTarget.open)}><summary>{mode ? `Explorar ${NAMES[mode]}` : "Ver comparación"}</summary>
-    {isLoading ? <p role="status">Cargando…</p> : null}
+    {isLoading ? <LoadingState panel={false} /> : null}
     {error ? <p role="alert">{error.message}</p> : null}
     {exploration ? <div className="taxonomy-exploration">
       <p>{exploration.note || exploration.audit?.note}</p>
@@ -123,7 +124,7 @@ export function TaxonomyIngestNotice({ context, revision, onOpen }: { context: T
 }
 
 export function SnapshotSettings({ context, onChange, disabled = false }: Props) {
-  const { data, mutate } = useSWR(taxonomyUrl("", context), () => taxonomyRequest<TaxonomyStatus>("", context));
+  const { data, error, mutate } = useSWR(taxonomyUrl("", context), () => taxonomyRequest<TaxonomyStatus>("", context));
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   async function perform(run: () => Promise<unknown>) {
@@ -132,12 +133,14 @@ export function SnapshotSettings({ context, onChange, disabled = false }: Props)
     catch (error) { setMessage(error instanceof Error ? error.message : "Error al guardar snapshot."); }
     finally { setBusy(false); }
   }
-  if (!data) return <p>Preparando snapshots…</p>;
+  if (error) return <p role="alert">{error.message}</p>;
+  if (!data) return <LoadingState label="Preparando snapshots…" />;
   return <section className="settings-group"><h3>Snapshots</h3><p>Conserva el corpus, las asignaciones, las equivalencias y Helix para abrir el mismo análisis sin recalcular modelos.</p>
     <label>Qué guardar<select value={data.policy} disabled={disabled || busy} onChange={e => void perform(() => taxonomyRequest("/settings", context, jsonRequest("PUT", { policy: e.target.value })))}><option value="ACTIVE_ONLY">Solo activa</option><option value="SOURCE_AND_ACTIVE">Original y activa</option><option value="ALL_AVAILABLE">Todas las disponibles</option></select></label>
     <a className="button secondary" href={taxonomyUrl("/snapshot", context)} download>Guardar snapshot local</a>
     <label>Restaurar snapshot<input type="file" accept=".json" disabled={disabled || busy} onChange={e => { const file = e.target.files?.[0]; if (!file) return; const form = new FormData(); form.append("file", file); void perform(() => taxonomyRequest("/restore", context, { method: "POST", body: form })); e.target.value = ""; }} /></label>
     {data.restored ? <><p>Snapshot histórico activo. Sus datos y asignaciones permanecen congelados.</p><button className="button secondary" disabled={disabled || busy} onClick={() => void perform(() => taxonomyRequest("/resume", context, { method: "POST" }))}>Volver al dataset local</button></> : null}
+    {busy ? <LoadingState mode="refresh" label="Procesando snapshot…" panel={false} /> : null}
     {message ? <p role="alert">{message}</p> : null}
   </section>;
 }

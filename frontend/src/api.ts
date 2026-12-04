@@ -1,5 +1,8 @@
 export type SurveyType = "canal" | "termico";
 
+// Startup fallback only; the effective preference is supplied by the backend.
+export const DEFAULT_MIN_N_NPS_GAPS = 20;
+
 export type Issue = {
   level: string;
   message: string;
@@ -163,6 +166,7 @@ export type DashboardPayload = {
     base_label?: string;
     base_range?: { start?: string | null; end?: string | null };
     gap_column_label?: string;
+    empty_state?: string;
     title?: string;
     subtitle?: string;
     figure?: PlotlyFigureSpec | null;

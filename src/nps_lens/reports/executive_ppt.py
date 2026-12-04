@@ -81,6 +81,7 @@ from nps_lens.services.analytics.kpis_service import (
     format_percentage,
     format_volume,
 )
+from nps_lens.settings import DEFAULT_UI_MIN_N_NPS_GAPS
 from nps_lens.ui.charts import (
     _compact_axis_label,
     chart_causal_entity_bar,
@@ -1910,7 +1911,7 @@ def _build_dimension_view_model(
     baseline_source_period: pd.DataFrame,
     topic_channel: str,
     gap_population: GapPopulation | None = None,
-    min_n: int = 1,
+    min_n: int = DEFAULT_UI_MIN_N_NPS_GAPS,
 ) -> DimensionViewModel:
     selected_raw = filter_channels(selected_raw, topic_channel)
     gaps = nps_gaps(
@@ -1930,6 +1931,7 @@ def _build_dimension_view_model(
         base_n=gaps.base_n,
         gap_figure=gap_figure,
         topic_table_df=_build_topic_dimension_table(metric_source, dimension=dimension),
+        gap_min_n=min_n,
     )
 
 
@@ -1983,7 +1985,7 @@ def _build_presentation_context(
     period_kpis: Optional[dict[str, object]] = None,
     evidence_channel: Optional[str] = None,
     gap_population: GapPopulation | None = None,
-    min_n: int = 1,
+    min_n: int = DEFAULT_UI_MIN_N_NPS_GAPS,
 ) -> PresentationContext:
     if period_start > period_end:
         raise ReportCoherenceError("El inicio del periodo no puede ser posterior a su fin.")
@@ -3069,7 +3071,8 @@ def _fill_template_deck(
     )
     _set_template_text(
         change.shapes[2],
-        "NPS del tópico − NPS del mismo tópico del mes anterior (puntos)\nComentarios accionables · Todos los grupos NPS",
+        "NPS del tópico − NPS del mismo tópico del mes anterior (puntos)\n"
+        f"Comentarios accionables · Todos los grupos · Mín. {view.gap_min_n} válidas/tópico y mes",
         size=11,
         bold=True,
         color="FFFFFF",
@@ -3283,7 +3286,7 @@ def generate_business_review_ppt(
     report_context: Optional[dict[str, object]] = None,
     evidence_channel: Optional[str] = None,
     gap_population: GapPopulation | None = None,
-    min_n: int = 1,
+    min_n: int = DEFAULT_UI_MIN_N_NPS_GAPS,
 ) -> BusinessPptResult:
     """Build the single BBVA thermal-causality deck for the selected period."""
     if attribution_df is not None and not attribution_df.empty:

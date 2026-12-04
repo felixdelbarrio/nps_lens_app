@@ -1,5 +1,6 @@
 import { useState } from "react";
 import useSWR from "swr";
+import { LoadingState } from "./LoadingState";
 import { taxonomyRequest, taxonomyUrl, type TaxonomyContext, type TaxonomyMode } from "../api";
 import { TAXONOMY_NAMES } from "../utils/taxonomy";
 import { formatVolume } from "../utils/numberFormat";
@@ -19,6 +20,8 @@ export function ClassificationEngineControl({kind, context, disabled, onChange}:
   const llmRequired = kind === "comments" && data?.active === "DISCOVERED";
   const locked = disabled || busy || !data || isValidating;
   return <div className="classification-engine">
+    {!data && !error ? <LoadingState label="Consultando método de clasificación…" panel={false} mode="refresh" /> :
+      busy || isValidating ? <LoadingState label="Actualizando clasificación…" panel={false} mode="refresh" /> : null}
     {kind === "helix" ? <>
       <span>Método de vinculación</span>
       <label className="switch-field"><span>TF-IDF / reglas</span>

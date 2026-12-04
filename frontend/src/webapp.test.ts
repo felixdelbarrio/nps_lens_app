@@ -383,3 +383,23 @@ it('clones the newsletter test form and enables bulk delivery only after the cur
   await vi.advanceTimersByTimeAsync(0);
   expect(run.sendNewsletter).toHaveBeenLastCalledWith('mx-current', 'qa-grant');
 });
+
+
+it('explains the effective published gap threshold without recalculating it', async () => {
+  const publication = deferredSnapshot('calendar_month_v1');
+  const gaps = {
+    comparison_basis: 'same_topic_previous_month_v1',
+    min_n: 30, base_label: 'Octubre 2026', figure: null, table: [],
+    subtitle: 'Solo se compara si ambos meses alcanzan el mínimo del mismo tópico.',
+    empty_state: 'No hay tópicos comparables en este snapshot.',
+  };
+  await open({}, JSON.stringify({...publication, screens: {...publication.screens, comments: {
+    controls: {channels: ['Web'], groups: ['Todos'], dimensions: ['Palanca'], defaults: {channel: 'Web', group: 'Todos', dimension: 'Palanca'}},
+    gaps: {Web: {Palanca: gaps}},
+  }}}));
+  document.querySelector<HTMLButtonElement>('#primary-nav [data-view="nps-analysis"]')!.click();
+  document.querySelector<HTMLButtonElement>('#content [data-detail="gaps"]')!.click();
+  const text = document.getElementById('content')!.textContent;
+  expect(text).toContain('Mínimo: 30 respuestas válidas por tópico en cada mes.');
+  expect(text).toContain('No hay tópicos comparables en este snapshot.');
+});
