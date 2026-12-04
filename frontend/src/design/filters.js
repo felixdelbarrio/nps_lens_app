@@ -82,7 +82,7 @@ function searchable(select, label, onChange) {
 
 export function mountFilters(root, {fields, values, initial, commit, disabled=false}) {
   const uid='nps-filters-'+(++sequence);
-  const editable=fields.filter(field=>!field.fixed&&field.options.length>0);
+  const editable=fields.filter(field=>!field.fixed&&(field.inputType||field.options.length>0));
   const initialValues={...values,...initial};
   const allValues=Object.fromEntries(fields.map(field=>[field.key,field.fixed?values[field.key]:(field.clear??values[field.key])]));
   let draft={...values};
@@ -90,11 +90,11 @@ export function mountFilters(root, {fields, values, initial, commit, disabled=fa
   opener.innerHTML=icons.filter+' <span>Filtros</span>';opener.disabled=disabled;
   const chips=make('div',{class:'filter-chips','aria-label':'Filtros activos','aria-live':'polite'});
   toolbar.append(opener,chips);root.classList.add('radar-filters');root.replaceChildren(toolbar);
-  function reconcile(input){const next={...values,...input};for(const field of fields){if(field.fixed){next[field.key]=values[field.key];continue;}const choices=optionList(field,next);if(!choices.some(option=>option.value===next[field.key]))next[field.key]=(field.fallback==='latest'?choices.filter(option=>option.value!==field.clear).slice(-1)[0]?.value:undefined)??choices.find(option=>option.value===field.clear)?.value??choices[0]?.value??next[field.key];}return next;}
+  function reconcile(input){const next={...values,...input};for(const field of fields){if(field.fixed){next[field.key]=values[field.key];continue;}if(field.inputType){next[field.key]=String(next[field.key]??'');if(field.inputType==='search')next[field.key]=next[field.key].trim();continue;}const choices=optionList(field,next);if(!choices.some(option=>option.value===next[field.key]))next[field.key]=(field.fallback==='latest'?choices.filter(option=>option.value!==field.clear).slice(-1)[0]?.value:undefined)??choices.find(option=>option.value===field.clear)?.value??choices[0]?.value??next[field.key];}return next;}
   function apply(next,action){if(disabled)return;close();commit(reconcile(next),action);requestAnimationFrame(()=>{if(!document.activeElement||document.activeElement===document.body)root.querySelector('[aria-haspopup=dialog]')?.focus({preventScroll:true});});}
   for(const field of fields){
     if(!field.always&&!field.fixed&&values[field.key]===allValues[field.key])continue;
-    const caption=field.label+': '+optionLabel(field,values), removable=!field.fixed&&field.clear!==undefined&&optionList(field,values).some(option=>option.value===field.clear)&&values[field.key]!==allValues[field.key];
+    const caption=field.label+': '+optionLabel(field,values), removable=!field.fixed&&field.clear!==undefined&&(field.inputType||optionList(field,values).some(option=>option.value===field.clear))&&values[field.key]!==allValues[field.key];
     const chip=removable?button('','filter-chip',{'aria-label':'Quitar filtro '+field.label}):make('span',{class:'filter-chip'});
     chip.append(make('span',{},caption));
     if(removable){chip.append(make('span',{'aria-hidden':'true'},'×'));chip.disabled=disabled;chip.onclick=()=>apply({...values,[field.key]:allValues[field.key]},'remove');}
@@ -111,24 +111,33 @@ export function mountFilters(root, {fields, values, initial, commit, disabled=fa
   const restore=button('Restaurar filtros iniciales'), all=button('Ver todo'), submit=make('button',{class:'button primary',type:'submit',form:uid+'-form'},'Aplicar filtros');
   actions.append(restore,all,submit);dialog.append(header,form,actions);root.append(dialog);
   const controls=[];
-  function update(){for(const {field,select,combo} of controls){select.replaceChildren(...optionList(field,draft).map(option=>make('option',{value:option.value},option.label)));select.value=draft[field.key]??'';combo.refresh();}}
+  function update(){for(const {field,select,combo} of controls){if(combo){select.replaceChildren(...optionList(field,draft).map(option=>make('option',{value:option.value},option.label)));select.value=draft[field.key]??'';combo.refresh();}else select.value=draft[field.key]??'';}validateDates();}
+  function validateDates(){for(const {field,select} of controls){if(field.inputType==='date'&&field.minField){const min=draft[field.minField]||'';select.min=min;select.setCustomValidity(min&&select.value&&select.value<min?'La fecha final no puede ser anterior a la inicial.':'');}}}
   function changed(field,value){draft=reconcile({...draft,[field.key]:value});update();}
   for(const field of fields){
     const wrapper=make('div',{class:'filter-field'});
-    if(field.fixed||!field.options.length){wrapper.append(make('label',{},field.label),make('div',{class:'fixed-filter'},optionLabel(field,values)));form.append(wrapper);continue;}
+    if(field.fixed||(!field.inputType&&!field.options.length)){wrapper.append(make('label',{},field.label),make('div',{class:'fixed-filter'},optionLabel(field,values)));form.append(wrapper);continue;}
+    if(field.inputType){
+      const input=make('input',{type:field.inputType,name:field.key,id:uid+'-'+field.key,'aria-label':field.label,autocomplete:'off'});
+      if(field.testId)input.dataset.testid=field.testId;
+      if(field.placeholder)input.placeholder=field.placeholder;
+      if(field.inputType==='search')input.maxLength=180;
+      input.addEventListener('input',()=>{draft={...draft,[field.key]:input.value};validateDates();});
+      wrapper.append(make('label',{for:input.id},field.label),input);form.append(wrapper);controls.push({field,select:input});continue;
+    }
     const select=make('select',{name:field.key,id:uid+'-'+field.key,'aria-label':field.label});
     if(field.testId)select.dataset.testid=field.testId;
     const label=make('label',{for:select.id},field.label);
     const combo=searchable(select,field.label,value=>changed(field,value));label.onclick=event=>{event.preventDefault();combo.root.querySelector('button').focus();};wrapper.append(label,combo.root);form.append(wrapper);controls.push({field,select,combo});
   }
-  function close(){controls.forEach(({combo})=>combo.close());if(dialog.open){if(typeof dialog.close==='function')dialog.close();else dialog.removeAttribute('open');}if(!opener.hidden)opener.focus({preventScroll:true});}
+  function close(){controls.forEach(({combo})=>combo?.close());if(dialog.open){if(typeof dialog.close==='function')dialog.close();else dialog.removeAttribute('open');}if(!opener.hidden)opener.focus({preventScroll:true});}
   opener.onclick=()=>{draft=reconcile(values);update();if(typeof dialog.showModal==='function')dialog.showModal();else dialog.setAttribute('open','');};
-  closeButton.onclick=close;dialog.addEventListener('cancel',event=>{event.preventDefault();close();});dialog.addEventListener('close',()=>controls.forEach(({combo})=>combo.close()));
+  closeButton.onclick=close;dialog.addEventListener('cancel',event=>{event.preventDefault();close();});dialog.addEventListener('close',()=>controls.forEach(({combo})=>combo?.close()));
   dialog.addEventListener('click',event=>{if(event.target===dialog){const bounds=dialog.getBoundingClientRect();if(event.clientX<bounds.left||event.clientX>bounds.right||event.clientY<bounds.top||event.clientY>bounds.bottom)close();}});
   restore.onclick=()=>apply(initialValues,'restore');all.onclick=()=>apply(allValues,'all');
   form.onsubmit=event=>{event.preventDefault();apply(draft,'apply');};
   update();
-  return ()=>{controls.forEach(({combo})=>combo.close());if(dialog.open&&typeof dialog.close==='function')dialog.close();root.replaceChildren();};
+  return ()=>{controls.forEach(({combo})=>combo?.close());if(dialog.open&&typeof dialog.close==='function')dialog.close();root.replaceChildren();};
 }
 
 // Keep the full chart data; only layout changes with the actual container width.

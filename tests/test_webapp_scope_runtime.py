@@ -18,6 +18,7 @@ function _assertViewer_(){}
 function _issueAdminContext_(){return "grant";}
 function _property_(key){return key==='selected'?selected:'';}
 function _evolutionNpsVisible_(){return true;}
+const ScriptApp = {getService:()=>({getUrl:()=> 'https://script.google.com/test/exec'})};
 const HtmlService = {
   XFrameOptionsMode:{ALLOWALL:1},
   createTemplateFromFile(){return {evaluate(){
@@ -47,6 +48,7 @@ assert.throws(()=>_entryPublication_('',true),/no identifica/);
 for (const admin of [false,true]) {
   const direct=open({},admin);
   assert.equal(direct.viewer.scopeKey,'ar-new');
+  assert.equal(direct.viewer.webAppUrl,'https://script.google.com/test/exec');
   assert.deepEqual(direct.viewer.publicationCatalog.map(x=>x.scopeKey),['ar-new','mx']);
   assert.equal(open({scope:'mx'},admin).viewer.scopeKey,'mx');
   assert.equal(open({scope:'ar-old'},admin).viewer.scopeKey,'ar-new');

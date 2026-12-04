@@ -72,7 +72,7 @@ function setupNpsLensWebApp_(spreadsheetId, adminEmails) {
     ? SpreadsheetApp.create('EDC NPS Lens · Administración')
     : SpreadsheetApp.openById(requestedSpreadsheetId);
   const cleanSpreadsheetId = book.getId();
-  const specifications = [[NPS_LENS.activitySheet, ACTIVITY_HEADERS], [NPS_LENS.recipientsSheet, NEWSLETTER_RECIPIENT_HEADERS], [NPS_LENS.publicationsSheet, PUBLICATION_HEADERS], [NPS_LENS.newsletterAuditSheet, NEWSLETTER_AUDIT_HEADERS]];
+  const specifications = [[NPS_LENS.activitySheet, ACTIVITY_HEADERS], [NPS_LENS.recipientsSheet, NEWSLETTER_RECIPIENT_HEADERS], [NPS_LENS.publicationsSheet, PUBLICATION_HEADERS], [NPS_LENS.newsletterAuditSheet, NEWSLETTER_AUDIT_HEADERS], [NPS_LENS.newsletterDeliverySheet, NEWSLETTER_DELIVERY_HEADERS], [NPS_LENS.newsletterFeedbackSheet, NEWSLETTER_FEEDBACK_HEADERS], [NPS_LENS.newsletterEventSheet, NEWSLETTER_EVENT_HEADERS]];
   specifications.forEach(specification => {
     let sheet = book.getSheetByName(specification[0]);
     if (!sheet) sheet = book.insertSheet(specification[0]);
@@ -81,7 +81,9 @@ function setupNpsLensWebApp_(spreadsheetId, adminEmails) {
       const current = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(String);
       const expected = specification[1];
       if (current.join('\u0000') !== expected.join('\u0000')) {
-        if (sheet.getLastRow() === 1) {
+        if (specification[0]===NPS_LENS.recipientsSheet && current.join('\u0000')===expected.slice(0,8).join('\u0000')) {
+          sheet.getRange(1,9,1,2).setValues([expected.slice(8)]);
+        } else if (sheet.getLastRow() === 1) {
           sheet.clearContents(); sheet.getRange(1,1,1,expected.length).setValues([expected]);
         } else throw new Error('La hoja ' + specification[0] + ' tiene un contrato obsoleto con datos. Revísala antes de continuar.');
       }

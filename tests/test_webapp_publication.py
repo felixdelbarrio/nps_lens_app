@@ -242,14 +242,10 @@ def test_newsletter_is_short_and_uses_the_evolution_toggle_for_its_headline() ->
     ).read_text(encoding="utf-8")
 
     assert "const content = _newsletterContent_(insight, showEvolutionNps);" in newsletter
-    assert (
-        "_newsletterHtml_(insight, reportUrl, publication.scopeKey, showEvolutionNps, publication.ownerSupportCompany)"
-        in newsletter
-    )
-    assert (
-        "_newsletterPlain_(insight, reportUrl, publication.scopeKey, showEvolutionNps, publication.ownerSupportCompany)"
-        in newsletter
-    )
+    html_call = "_newsletterHtml_(insight,reportUrl,publication.scopeKey,showEvolutionNps,"
+    plain_call = "_newsletterPlain_(insight,reportUrl,publication.scopeKey,showEvolutionNps,"
+    assert html_call + "publication.ownerSupportCompany,item,images)" in newsletter
+    assert plain_call + "publication.ownerSupportCompany,item)" in newsletter
     for removed_heading in (
         "Lo que debes saber",
         "Principal foco ·",

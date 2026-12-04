@@ -8,30 +8,48 @@ def test_saved_visibility_controls_newsletter_content_and_presentation():
     root = Path("webapp/apps-script")
     source = "\n".join(
         (root / name).read_text()
-        for name in ("00_Brand.gs", "10_Publication.gs", "30_Administration.gs", "40_Newsletter.gs")
+        for name in (
+            "00_Brand.gs",
+            "10_Publication.gs",
+            "30_Administration.gs",
+            "40_Newsletter.gs",
+            "41_NewsletterEngagement.gs",
+        )
     )
     script = (
         r"""
 const assert = require('node:assert/strict');
-const NPS_LENS = {version:'test',evolutionNpsVisibleProperty:'visible',selectedScopeProperty:'selected',newsletterSenderName:'NPS Lens'};
+const fs = require('node:fs');
+const NPS_LENS = {
+  version:'test',evolutionNpsVisibleProperty:'visible',selectedScopeProperty:'selected',
+  newsletterSenderName:'NPS Lens',newsletterAuditSheet:'audit',newsletterDeliverySheet:'delivery',
+  recipientsSheet:'recipients',maxActivityRows:50000
+};
 const properties = new Map([['selected','edition']]);
 function _property_(key){return properties.get(key)||'';}
 function _viewer_(){return {email:'admin@bbva.com',isAdmin:true};}
 function _assertAdmin_(viewer){assert.equal(viewer.isAdmin,true);}
 function _assertAdminContext_(viewer,token){_assertAdmin_(viewer);assert.equal(token,'grant');}
-const audit=[];const LockService={getScriptLock:()=>({waitLock(){},releaseLock(){}})};
-function _sheet_(){
+const audit=[], deliveries=[], recipients=[];
+const LockService={getScriptLock:()=>({waitLock(){},releaseLock(){}})};
+const SpreadsheetApp={flush(){}};
+function _sheet_(name){
+  const data={audit,delivery:deliveries,recipients}[name];
+  assert.ok(data, 'Unknown sheet: '+name);
   return {
-    appendRow:row=>audit.push(row),
-    getLastRow:()=>audit.length+1,
-    getRange:(row,col,n,width)=>({
-      getValues:()=>audit,
-      createTextFinder:id=>({
-        matchEntireCell:()=>({
-          findNext:()=>({getRow:()=>audit.findIndex(item=>item[0]===id)+2})
-        })
-      }),
-      setValues:values=>{audit[row-2].splice(col-1,width,...values[0]);}
+    appendRow:row=>data.push(row.slice()),
+    getLastRow:()=>data.length+1,
+    getRange:(row,col,n=1,width=1)=>({
+      getValues:()=>Array.from({length:n},(_,i)=>Array.from({length:width},
+        (_,j)=>data[row-2+i]?.[col-1+j]??'')),
+      createTextFinder:id=>({matchEntireCell:()=>({findNext:()=>{
+        const i=data.findIndex(item=>item[col-1]===id);return i<0?null:{getRow:()=>i+2};
+      }})}),
+      setValues:values=>{values.forEach((value,i)=>{
+        const target=data[row-2+i]|| (data[row-2+i]=[]);
+        value.forEach((cell,j)=>{target[col-1+j]=cell;});
+      });},
+      setValue:value=>{data[row-2][col-1]=value;}
     })
   };
 }
@@ -53,10 +71,22 @@ const Gmail = {Users:{Messages:{send:message=>{
   assert.ok(mime.includes('Content-Type: multipart/related;'));
   delivered=[...mime.matchAll(/Content-Transfer-Encoding: base64\r\n\r\n([\s\S]*?)\r\n--/g)]
     .map(match=>Buffer.from(match[1],'base64'));
-  assert.equal(delivered.length,3);
+  assert.equal(delivered.length,5);
   assert.ok(!mime.includes("Content-ID: <bbva-logo>"));
   assert.ok(delivered[2].subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])));
   assert.equal(delivered[2].toString('base64'), BRAND.initiative_logo);
+  for (const [index, cid, file, rating] of [
+    [3,'feedback-positive','thumbs-up-right.png','positive'],
+    [4,'feedback-negative','thumbs-down-right.png','negative']
+  ]) {
+    assert.ok(mime.includes('Content-ID: <'+cid+'>'));
+    assert.ok(mime.includes('Content-Disposition: inline; filename="'+cid+'.png"'));
+    assert.deepEqual(delivered[index],fs.readFileSync('frontend/public/assets/brand/'+file));
+    assert.ok(delivered[1].toString().includes('src="cid:'+cid+'" width="32" height="32"'));
+    assert.ok(delivered[1].toString().includes('feedback='+rating));
+  }
+  assert.ok(!delivered[1].toString().includes('>Útil</a>'));
+  assert.ok(!delivered[1].toString().includes('>Mejorable</a>'));
   delivered=delivered.slice(0,2).map(value=>value.toString());
   assert.ok(delivered[1].includes('src="cid:bia-logo"'));
   assert.ok(delivered[1].includes(BRAND.email_corporate_heading));
@@ -75,11 +105,7 @@ const Gmail = {Users:{Messages:{send:message=>{
         + source
         + r"""
 _newsletterSenderIdentity_=()=>({ready:true,effective:'sender@bbva.com'});
-_newsletterRecipients_=()=>[
-  {email:'first@bbva.com',active:true},
-  {email:'second@bbva.com',active:true},
-  {email:'inactive@bbva.com',active:false}
-];
+recipients.push(...['first','second','inactive'].map((name,i)=>['mx','México',name+'@bbva.com',i<2,'','','','','es','sub-'+i]));
 const insight={brand:'BBVA',product:'NPS Lens',promise:'Escucha del cliente',period:'Agosto',
   headline:'Titular con NPS',lead:'Balance de NPS del periodo',
   scorecard:[{label:'NPS mensual',value:'17,42',delta:'-0,68'}],
@@ -88,16 +114,22 @@ const insight={brand:'BBVA',product:'NPS Lens',promise:'Escucha del cliente',per
     {label:'Tema cliente',reason:'NPS -94,67; 94,67% detractores; 150 opiniones.',reason_color:'#c30a0a'},
     {label:'Atención',reason:'NPS 29,17',reason_color:'#42a64c'}
   ]};
-publicationRowsCache=[{scopeKey:'edition',slidesFileId:'full',ownerSupportCompany:'México',
+publicationRowsCache=[{scopeKey:'edition',audienceKey:'mx',slidesFileId:'full',ownerSupportCompany:'México',
   year:'2026',month:'10',causalMethodLabel:'LLM',newsletterInsight:JSON.stringify(insight),
   ..._surveyMetadata_('México',insight)}];
 properties.set(_compactSlidesProperty_('edition'),'compact');
 const original=JSON.stringify(insight);
+assert.equal(getNewsletterWorkspace('edition','grant').testVerified,false);
+assert.throws(()=>sendNewsletter('edition','grant'),/primero una prueba/);
 for(const visible of [false,true,false]){
   const saved=saveEvolutionNpsSettings(visible,'edition','grant');
   assert.equal(getEvolutionNpsSettings('grant').visible,visible);
   const report=visible?'full':'compact';
   assert.equal(saved.reportUrl,'https://docs.google.com/presentation/d/'+report+'/edit');
+  if(visible){
+    assert.equal(getNewsletterWorkspace('edition','grant').testVerified,false);
+    assert.throws(()=>sendNewsletter('edition','grant'),/primero una prueba/);
+  }
   const sent=testNewsletter('edition','grant');
   assert.ok(sentMessages.at(-1).subject.endsWith(' [PRUEBA]'));
   assert.equal(sentMessages.at(-1).to,'admin@bbva.com');
@@ -105,6 +137,7 @@ for(const visible of [false,true,false]){
   const workspace=getNewsletterWorkspace('edition','grant');
   assert.ok(workspace.subject.startsWith('[bIA]'));
   assert.ok(!workspace.subject.includes('[PRUEBA]'));
+  assert.equal(workspace.testVerified,true);
   const broadcast=sendNewsletter('edition','grant');
   assert.equal(broadcast.sent,2);
   assert.equal(broadcast.presentationUrl,saved.reportUrl);
@@ -130,6 +163,9 @@ for(const visible of [false,true,false]){
   assert.equal(delivered[0].includes('INDICADORES'),visible);
   assert.equal(delivered[1].includes('<table class="metric-table"'),visible);
 }
+_viewer_=()=>({email:'other-admin@bbva.com',isAdmin:true});
+assert.equal(getNewsletterWorkspace('edition','grant').testVerified,false);
+assert.throws(()=>sendNewsletter('edition','grant'),/primero una prueba/);
 assert.equal(JSON.stringify(insight),original);
 assert.throws(()=>_newsletterHtml_({...insight,signals:[{label:"Tema",reason:"NPS -90"}]},"report","edition",true,"México"),/Regenera la publicación/);
 """
