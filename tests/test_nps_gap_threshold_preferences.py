@@ -56,9 +56,7 @@ def test_gap_threshold_survives_preferences_roundtrip(
                 }
                 for _ in range(count)
             )
-    population = select_gap_population(
-        pd.DataFrame(observations), pop_year="2026", pop_month="08"
-    )
+    population = select_gap_population(pd.DataFrame(observations), pop_year="2026", pop_month="08")
     result = nps_gaps(
         population.current, population.baseline, "Palanca", channel="Web", min_n=effective
     ).rows.set_index("value")

@@ -156,6 +156,7 @@ tests/test_monthly_nps_contract.py
 tests/test_narrative_sequence.py
 tests/test_normalization_registry.py
 tests/test_nps_channel_classification.py
+tests/test_nps_gap_threshold_preferences.py
 tests/test_nps_helix_linking.py
 tests/test_nps_math.py
 tests/test_nps_parser.py
