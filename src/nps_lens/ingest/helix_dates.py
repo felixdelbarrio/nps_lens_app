@@ -225,3 +225,58 @@ def incident_occurrence_dates(frame: pd.DataFrame) -> tuple[pd.Series, pd.Series
             dates.loc[indices] = parsed.loc[indices]
             sources.loc[indices] = str(column)
     return dates, sources
+
+
+INCIDENT_CREATION_FIELDS = (
+    "incident_registered_at",
+    "Submit Date",
+    "SubmitDate",
+    "Submitted Date",
+    "SubmittedDate",
+    "CreatedDate",
+    "Created Date",
+    "Fecha creación",
+    "Fecha creacion",
+    "Fecha apertura",
+    "Open Date",
+)
+
+
+def incident_creation_dates(frame: pd.DataFrame) -> pd.Series:
+    """Registration day for linking, not the mutable start/detection/resolution day.
+
+    Historical raw frames containing only Fecha retain their legacy contract.
+    Normalized rows explicitly identified as occurrence dates never fall back to Fecha.
+    """
+    dates = _empty_datetime(frame.index)
+    columns = {str(column).casefold(): column for column in frame.columns}
+    for candidate in INCIDENT_CREATION_FIELDS:
+        column = columns.get(candidate.casefold())
+        if column is not None:
+            missing = dates.isna()
+            dates.loc[missing] = coerce_helix_datetime_series(frame.loc[missing, column])
+    if "incident_occurred_at_source" in frame and "incident_occurred_at" in frame:
+        registration_sources = {value.casefold() for value in INCIDENT_CREATION_FIELDS}
+        known_registration = (
+            frame["incident_occurred_at_source"]
+            .astype(str)
+            .str.casefold()
+            .isin(registration_sources)
+        )
+        missing = dates.isna() & known_registration
+        dates.loc[missing] = coerce_helix_datetime_series(
+            frame.loc[missing, "incident_occurred_at"]
+        )
+    elif (
+        not any(
+            name.casefold() in columns
+            for name in (
+                *INCIDENT_CREATION_FIELDS,
+                "incident_occurred_at",
+                *INCIDENT_DATE_PRIORITY[:10],
+            )
+        )
+        and "Fecha" in frame
+    ):
+        dates = coerce_helix_datetime_series(frame["Fecha"])
+    return dates

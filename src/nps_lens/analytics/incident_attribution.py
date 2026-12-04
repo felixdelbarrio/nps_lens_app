@@ -34,7 +34,7 @@ from nps_lens.domain.causal_methods import (
 )
 from nps_lens.domain.privacy import redact_operational_snippet
 from nps_lens.domain.record_identity import analytical_response_ids
-from nps_lens.ingest.helix_dates import incident_occurrence_dates
+from nps_lens.ingest.helix_dates import incident_creation_dates
 
 EXECUTIVE_JOURNEY_CATALOG = (
     {
@@ -663,7 +663,7 @@ def _prepare_helix_chain_ref(helix_df: Optional[pd.DataFrame]) -> pd.DataFrame:
         .astype(str)
         .str.strip()
     )
-    df["incident_date"] = incident_occurrence_dates(df)[0]
+    df["incident_date"] = incident_creation_dates(df)
     close_column = next(
         (c for c in ("Closed Date", "Last Resolved Date", "Fecha de cierre") if c in df), None
     )

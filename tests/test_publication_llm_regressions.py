@@ -5,7 +5,6 @@ from io import BytesIO
 from zipfile import ZipFile
 
 import pandas as pd
-import pytest
 from test_iteration28_taxonomy_helix import discover
 from test_taxonomy_exchange import exchange_fixture as exchange_fixture
 
@@ -25,7 +24,7 @@ def classified_dashboard(exchange):
     return client.app.state.dashboard_service, context
 
 
-def test_llm_gaps_keep_other_groups_and_channels_in_metric_population(exchange):
+def test_llm_gaps_keep_all_score_groups_within_selected_channel(exchange):
     service, context = classified_dashboard(exchange)
     result = service.nps_dashboard(
         context=context,
@@ -36,14 +35,19 @@ def test_llm_gaps_keep_other_groups_and_channels_in_metric_population(exchange):
         min_n=1,
     )
     gaps = result["gaps"]
-    assert gaps["base_nps"] == pytest.approx(100 / 3)
+    assert gaps["base_nps"] == 0.0
     assert len(gaps["table"]) == 1
     row = gaps["table"][0]
-    assert row["n"] == 3
-    assert row["nps"] == pytest.approx(-100 / 3)
-    assert row["gap_vs_base"] == pytest.approx(-200 / 3)
+    assert row["n"] == 1
+    assert row["valid_n"] == 1
+    assert row["base_n"] == 2
+    assert row["base_nps"] == 0.0
+    assert row["nps"] == -100.0
+    assert row["gap_vs_base"] == -100.0
     history = service._load_nps_df(context).copy()
-    static = service._build_comments_snapshot(history_df=history, pop_year="2026", pop_month="08")
+    static = service._build_comments_snapshot(
+        history_df=history, pop_year="2026", pop_month="08", min_n=1
+    )
     assert static["gaps"]["Web"]["Palanca"]["table"] == gaps["table"]
 
 
@@ -58,7 +62,8 @@ def test_publication_all_periods_resolves_latest_month_and_preserves_llm(
     monkeypatch.setattr(service, "generate_ppt_report", lambda **kwargs: report)
     monkeypatch.setattr(service, "_persist_artifact", lambda content, name: tmp_path / name)
     artifacts = [
-        service.generate_publication(context=context, score_channel="Web") for _ in range(2)
+        service.generate_publication(context=context, score_channel="Web", min_n=1, min_n_cross=37)
+        for _ in range(2)
     ]
     publications = []
     for artifact in artifacts:
@@ -73,9 +78,12 @@ def test_publication_all_periods_resolves_latest_month_and_preserves_llm(
     assert first["filters"]["causal_channel"] == "Web"
     assert first["screens"]["comments"]["controls"]["channels"] == ["Web"]
     gaps = first["screens"]["comments"]["gaps"]["Web"]["Palanca"]
-    assert gaps["base_nps"] == pytest.approx(100 / 3)
+    assert gaps["base_nps"] == 0.0
     assert gaps["table"][0]["value"] == "Atención"
-    assert gaps["table"][0]["n"] == 3
+    assert gaps["table"][0]["n"] == 1
+    assert gaps["table"][0]["gap_vs_base"] == -100.0
+    assert first["filters"]["min_n_cross"] == 37
+    assert gaps["comparison_basis"] == "same_topic_previous_month_v1"
 
 
 def test_static_defaults_reference_existing_channels_and_groups(exchange):

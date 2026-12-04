@@ -141,17 +141,20 @@ def eligible_helix(
     assignments: list[str],
     *,
     comments: pd.DataFrame | None = None,
+    require_channel_mapping: bool = False,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Context-loaded incidents sharing the channel, temporal and quality linking policy."""
     from nps_lens.analytics.linking_policy import pairable_incident_mask
     from nps_lens.analytics.nps_helix_link import annotate_incident_link_quality, nps_narrative_mask
     from nps_lens.domain.helix import SOURCE_SERVICE_N1, SOURCE_SERVICE_N2
     from nps_lens.domain.normalization import equivalence_key
-    from nps_lens.ingest.helix_dates import incident_occurrence_dates
+    from nps_lens.ingest.helix_dates import incident_creation_dates
     from nps_lens.ingest.helix_incidents import deduplicate_helix_incidents, incident_number_series
 
     incidents = deduplicate_helix_incidents(incidents)
     keys = {equivalence_key(value) for value in assignments if equivalence_key(value)}
+    if require_channel_mapping and not keys:
+        incidents = incidents.iloc[:0]
     if keys:
         n1 = incidents.get(SOURCE_SERVICE_N1, pd.Series("", index=incidents.index)).map(
             equivalence_key
@@ -162,7 +165,7 @@ def eligible_helix(
             .map(lambda value: any(equivalence_key(token) in keys for token in value.split(",")))
         )
         incidents = incidents.loc[n1.isin(keys) | n2]
-    occurrence = incident_occurrence_dates(incidents)[0]
+    occurrence = incident_creation_dates(incidents)
     envelope = horizon.mask(occurrence, helix=True)
     period = envelope
     if comments is not None:

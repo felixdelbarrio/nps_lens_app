@@ -873,7 +873,8 @@ export function App() {
         min_similarity: minSimilarity,
         max_days_apart: maxDaysApart,
         touchpoint_source: touchpointSource,
-        report_dimension_analysis: reportDimensionAnalysis
+        report_dimension_analysis: reportDimensionAnalysis,
+        min_n: minN
       });
       setStatusCopy(savedPath ? `Informe guardado en ${savedPath}` : "Informe descargado correctamente.");
     } catch (caughtError) {
@@ -894,6 +895,7 @@ export function App() {
       pop_month: popMonth,
       nps_group: npsGroup,
       min_n: minN,
+      min_n_cross: minNCross,
       min_similarity: minSimilarity,
       max_days_apart: maxDaysApart,
       touchpoint_source: touchpointSource,
@@ -966,7 +968,7 @@ export function App() {
     const gapsView = commentsView && npsTab === "gaps";
     const analysisView = commentsView || linkingView || mainArea === "data";
     const showPeriod = inInsights || adminNeedsPeriod;
-    const showChannel = analysisView || classificationAdmin || publicationAdmin;
+    const showChannel = inInsights || analysisView || classificationAdmin || publicationAdmin;
     const showUploadChannel = mainArea === "ingest" && ingestTab === "new";
     const showDeletionChannel = mainArea === "ingest" && ingestTab === "delete";
     const groupView = (analysisView && !linkingView && !gapsView && !classificationAdmin) || publicationAdmin;
@@ -1057,12 +1059,16 @@ export function App() {
       [`% promotor [${periodLabel}]`]: row.promoter_rate == null ? "" : formatPercentage(Number(row.promoter_rate)),
       [`% detractor [${periodLabel}]`]: row.detractor_rate == null ? "" : formatPercentage(Number(row.detractor_rate)),
       [`NPS [${periodLabel}]`]: row.nps ?? "",
-      [gapColumnLabel]: row.gap_vs_base ?? ""
+      "N válido actual": row.valid_n ?? "",
+      "NPS mismo tópico mes anterior": row.base_nps ?? "—",
+      "N válido anterior": row.base_n ?? "",
+      [gapColumnLabel]: row.gap_vs_base ?? "—",
+      "Comparación": row.comparison_status === "comparable" ? "Comparable" : row.comparison_status === "missing_baseline" ? "Sin base" : "Muestra insuficiente"
     }));
     const gapTitle = dashboard?.gaps.title || "Brechas NPS";
     const gapSubtitle =
       dashboard?.gaps.subtitle ||
-      "Las barras comparan cada segmento del mes seleccionado con el NPS global del mes anterior.";
+      "Las barras comparan cada tópico con el mismo tópico del mes anterior.";
 
     return (
       <section className="panel stack-panel">
@@ -1072,7 +1078,7 @@ export function App() {
                 <h2>{gapTitle}</h2>
                 <p>{gapSubtitle}</p>
                 <p className="metric-note">
-                  NPS global del mes anterior: {formatNumber(dashboard?.gaps.base_nps)}
+                  Mes de comparación: {dashboard?.gaps.base_label || "Sin base"}. Mínimo de respuestas válidas en cada mes: {dashboard?.gaps.min_n ?? minN}
                   {dashboard?.gaps.base_range?.start && dashboard?.gaps.base_range?.end
                     ? ` (${formatDateLabel(dashboard.gaps.base_range.start)} - ${formatDateLabel(dashboard.gaps.base_range.end)})`
                     : ""}
@@ -1747,6 +1753,8 @@ export function App() {
               hierarchySaving={isSavingHierarchy}
               reportDimensionAnalysis={reportDimensionAnalysis}
               onReprocess={handleReprocess}
+              minN={minN}
+              setMinN={setMinN}
               minNCross={minNCross}
               minSimilarity={minSimilarity}
               maxDaysApart={maxDaysApart}

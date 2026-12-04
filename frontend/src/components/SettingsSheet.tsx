@@ -29,6 +29,8 @@ type SettingsSheetProps = {
   setMinSimilarity: (value: number) => void;
   maxDaysApart: number;
   setMaxDaysApart: (value: number) => void;
+  minN?: number;
+  setMinN?: (value: number) => void;
   minNCross: number;
   setMinNCross: (value: number) => void;
   serviceOrigins: string[];
@@ -68,6 +70,8 @@ export function SettingsSheet({
   setMinSimilarity,
   maxDaysApart,
   setMaxDaysApart,
+  minN = 200,
+  setMinN = () => {},
   minNCross,
   setMinNCross,
   serviceOrigins,
@@ -257,7 +261,7 @@ export function SettingsSheet({
                 <div className="settings-subsection-copy">
                   <h4>Umbrales avanzados</h4>
                   <p className="muted">
-                    Ajusta el volumen mínimo exigido a las comparativas cruzadas.
+                    Ajusta el volumen mínimo de las comparativas cruzadas y de las brechas mensuales por tópico.
                   </p>
                 </div>
                 <div className="field-grid">
@@ -270,6 +274,17 @@ export function SettingsSheet({
                       type="number"
                       value={minNCross}
                     />
+                  </label>
+                  <label>
+                    <span>Mínimo N por tópico y mes para brechas NPS</span>
+                    <input
+                      min={1}
+                      onChange={(event) => setMinN(Math.max(1, Math.trunc(Number(event.target.value) || 1)))}
+                      step={1}
+                      type="number"
+                      value={minN}
+                    />
+                    <small>Se exige tanto en el mes actual como en el anterior.</small>
                   </label>
                 </div>
                 <div className="settings-subsection-actions">

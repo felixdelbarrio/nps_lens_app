@@ -13,7 +13,7 @@ from nps_lens.analytics.nps_helix_link import (
 from nps_lens.domain.column_aliases import ColumnAliasRegistry
 from nps_lens.domain.models import UploadContext
 from nps_lens.domain.record_identity import resolve_response_identity
-from nps_lens.ingest.helix_dates import incident_occurrence_dates
+from nps_lens.ingest.helix_dates import incident_creation_dates, incident_occurrence_dates
 from nps_lens.ingest.helix_incidents import read_helix_incidents_excel
 from nps_lens.ingest.nps_thermal import read_nps_thermal_excel
 from nps_lens.repositories.sqlite_repository import SqliteNpsRepository
@@ -118,6 +118,13 @@ def test_occurrence_priority_partial_fallback_and_evidence_window():
             "Palanca": ["", "n/a"],
         }
     )
+    assert incident_creation_dates(frame).tolist() == [
+        pd.Timestamp("2026-09-23"),
+        pd.Timestamp("2026-09-04"),
+    ]
+    _, links = link_incidents_to_nps_topics(nps, frame, max_days_apart=0)
+    assert links.empty  # Neither incident had been registered on September 1.
+    nps["Fecha"] = "2026-09-23"
     _, links = link_incidents_to_nps_topics(nps, frame, max_days_apart=0)
     assert set(links.incident_id) == {"i1"}
     assert set(links.nps_id) == {"a"}

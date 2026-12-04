@@ -16,6 +16,7 @@ from nps_lens.domain.normalization import equivalence_key
 from nps_lens.ingest.base import IngestResult, ValidationIssue, require_columns, standardize_columns
 from nps_lens.ingest.helix_dates import (
     coerce_helix_datetime_series,
+    incident_creation_dates,
     incident_occurrence_dates,
     looks_like_helix_datetime_column,
 )
@@ -276,10 +277,8 @@ def read_helix_incidents_excel(
     d["service_origin_n1"] = ""
     d["service_origin_n2_selected"] = ""
 
+    d["incident_registered_at"] = incident_creation_dates(d)
     d["incident_occurred_at"], d["incident_occurred_at_source"] = incident_occurrence_dates(d)
-    d["incident_registered_at"] = coerce_helix_datetime_series(
-        d.get("Submit Date", pd.Series(pd.NaT, index=d.index))
-    )
     d["Fecha"] = d["incident_occurred_at"]
     bad = int(d["Fecha"].isna().sum())
     if bad:

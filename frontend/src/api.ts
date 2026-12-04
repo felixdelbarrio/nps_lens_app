@@ -150,13 +150,16 @@ export type DashboardPayload = {
     period_aggregates?: PeriodAggregate[];
   };
   cohorts: {
+    analysis_channel?: string;
     row_dimension?: string;
     column_dimension?: string;
     figure?: PlotlyFigureSpec | null;
   };
   gaps: {
     dimension?: string;
-    base_nps?: number;
+    base_nps?: number | null;
+    comparison_basis?: string;
+    min_n?: number;
     base_label?: string;
     base_range?: { start?: string | null; end?: string | null };
     gap_column_label?: string;
@@ -376,6 +379,7 @@ export type ExportQuery = {
   nps_group: string;
   score_channel: string;
   min_n: number;
+  min_n_cross?: number;
   min_similarity: number;
   max_days_apart: number;
   touchpoint_source: string;
@@ -791,6 +795,8 @@ export function downloadExecutiveReport(params: {
   max_days_apart: number;
   touchpoint_source: string;
   report_dimension_analysis: string;
+  min_n?: number;
+  min_n_cross?: number;
 }) {
   return downloadArtifact("/api/dashboard/report/pptx", params, "reporte-ejecutivo.pptx");
 }

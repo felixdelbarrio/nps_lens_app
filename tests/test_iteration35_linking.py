@@ -144,7 +144,22 @@ def test_llm_low_overlap_export_import_and_independent_scores(helix):
         max_days_apart=90,
         imported_links=accepted,
     )
-    assert len(core["links_df"]) == len(accepted)
+    assert core["links_df"].empty
+    assert core["links_df"].attrs["evaluation_state"] == "EVALUATED_NO_MATCH"
+    # Semantic confidence and textual similarity are distinct. Classification is
+    # reusable, but the configured textual floor determines analytical eligibility.
+    relaxed = DashboardService._compute_linking_core(
+        None,
+        nps_df=inputs["frame"],
+        helix_df=incidents,
+        focus_df=inputs["frame"],
+        focus_group="detractor",
+        min_similarity=0,
+        max_days_apart=90,
+        imported_links=accepted,
+    )
+    assert len(relaxed["links_df"]) == len(accepted)
+    assert relaxed["links_df"].semantic_confidence.eq(0.9).all()
 
 
 def test_source_does_not_satisfy_pending_discovered_and_export_is_diagnosed(helix, monkeypatch):

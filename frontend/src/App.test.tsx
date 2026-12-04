@@ -765,6 +765,9 @@ describe("App", () => {
       expect(filterControl("Canal")).toHaveValue("App");
       expect(screen.getByRole("tab", { name: "Brechas NPS", selected: true })).toBeEnabled();
     });
+    await clickReady(user, "button", "Evolución NPS");
+    await waitFor(() => expect(filterControl("Canal")).toHaveValue("App"));
+    expect(screen.getByTestId("analysis-filters")).toHaveTextContent("Canal: Móvil");
     await clickReady(user, "button", "Evidencia Helix ↔ VoC");
     await waitFor(() => {
       expect(screen.getByText("Sin base cruzada")).toBeInTheDocument();

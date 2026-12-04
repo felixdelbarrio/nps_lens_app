@@ -13,11 +13,11 @@ from typing import Any
 
 import pandas as pd
 
-from nps_lens.analytics.channel_topic_scope import restrict_to_topics, topics_observed_in_channel
 from nps_lens.analytics.drivers import grouped_driver_stats
 from nps_lens.analytics.signal_quality import actionable_rows
 from nps_lens.core.nps_math import valid_nps_scores
 from nps_lens.domain.comment_scores import score_group_label
+from nps_lens.domain.survey_scope import filter_channels
 
 
 def text(value: Any) -> str:
@@ -56,8 +56,7 @@ def experience_topics(
     columns = ["value", "n", "score", "nps", "detractor_rate"]
     if current.empty or not {dimension, "NPS"}.issubset(current.columns):
         return pd.DataFrame(columns=columns)
-    keys = topics_observed_in_channel(current, dimension, channel)
-    source = actionable_rows(restrict_to_topics(current, dimension, keys)).copy()
+    source = actionable_rows(filter_channels(current, channel)).copy()
     source["NPS"] = valid_nps_scores(source["NPS"])
     stats = grouped_driver_stats(source, dimension)
     means = source.groupby(dimension, observed=True)["NPS"].mean()

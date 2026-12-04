@@ -34,7 +34,8 @@ def test_apps_script_webapp_preserves_local_navigation_and_causal_detail() -> No
     assert "comments.gaps?.[state.scoreChannel]?.[state.npsGroup]" not in web
     assert "state.view!=='gaps'&&rows(controls.groups).length" in web
     assert "['volume-mix','Cómo y cuándo lo dicen'],['cohorts','Comparativas cruzadas']" in web
-    assert "readonlyField('Canal','Web')" in web
+    assert "readonlyField('Canal',channelLabel(cohorts.analysis_channel" in web
+    assert "readonlyField('Canal',state.scoreChannel)" not in web
     for causal_detail in ("Evidencia Helix", "Comentarios"):
         assert causal_detail in web
     assert "Voz del cliente (" not in web
