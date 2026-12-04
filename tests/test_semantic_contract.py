@@ -26,6 +26,7 @@ from nps_lens.services.taxonomy_prompts import (
     MAX_PROJECT_INSTRUCTION_CHARS,
     PROJECT_INSTRUCTIONS,
     SEMANTIC_CRITERIA,
+    SEMANTIC_PROJECT_INSTRUCTIONS,
     instructions_version,
 )
 
@@ -198,9 +199,18 @@ def test_project_instructions_fit_chatgpt_without_losing_shared_safeguards():
 
 
 def test_prompt_versions_are_isolated_by_role(monkeypatch):
-    monkeypatch.setitem(PROJECT_INSTRUCTIONS, "helix", PROJECT_INSTRUCTIONS["helix"] + "\nCambio")
+    monkeypatch.setitem(
+        SEMANTIC_PROJECT_INSTRUCTIONS, "helix", SEMANTIC_PROJECT_INSTRUCTIONS["helix"] + "\nCambio"
+    )
     assert instructions_version("classifier") == COMMENT_CLASSIFIER_INSTRUCTIONS_VERSION
     assert instructions_version("helix") != HELIX_INSTRUCTIONS_VERSION
+
+
+@pytest.mark.parametrize("role", ["classifier", "helix"])
+def test_transport_changes_preserve_semantic_prompt_version(monkeypatch, role):
+    original_version = instructions_version(role)
+    monkeypatch.setitem(PROJECT_INSTRUCTIONS, role, PROJECT_INSTRUCTIONS[role] + "\nCambio")
+    assert instructions_version(role) == original_version
 
 
 def test_stale_helix_results_remain_selected_and_cannot_drive_llm(helix, monkeypatch):
