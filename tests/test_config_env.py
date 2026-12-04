@@ -143,7 +143,7 @@ def test_settings_normalizes_defaults_and_numeric_bounds(monkeypatch):
     assert s.default_report_dimension_analysis == "palanca"
     assert s.default_min_similarity == 1.0
     assert s.default_max_days_apart == 0
-    assert s.default_min_n_nps_gaps == 50
+    assert s.default_min_n_nps_gaps == 10
     assert s.default_min_n_cross_comparisons == 200
 
 

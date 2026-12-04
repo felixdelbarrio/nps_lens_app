@@ -558,7 +558,7 @@ class Settings:
             ),
         )
         default_min_n_nps_gaps = max(
-            50,
+            1,
             _to_int(
                 os.getenv(
                     "NPS_LENS_UI_MIN_N_NPS_GAPS",
@@ -699,7 +699,7 @@ class Settings:
             ),
         )
         min_n_nps_gaps = max(
-            50,
+            1,
             _to_int(
                 ui_pref("min_n_nps_gaps", str(self.default_min_n_nps_gaps)),
                 self.default_min_n_nps_gaps,

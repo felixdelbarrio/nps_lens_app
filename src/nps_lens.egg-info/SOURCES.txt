@@ -107,6 +107,7 @@ src/nps_lens/ui/population.py
 src/nps_lens/ui/theme.py
 tests/test_analysis_labels.py
 tests/test_analysis_optimization.py
+tests/test_analytical_integrity_20261204.py
 tests/test_audit_ingestion_integrity.py
 tests/test_business_ppt.py
 tests/test_causal_identity_regressions.py
@@ -186,6 +187,7 @@ tests/test_upload_service.py
 tests/test_webapp_brand_identity.py
 tests/test_webapp_evolution_runtime.py
 tests/test_webapp_linking_diagnostics.py
+tests/test_webapp_newsletter_engagement.py
 tests/test_webapp_parity.py
 tests/test_webapp_publication.py
 tests/test_webapp_scope_runtime.py
