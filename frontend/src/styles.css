@@ -569,3 +569,11 @@
 .taxonomy-coverage-progress::-webkit-progress-value { background: var(--color-primary-bg-action); }
 .taxonomy-coverage-progress::-moz-progress-bar { background: var(--color-primary-bg-action); }
 .taxonomy-coverage-pending { color: var(--color-primary-text-alert); }
+
+/* Coverage: reserve the elastic space for the two progress columns. */
+@media (min-width:781px){
+  .taxonomy-coverage-table col:nth-child(1){width:16%}
+  .taxonomy-coverage-table col:nth-child(2),.taxonomy-coverage-table col:nth-child(3){width:32%}
+  .taxonomy-coverage-table col:nth-child(4){width:20%}
+}
+.taxonomy-coverage-cell{min-width:0}

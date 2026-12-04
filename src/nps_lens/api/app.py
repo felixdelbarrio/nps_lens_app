@@ -23,6 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from nps_lens.analytics.linking_policy import LINK_MAX_DAYS_APART, LINK_MIN_SIMILARITY
+from nps_lens.analytics.nps_helix_link import missing_link_classification
 from nps_lens.api.schemas import (
     ColumnAliasRegistryRequest,
     ContextOptionsResponse,
@@ -1048,6 +1049,22 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                             raise ValueError("El mes exacto solo se aplica a la clasificación.")
                         coverage_scope(request, handler.taxonomy, context)
                         scope["classification_month"] = classification_month(month)
+                    if request.query_params.get("linking_only") == "true":
+                        if stage != "classifier" or month is not None:
+                            raise ValueError(
+                                "El ámbito de vinculación requiere clasificación de comentarios."
+                            )
+                        coverage_scope(request, handler.taxonomy, context)
+                        helix = HelixExchange(handler.taxonomy, handler.downloads)
+                        inputs = dashboard_layer.helix_classification_inputs(
+                            context, helix, **scope
+                        )
+                        relevant = inputs["link_frame"]
+                        scope["linking_comment_keys"] = set(
+                            relevant.loc[missing_link_classification(relevant), "_business_key"]
+                            .astype(str)
+                            .tolist()
+                        )
                     if stage == "semantic":
                         scope["semantic_mode"] = request.query_params.get(
                             "mode", handler.taxonomy.state(context)["active"]
@@ -1207,6 +1224,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                     context,
                     inputs,
                     reevaluate=request.query_params.get("reevaluate") == "true",
+                    categories_only=request.query_params.get("categories_only") == "true",
                 )
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc

@@ -14,7 +14,7 @@ type Counts = {total: number; received: number; pending: number};
 type Month = {month: string; comments: Counts; incidents: Counts};
 type Coverage = {mode: TaxonomyMode; taxonomy_fingerprint: string; months: Month[]; undated: {comments: Counts; incidents: Counts}; unidentified_incidents: number};
 type Kind = "comments" | "incidents";
-const COLUMNS: readonly TableColumn[] = [["Periodo", "category"], ["Comentarios", "text"], ["Incidencias · fecha de creación", "text"], ["Vinculación", "text"]];
+const COLUMNS: readonly TableColumn[] = [["Periodo", "date"], ["Comentarios", "narrative"], ["Incidencias · fecha de creación", "narrative"], ["Vinculación", "action"]];
 const PATHS = {comments: "/discovery/classifier", incidents: "/helix"};
 const monthLabel = (month: string) => new Intl.DateTimeFormat("es-ES", {month: "long", year: "numeric", timeZone: "UTC"}).format(new Date(`${month}-01T00:00:00Z`));
 
@@ -40,7 +40,7 @@ export function TaxonomyCoverage({context, classificationContext, fingerprint, h
   const years = [...new Set(data?.months.map(row => row.month.slice(0,4)) || [])];
   const selectedYear = year === "all" || years.includes(year) ? year : years[0] || "all";
   const locked = disabled || busy || !data || isValidating;
-  const linkContext = {...classificationContext, pop_year: linkMonth.slice(0,4), pop_month: linkMonth.slice(5)};
+  const linkContext = {...classificationContext, pop_year: linkMonth.slice(0,4), pop_month: linkMonth.slice(5), nps_group: "Todos"};
   async function run(action: () => Promise<void>) {
     setBusy(true); setMessage("");
     try { await action(); }
@@ -60,6 +60,7 @@ export function TaxonomyCoverage({context, classificationContext, fingerprint, h
     catch { setMessage("ZIP importado. No se pudo actualizar la vista; vuelve a consultar la cobertura."); }
   }
   return <div className="settings-section-stack">
+    {linkMonth && data ? <article className="settings-subsection"><h3>Vinculación semántica · {monthLabel(linkMonth)}</h3><p>Canal: {linkContext.score_channel || "Todos"} · Ventana retrospectiva: {linkContext.max_days_apart || "configurada"} días. Los recuentos siguientes son los del motor de vinculación, no los del inventario mensual. Incluyen incidencias anteriores al mes si tienen pareja temporal posible.</p><ClassificationEngineControl kind="helix" context={linkContext} disabled={disabled || busy} onChange={onChange} /><HelixClassifier key={`${fingerprint}:${linkMonth}`} context={linkContext} mode={data.mode} url={helixUrl} disabled={disabled || busy} onChange={async () => {await mutate(); await onChange();}} /></article> : null}
     <article className="settings-subsection">
       <h3>Cobertura LLM por periodo</h3>
       <p>Inventario de todos los canales del ámbito de taxonomía; los comentarios incluyen respuestas sin texto, procesadas según las categorías de reserva. Azul: procesados con el catálogo vigente (incluye resultados sin encaje). Rojo: pendientes de clasificación. Los vínculos se evalúan aparte, según el canal y la ventana temporal del análisis.</p>
@@ -68,7 +69,7 @@ export function TaxonomyCoverage({context, classificationContext, fingerprint, h
       {!data && !error ? <LoadingState label="Consultando cobertura mensual…" panel={false} /> : null}
       {data ? <>
         <div className="inline-actions"><label>Año<select value={selectedYear} onChange={e => {setYear(e.target.value); setLinkMonth("");}}>{years.map(value => <option key={value}>{value}</option>)}<option value="all">Todos</option></select></label><button disabled={locked} onClick={() => void mutate()}>Actualizar</button></div>
-        {data.months.length ? <TableFrame columns={COLUMNS} label="Cobertura mensual LLM" cards={true} className="taxonomy-table" shellClassName="taxonomy-table-shell">
+        {data.months.length ? <TableFrame columns={COLUMNS} label="Cobertura mensual LLM" cards={true} className="taxonomy-table taxonomy-coverage-table" shellClassName="taxonomy-table-shell">
           <tbody role="rowgroup">{data.months.filter(row => selectedYear === "all" || row.month.startsWith(`${selectedYear}-`)).map(row => <tr role="row" key={row.month}>
             <TableCell column={COLUMNS[0]}>{monthLabel(row.month)}</TableCell>
             {(["comments", "incidents"] as const).map((kind, index) => <TableCell key={kind} column={COLUMNS[index + 1]}><CoverageBar counts={row[kind]} /><button disabled={locked || !row[kind].pending} onClick={() => void run(() => download(row.month, kind))} aria-label={`Descargar ${kind === "comments" ? "comentarios" : "incidencias"} pendientes de ${monthLabel(row.month)}`}>Descargar pendientes</button></TableCell>)}
@@ -83,6 +84,6 @@ export function TaxonomyCoverage({context, classificationContext, fingerprint, h
       {busy ? <LoadingState label="Procesando intercambio…" panel={false} mode="refresh" /> : null}
       {message ? <p role="status">{message}</p> : null}
     </article>
-    {linkMonth && data ? <article className="settings-subsection"><h3>Vinculación semántica · {monthLabel(linkMonth)}</h3><p>Se usa el ámbito analítico seleccionado, con la ventana de incidencias configurada. Completar categorías no equivale a haber evaluado todos los vínculos posibles.</p><ClassificationEngineControl kind="helix" context={linkContext} disabled={disabled || busy} onChange={onChange} /><HelixClassifier key={`${fingerprint}:${linkMonth}`} context={linkContext} mode={data.mode} url={helixUrl} disabled={disabled || busy} onChange={async () => {await mutate(); await onChange();}} /></article> : null}
+
   </div>;
 }

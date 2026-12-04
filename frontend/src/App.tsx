@@ -1351,7 +1351,7 @@ export function App() {
         ) : null}
         {insightTab === "linking" ? (
           <>
-            {canAdmin && config?.access?.local !== false ? <ClassificationEngineControl kind="helix" context={{...classificationContext, nps_group: LINKING_NPS_GROUP}} disabled={actionsDisabled} onChange={refreshTaxonomy} /> : null}
+            {canAdmin && config?.access?.local !== false ? <ClassificationEngineControl kind="helix" allowPreparation context={{...classificationContext, nps_group: LINKING_NPS_GROUP}} disabled={actionsDisabled} onChange={refreshTaxonomy} /> : null}
             {renderLinkingSection()}
           </>
         ) : null}

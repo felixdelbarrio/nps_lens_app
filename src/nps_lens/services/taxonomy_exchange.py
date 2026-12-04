@@ -733,7 +733,14 @@ class TaxonomyExchange:
         out.attrs["taxonomy_mode"] = mode
         return out
 
-    def export(self, context: UploadContext, stage: str, **scope: Any) -> dict[str, Any]:
+    def export(
+        self,
+        context: UploadContext,
+        stage: str,
+        *,
+        linking_comment_keys: set[str] | None = None,
+        **scope: Any,
+    ) -> dict[str, Any]:
         if stage not in ("designer", "classifier", "semantic"):
             raise ValueError("Proyecto desconocido.")
         pending = stage == "classifier"
@@ -742,6 +749,9 @@ class TaxonomyExchange:
         horizon = None
         if pending:
             frame, horizon = self._classification_scope(full_frame, **scope)
+            if linking_comment_keys is not None:
+                frame = frame.loc[frame["_business_key"].isin(linking_comment_keys)]
+                scope["linking_only"] = True
         horizon_keys = frame["_business_key"].tolist() if pending else []
         state = self.taxonomy.state(context)
         mode = state["active"] if pending else "DISCOVERED"

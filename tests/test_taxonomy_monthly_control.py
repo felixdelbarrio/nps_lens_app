@@ -9,6 +9,7 @@ import pytest
 from test_helix_period_reuse import AUGUST, MODE, evaluate
 from test_helix_period_reuse import period_exchange as _period_exchange
 
+from nps_lens.analytics.nps_helix_link import missing_link_classification
 from nps_lens.services import taxonomy_exchange
 from nps_lens.services.taxonomy_exchange import TaxonomyExchange
 from nps_lens.services.taxonomy_prompts import INSTRUCTIONS_VERSIONS, PROJECT_INSTRUCTIONS
@@ -140,3 +141,65 @@ def test_empty_and_undated_incident_inventory(period_exchange):
         "received": 0,
         "pending": 1,
     }
+
+
+def test_linking_preparation_exports_only_missing_categories(period_exchange):
+    handler, context, frame, incidents, classify = period_exchange
+    selected = handler.classification_inputs(context, incidents, MODE, "2026-08")
+    evaluate(handler, context, {**selected, "all_incident_frame": incidents})
+    analytical = handler.inputs(context, incidents, MODE, **AUGUST)
+    status = handler.status(context, analytical)
+    assert (status["total"], status["received"], status["link_received"]) == (2, 1, 0)
+    assert not status["ready"]
+    result = handler.export(context, analytical, categories_only=True)
+    assert result["pending"] == 1
+    with zipfile.ZipFile(result["saved_paths"][0]) as request:
+        manifest = json.loads(request.read("manifest.json"))
+        assert manifest["category_only"] is True
+        rows = [
+            row
+            for name in request.namelist()
+            if name.startswith("incidents/")
+            for row in json.loads(request.read(name))["incidents"]
+        ]
+        assert [row["id"] for row in rows] == ["INC-2"]
+        assert rows[0]["candidates"] == []
+    evaluate(handler, context, {**analytical, "category_only": True})
+    status = handler.status(context, analytical)
+    assert status["received"] == 2
+    assert status["link_received"] == 0
+    assert not status["ready"]
+    evaluate(handler, context, analytical)
+    assert handler.status(context, analytical)["ready"]
+
+
+def test_linking_comment_export_excludes_other_months_and_unpairable_rows(period_exchange):
+    handler, context, frame, incidents, classify = period_exchange
+    frame.loc[3] = {
+        **frame.loc[0].to_dict(),
+        "_business_key": "aug-new",
+        "Comment": "Nuevo comentario de agosto",
+    }
+    frame.loc[4] = {
+        **frame.loc[0].to_dict(),
+        "_business_key": "jul-new",
+        "Fecha": pd.Timestamp("2026-07-15"),
+        "Comment": "Comentario de julio",
+    }
+    exchange = TaxonomyExchange(handler.taxonomy, handler.downloads)
+    exchange._clear_caches()
+    inputs = handler.inputs(context, incidents, MODE, **AUGUST)
+    relevant = inputs["link_frame"]
+    keys = set(relevant.loc[missing_link_classification(relevant), "_business_key"])
+    assert keys == {"aug-new"}
+    result = exchange.export(context, "classifier", linking_comment_keys=keys, **AUGUST)
+    with zipfile.ZipFile(result["saved_paths"][0]) as request:
+        manifest = json.loads(request.read("manifest.json"))
+        assert manifest["scope"]["linking_only"] is True
+        rows = [
+            row
+            for name in request.namelist()
+            if name.startswith("comments/")
+            for row in json.loads(request.read(name))["comments"]
+        ]
+        assert [row["Comment"] for row in rows] == ["Nuevo comentario de agosto"]
