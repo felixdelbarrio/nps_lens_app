@@ -5,6 +5,7 @@ from typing import Any, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from nps_lens.analytics.linking_policy import LINK_MAX_DAYS_APART, LINK_MIN_SIMILARITY
+from nps_lens.settings import DEFAULT_UI_MIN_N_NPS_GAPS
 
 
 class IssueResponse(BaseModel):
@@ -97,7 +98,7 @@ class PreferencesResponse(BaseModel):
     touchpoint_source: str = "executive_journeys"
     min_similarity: float = LINK_MIN_SIMILARITY
     max_days_apart: int = LINK_MAX_DAYS_APART
-    min_n_nps_gaps: int = 200
+    min_n_nps_gaps: int = DEFAULT_UI_MIN_N_NPS_GAPS
     min_n_cross_comparisons: int = 30
 
 

@@ -1,4 +1,5 @@
 import { icons } from "./icons.js";
+import { beginLoading, resetLoading } from "./loading.js";
 
 // One controller for the React desktop and the Apps Script HTML application.
 // A field can be immutable (published snapshot) or depend on a second draft field.
@@ -202,7 +203,9 @@ export function chartLayout(source = {}, width = 0, data = []) {
 // One lifecycle for both runtimes. Separate graph node prevents a late Plotly
 // promise from purging a new figure when a filter or geography changes.
 export function mountChart(root, plotly, figure) {
+  resetLoading(root);
   const graph=document.createElement('div');graph.className='plotly-graph';root.replaceChildren(graph);
+  const finishLoading=beginLoading(root,'replace','Preparando visualización…');
   let disposed=false, rendering=false, rendered=false, lastWidth=0, frame=0;
   const config={displayModeBar:false,...figure.config,responsive:false};
   const schedule=()=>{if(!disposed&&!frame)frame=requestAnimationFrame(()=>{frame=0;void draw();});};
@@ -218,7 +221,7 @@ export function mountChart(root, plotly, figure) {
     }catch(error){
       if(!disposed){graph.textContent='No se ha podido mostrar la visualización.';graph.className='plotly-graph empty-state';}
     }finally{
-      rendering=false;
+      rendering=false;finishLoading();
       if(disposed)plotly.purge(graph);
       else if(Math.floor(root.clientWidth)!==lastWidth)schedule();
     }
@@ -226,5 +229,5 @@ export function mountChart(root, plotly, figure) {
   const observer=typeof ResizeObserver==='function'?new ResizeObserver(schedule):null;
   if(observer)observer.observe(root);else window.addEventListener('resize',schedule);
   schedule();
-  return ()=>{disposed=true;if(frame)cancelAnimationFrame(frame);observer?.disconnect();if(!observer)window.removeEventListener('resize',schedule);if(!rendering&&rendered)plotly.purge(graph);graph.remove();};
+  return ()=>{disposed=true;finishLoading();if(frame)cancelAnimationFrame(frame);observer?.disconnect();if(!observer)window.removeEventListener('resize',schedule);if(!rendering&&rendered)plotly.purge(graph);graph.remove();};
 }

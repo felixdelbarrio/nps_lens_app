@@ -138,10 +138,14 @@ def context_period_days(df: pd.DataFrame, *, minimum: int = 1) -> int:
 def slice_by_window(df: pd.DataFrame, w: PeriodWindow) -> pd.DataFrame:
     if "Fecha" not in df.columns:
         return df.iloc[0:0].copy()
-    tmp = df.copy()
-    tmp["Fecha"] = pd.to_datetime(tmp["Fecha"], errors="coerce")
-    mask = (tmp["Fecha"].dt.date >= w.start) & (tmp["Fecha"].dt.date <= w.end)
-    out = tmp.loc[mask].copy()
+    dates = pd.to_datetime(df["Fecha"], errors="coerce")
+    # Preserve the local calendar day of timezone-aware timestamps.
+    calendar_dates = dates.dt.tz_localize(None) if dates.dt.tz is not None else dates
+    mask = (calendar_dates >= pd.Timestamp(w.start)) & (
+        calendar_dates < pd.Timestamp(w.end) + pd.Timedelta(days=1)
+    )
+    out = df.loc[mask].copy()
+    out["Fecha"] = dates.loc[mask]
     out.attrs["period_window"] = w
     return out
 

@@ -54,6 +54,7 @@ def row(owner="Argentina", channel="Web", id="1", score=2, **extra):
 
 
 def upload(client, rows, country="BBVA Argentina", kind="canal", attested=False, channel=None):
+    """Submit source rows or reuse the exact bytes of an existing workbook."""
     channel = channel or ("Todos" if kind == "termico" else "Web")
     result = client.post(
         "/api/uploads/nps",
@@ -66,7 +67,7 @@ def upload(client, rows, country="BBVA Argentina", kind="canal", attested=False,
         files={
             "file": (
                 "test.xlsx",
-                workbook(rows),
+                rows if isinstance(rows, bytes) else workbook(rows),
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             )
         },

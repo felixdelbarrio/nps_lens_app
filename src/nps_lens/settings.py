@@ -5,6 +5,7 @@ import os
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import Lock
 from typing import Mapping, Optional
 from urllib.parse import urlsplit
 
@@ -19,7 +20,7 @@ DEFAULT_UI_REPORT_DIMENSION_ANALYSIS = "palanca"
 DEFAULT_UI_HELIX_BASE_URL = "https://itsmhelixbbva-smartit.onbmc.com/smartit/app/#/incidentPV/"
 DEFAULT_UI_MIN_SIMILARITY = LINK_MIN_SIMILARITY
 DEFAULT_UI_MAX_DAYS_APART = 90
-DEFAULT_UI_MIN_N_NPS_GAPS = 200
+DEFAULT_UI_MIN_N_NPS_GAPS = 20
 DEFAULT_UI_MIN_N_CROSS_COMPARISONS = 30
 DEFAULT_UI_NPS_GROUP = "Detractores"
 DEFAULT_UI_SCORE_CHANNEL = "Todos"
@@ -374,12 +375,28 @@ def normalize_chatgpt_project_url(value: object) -> str:
     return raw
 
 
+# Preference autosave and business settings share the same dotenv file.
+_ENV_WRITE_LOCK = Lock()
+
+
+def _persist_env_values(dotenv_path: Path, values: Mapping[str, str]) -> None:
+    """Persist only changed literal values, preserving unrelated dotenv entries."""
+    with _ENV_WRITE_LOCK:
+        dotenv_path.parent.mkdir(parents=True, exist_ok=True)
+        if not dotenv_path.exists():
+            dotenv_path.touch()
+        persisted = dotenv_values(dotenv_path, interpolate=False)
+        for env_key, value in values.items():
+            if persisted.get(env_key) != value:
+                set_key(str(dotenv_path), env_key, value, quote_mode="auto")
+            # Runtime overrides can differ even when the file is unchanged.
+            os.environ[env_key] = value
+
+
 def persist_ui_prefs(dotenv_path: Optional[Path], values: Mapping[str, object]) -> None:
     if dotenv_path is None:
         return
-    dotenv_path.parent.mkdir(parents=True, exist_ok=True)
-    if not dotenv_path.exists():
-        dotenv_path.touch()
+    normalized: dict[str, str] = {}
     for name, raw_value in values.items():
         env_key = UI_PREF_ENV_KEYS.get(str(name))
         if not env_key:
@@ -406,8 +423,8 @@ def persist_ui_prefs(dotenv_path: Optional[Path], values: Mapping[str, object]) 
             value = normalize_chatgpt_project_url(raw_value)
         else:
             value = str(raw_value)
-        os.environ[env_key] = value
-        set_key(str(dotenv_path), env_key, value, quote_mode="auto")
+        normalized[env_key] = value
+    _persist_env_values(dotenv_path, normalized)
 
 
 def persist_service_origin_hierarchy(
@@ -421,9 +438,6 @@ def persist_service_origin_hierarchy(
 ) -> None:
     if dotenv_path is None:
         return
-    dotenv_path.parent.mkdir(parents=True, exist_ok=True)
-    if not dotenv_path.exists():
-        dotenv_path.touch()
     payloads = {
         "NPS_LENS_SERVICE_ORIGIN_BUUG": ", ".join(service_origins),
         "NPS_LENS_SERVICE_ORIGIN_N1": json.dumps(service_origin_n1_map, ensure_ascii=False),
@@ -431,10 +445,7 @@ def persist_service_origin_hierarchy(
         "NPS_LENS_DEFAULT_SERVICE_ORIGIN": default_service_origin,
         "NPS_LENS_DEFAULT_SERVICE_ORIGIN_N1": default_service_origin_n1,
     }
-    for env_key, raw_value in payloads.items():
-        value = str(raw_value)
-        os.environ[env_key] = value
-        set_key(str(dotenv_path), env_key, value, quote_mode="auto")
+    _persist_env_values(dotenv_path, payloads)
 
 
 def _service_origin_hierarchy_from_env() -> tuple[list[str], dict[str, list[str]]]:
@@ -558,7 +569,7 @@ class Settings:
             ),
         )
         default_min_n_nps_gaps = max(
-            50,
+            1,
             _to_int(
                 os.getenv(
                     "NPS_LENS_UI_MIN_N_NPS_GAPS",
@@ -657,6 +668,14 @@ class Settings:
         n1 = str(service_origin_n1 or "").strip()
         return list(self.service_origin_n2_map.get(origin, {}).get(n1, []))
 
+    def resolve_gap_min_n(self, requested: int | None = None) -> int:
+        """Global business preference, unless an API caller explicitly requests a value."""
+        if requested is None:
+            return int(str(self.ui_defaults()["min_n_nps_gaps"]))
+        if requested < 1:
+            raise ValueError("El mínimo de respuestas válidas debe ser positivo.")
+        return requested
+
     def ui_defaults(self) -> dict[str, object]:
         default_service_origin = ui_pref("service_origin", self.default_service_origin)
         if default_service_origin not in self.allowed_service_origins:
@@ -699,7 +718,7 @@ class Settings:
             ),
         )
         min_n_nps_gaps = max(
-            50,
+            1,
             _to_int(
                 ui_pref("min_n_nps_gaps", str(self.default_min_n_nps_gaps)),
                 self.default_min_n_nps_gaps,

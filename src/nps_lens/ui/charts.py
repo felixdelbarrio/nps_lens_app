@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 
 from nps_lens.analytics.causal_evidence import engine_quality, link_confidence_label
+from nps_lens.analytics.nps_gaps import order_gap_rows
 from nps_lens.core.nps_math import daily_metrics as shared_daily_metrics
 from nps_lens.core.nps_math import month_to_date_metrics
 from nps_lens.design.tokens import (
@@ -743,10 +744,7 @@ def chart_daily_volume(
 def chart_driver_bar(
     driver_df: pd.DataFrame, theme: Theme, top_k: int = 12, *, base_label: str = "base"
 ):
-    """Bar chart for driver gaps vs the classic-NPS base.
-
-    Requires 'gap_vs_base' column in driver_df.
-    """
+    """Bar chart for comparable monthly NPS gaps for the same topic."""
     if driver_df.empty:
         return None
     gap_label = gap_metric_label(base_label)
@@ -759,40 +757,45 @@ def chart_driver_bar(
     d = d.loc[pd.to_numeric(d["gap_vs_base"], errors="coerce").notna()]
     if d.empty:
         return None
-    d = d.sort_values(["gap_vs_base", "n"], ascending=[True, False]).head(top_k).copy()
+    d = order_gap_rows(d).head(top_k)
     plot_df = d.iloc[::-1].copy()
     gap_values = pd.to_numeric(plot_df["gap_vs_base"], errors="coerce")
     plot_df["gap_vs_base"] = gap_values
     plot_df["gap_direction"] = np.where(
-        gap_values < 0.0,
-        "por debajo de la base",
-        "por encima de la base",
+        gap_values.abs().le(1e-9),
+        "Sin variación",
+        np.where(gap_values < 0.0, "Deterioro", "Mejora"),
     )
-    plot_df["abs_gap"] = gap_values.abs()
+    plot_df["valid_n"] = plot_df.get("valid_n", plot_df["n"])
+    plot_df["base_n"] = plot_df.get("base_n", "n/d")
+    plot_df["base_nps"] = plot_df.get("base_nps", plot_df["nps"] - gap_values)
+    hover_columns = ["valid_n", "base_n", "nps", "base_nps", "gap_vs_base", "gap_direction"]
+    hover_template = (
+        "%{y}<br>"
+        "Respuestas válidas: %{customdata[0]} (actual) / %{customdata[1]} (anterior)<br>"
+        "NPS actual: %{customdata[2]:.2f}<br>"
+        "NPS mismo tópico mes anterior: %{customdata[3]:.2f}<br>"
+        f"{gap_label}: %{{customdata[4]:+.2f}}<br>"
+        "%{customdata[5]}<extra></extra>"
+    )
     fig = px.bar(
         plot_df,
         x="gap_vs_base",
         y="value",
         orientation="h",
-        custom_data=["n", "nps", "gap_vs_base", "abs_gap", "gap_direction"],
+        custom_data=hover_columns,
     )
     fig.update_traces(
         marker_color=_diverging_colors(theme, plot_df["gap_vs_base"]),
-        hovertemplate=(
-            "%{y}<br>"
-            "n: %{customdata[0]}<br>"
-            "NPS: %{customdata[1]:.2f}<br>"
-            f"{gap_label}: %{{customdata[2]:.2f}}<br>"
-            "Esta palanca presenta un NPS %{customdata[3]:.2f} puntos "
-            "%{customdata[4]}.<extra></extra>"
-        ),
+        hovertemplate=hover_template,
     )
     fig.update_layout(
         xaxis_title=gap_label,
         yaxis_title="",
         showlegend=False,
     )
-    fig.update_yaxes(categoryorder="array", categoryarray=plot_df["value"].tolist())
+    # Plotly categorical y coordinates run bottom to top.
+    fig.update_yaxes(categoryorder="array", categoryarray=plot_df["value"].tolist(), autorange=True)
     _layout_common(fig, th, height=360)
 
     zero_rows = plot_df.loc[gap_values.abs().le(1e-9)]
@@ -809,7 +812,8 @@ def chart_driver_bar(
             text=["0 pts"] * len(zero_rows),
             textposition="middle right",
             textfont={"color": theme.text},
-            hovertemplate=f"%{{y}}<br>{gap_label}: 0<extra></extra>",
+            customdata=zero_rows[hover_columns].to_numpy(),
+            hovertemplate=hover_template,
             showlegend=False,
         )
     if len(zero_rows) == len(plot_df):
@@ -824,7 +828,7 @@ def chart_driver_bar(
             y=1.08,
             xref="paper",
             yref="paper",
-            text=f"Sin brechas: todos los segmentos coinciden con la base de {base_label}.",
+            text="Sin brechas: todos los tópicos comparables mantienen su NPS del mes anterior.",
             showarrow=False,
             font={"color": theme.muted, "size": 12},
         )

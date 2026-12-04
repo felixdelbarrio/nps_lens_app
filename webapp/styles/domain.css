@@ -45,11 +45,6 @@
 .scenario-workspace{display:grid;gap:var(--space-2);min-width:0;align-items:start}
 .topic-filter{max-width:360px}
 .topic-filter small{color:var(--color-primary-text-secondary);font-weight:400}
-.loading-state{min-height:220px;display:grid;align-content:center;gap:10px}
-.loading-state h3, .loading-state p{margin:0}
-.loading-bar{height:4px;background:var(--color-secondary-aqua-light);overflow:hidden}
-.loading-bar::after{content:"";display:block;width:40%;height:100%;background:var(--color-primary-accent-01);animation:loading-slide 1.2s ease-in-out infinite}
-@keyframes loading-slide{from{transform:translateX(-100%)}to{transform:translateX(350%)}}
 
 .toggle-row{display:flex;align-items:center;justify-content:space-between;gap:24px;margin-bottom:20px}
 .toggle-row h3, .toggle-row p{margin:0}

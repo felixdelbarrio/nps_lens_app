@@ -304,6 +304,7 @@ def test_generate_business_review_ppt_builds_new_story() -> None:
         period_start=date(2026, 1, 1),
         period_end=date(2026, 1, 31),
         focus_name="detractores",
+        min_n=1,  # This synthetic fixture deliberately has fewer than 20 responses.
         attribution_df=payload["attribution"],
         selected_nps_df=payload["selected_nps"],
         comparison_nps_df=payload["comparison_nps"],
@@ -401,6 +402,7 @@ def test_generate_business_review_ppt_builds_new_story() -> None:
                 entity_summary_df=payload["attribution"],
                 entity_summary_kpis=[],
                 broken_journeys_df=None,
+                min_n=1,
             )
             .dimensions["Palanca"]
             .gap_table_df,
@@ -945,6 +947,7 @@ def test_ppt_channel_filters_topic_metric_population() -> None:
         current_source_period=current,
         baseline_source_period=baseline,
         topic_channel="Web",
+        min_n=1,
     )
 
     assert view.topic_table_df["value"].tolist() == ["Acceso"]

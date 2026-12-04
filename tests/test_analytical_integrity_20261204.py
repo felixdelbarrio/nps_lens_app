@@ -40,7 +40,7 @@ def test_calendar_month_topic_delta_and_channel_parity():
     )
     pop = select_gap_population(frame, pop_year="2026", pop_month="08")
     assert len(pop.current) == 6 and len(pop.baseline) == 3
-    gaps = nps_gaps(pop.current, pop.baseline, "Palanca", channel="Web")
+    gaps = nps_gaps(pop.current, pop.baseline, "Palanca", channel="Web", min_n=1)
     r = gaps.rows.set_index("value")
     assert r.loc["Acceso", "nps"] == 0
     assert r.loc["Acceso", "base_nps"] == 50
@@ -65,7 +65,9 @@ def test_calendar_month_topic_delta_and_channel_parity():
     small = nps_gaps(pop.current, pop.baseline, "Palanca", channel="Web", min_n=3)
     assert small.rows["gap_vs_base"].isna().all()
     assert (
-        nps_gaps(pop.current, pop.baseline, "Palanca", channel="App").rows.iloc[0].gap_vs_base
+        nps_gaps(pop.current, pop.baseline, "Palanca", channel="App", min_n=1)
+        .rows.iloc[0]
+        .gap_vs_base
         == 200
     )
 
@@ -75,7 +77,7 @@ def test_sublever_labels_under_different_parents_do_not_merge():
         {"Palanca": ["A", "B"], "Subpalanca": ["Firma", "Firma"], "NPS": [0, 10]}
     )
     baseline = current.assign(NPS=[10, 0])
-    rows = nps_gaps(current, baseline, "Subpalanca").rows.set_index("value")
+    rows = nps_gaps(current, baseline, "Subpalanca", min_n=1).rows.set_index("value")
     assert rows["gap_vs_base"].to_dict() == {"A > Firma": -200, "B > Firma": 200}
 
 

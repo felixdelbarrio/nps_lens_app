@@ -190,6 +190,7 @@ const dashboardPayload = {
   gaps: {
     has_data: true,
     gap_column_label: "Brecha vs Base [Febrero 2026]",
+    min_n: 30,
     table: [
       {
         value: "Acceso",
@@ -553,6 +554,30 @@ describe("App", () => {
     );
   }
 
+  it("keeps empty-period filters and navigation usable even with a legacy empty payload", async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.mocked(globalThis.fetch);
+    const fallback = fetchMock.getMockImplementation()!;
+    const emptyMessage = "No hay datos cargados para el contexto y filtros seleccionados.";
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input).includes("/api/dashboard/nps")) {
+        return new Response(JSON.stringify({
+          ...dashboardPayload, overview: {}, cohorts: {}, gaps: {}, controls: undefined,
+          empty_state: emptyMessage
+        }));
+      }
+      return fallback(input, init);
+    });
+    renderApp();
+    await waitFor(() => expect(screen.getByTestId("operational-state")).toHaveTextContent(/^OPERATIVO$/));
+    await clickReady(user, "tab", "Comparativas cruzadas");
+    expect(screen.getByText(emptyMessage)).toBeInTheDocument();
+    await clickReady(user, "button", "Comentarios");
+    await clickReady(user, "tab", "Brechas NPS");
+    expect(screen.getByText(emptyMessage)).toBeInTheDocument();
+    expect(screen.getByTestId("analysis-filters")).toBeInTheDocument();
+  });
+
   it("keeps a concrete month when switching to a company without the previous month", async () => {
     const user = userEvent.setup();
     const fetchMock = vi.mocked(globalThis.fetch);
@@ -757,6 +782,7 @@ describe("App", () => {
       expect(screen.getByRole("columnheader", { name: column })).toBeInTheDocument();
     }
     expect(screen.getByRole("cell", { name: "48" })).toBeInTheDocument();
+    expect(screen.getByText(/Mínimo: 30 respuestas válidas por tópico en cada mes/)).toBeInTheDocument();
 
     await applyFilter(user, "Canal", "App");
     await waitFor(() => {

@@ -1,5 +1,6 @@
 import useSWR, { useSWRConfig } from "swr";
-import { taxonomyRequest, taxonomyUrl, type TaxonomyDiscoverySettings } from "../api";
+import { useEffect, useState } from "react";
+import { DEFAULT_MIN_N_NPS_GAPS, taxonomyRequest, taxonomyUrl, type TaxonomyDiscoverySettings } from "../api";
 import { TaxonomyProject } from "./TaxonomyProject";
 import type { EngineStatus } from "./ClassificationEngineControl";
 
@@ -70,7 +71,7 @@ export function SettingsSheet({
   setMinSimilarity,
   maxDaysApart,
   setMaxDaysApart,
-  minN = 200,
+  minN = DEFAULT_MIN_N_NPS_GAPS,
   setMinN = () => {},
   minNCross,
   setMinNCross,
@@ -83,6 +84,13 @@ export function SettingsSheet({
   reprocessPending,
   actionsDisabled = false
 }: SettingsSheetProps) {
+  const [gapDraft, setGapDraft] = useState(String(minN));
+  useEffect(() => setGapDraft(String(minN)), [minN]);
+  function commitGapMinimum() {
+    const next = Number(gapDraft);
+    if (!Number.isSafeInteger(next) || next < 1) { setGapDraft(String(minN)); return; }
+    setMinN(next);
+  }
   const {mutate: revalidate} = useSWRConfig();
   const {data: discovery} = useSWR(activeTab === "equivalences" && localTaxonomy ? taxonomyUrl("/discovery",taxonomyContext) : null, () => taxonomyRequest<TaxonomyDiscoverySettings>("/discovery",taxonomyContext));
   const {data: causalEngine} = useSWR(activeTab === "advanced" && localTaxonomy ? taxonomyUrl("/helix/engine",classificationContext) : null, () => taxonomyRequest<EngineStatus>("/helix/engine",classificationContext));
@@ -261,7 +269,7 @@ export function SettingsSheet({
                 <div className="settings-subsection-copy">
                   <h4>Umbrales avanzados</h4>
                   <p className="muted">
-                    Ajusta el volumen mínimo de las comparativas cruzadas y de las brechas mensuales por tópico.
+                    Criterios de volumen para todo el análisis: comparativas cruzadas y brechas mensuales por tópico. La configuración de brechas se utiliza también en los informes y nuevas ediciones de la WebApp.
                   </p>
                 </div>
                 <div className="field-grid">
@@ -276,15 +284,18 @@ export function SettingsSheet({
                     />
                   </label>
                   <label>
-                    <span>Mínimo N por tópico y mes para brechas NPS</span>
+                    <span>Mínimo de respuestas válidas por tópico y mes para brechas NPS</span>
                     <input
+                      disabled={actionsDisabled}
                       min={1}
-                      onChange={(event) => setMinN(Math.max(1, Math.trunc(Number(event.target.value) || 1)))}
+                      onChange={(event) => setGapDraft(event.target.value)}
+                      onBlur={commitGapMinimum}
+                      onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
                       step={1}
                       type="number"
-                      value={minN}
+                      value={gapDraft}
                     />
-                    <small>Se exige tanto en el mes actual como en el anterior.</small>
+                    <small>Por defecto: {DEFAULT_MIN_N_NPS_GAPS}. Se exige en ambos meses. Permite detectar señales de negocio, no garantiza significación estadística.</small>
                   </label>
                 </div>
                 <div className="settings-subsection-actions">

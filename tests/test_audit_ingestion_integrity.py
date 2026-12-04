@@ -2,7 +2,9 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from io import BytesIO
 from threading import Barrier
+from zipfile import ZipFile
 
 import pandas as pd
 import pytest
@@ -202,11 +204,23 @@ def test_partial_month_replay_preserves_unique_population_and_survey_scopes(tmp_
     partial = [row(id="a", Fecha="2026-08-01", score=0), row(id="b", Fecha="2026-08-15", score=10)]
     full = partial + [row(id="c", Fecha="2026-08-31", score=8)]
     assert upload(client, partial)["status"] == "completed"
-    result = upload(client, full)
+    full_payload = workbook(full)
+    result = upload(client, full_payload)
     assert result["status"] == "completed"
     assert result["inserted_rows"] == 1
     assert result["duplicate_historical_rows"] == 2
-    assert upload(client, full)["status"] == "duplicate_upload"
+    assert upload(client, full_payload)["status"] == "duplicate_upload"
+    # XLSX container metadata can change while its records remain identical.
+    # A different file is processed, but must not insert or update any opinion.
+    regenerated = BytesIO(full_payload)
+    with ZipFile(regenerated, "a") as archive:
+        archive.comment = b"regenerated synthetic workbook"
+    different_payload = regenerated.getvalue()
+    assert different_payload != full_payload
+    replay = upload(client, different_payload)
+    assert replay["status"] == "completed"
+    assert replay["inserted_rows"] == replay["updated_rows"] == 0
+    assert replay["duplicate_historical_rows"] == 3
     assert upload(client, list(reversed(partial)))["status"] == "completed"
     assert len(frame(client)) == 3
     assert frame(client)._business_key.is_unique

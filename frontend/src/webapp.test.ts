@@ -179,7 +179,8 @@ it.each([
   await open({local: false, shellDeferred: true, scopeKey: 'edition'});
   expect(run.getPublishedShell).toHaveBeenCalledWith('edition', false);
   const content = document.getElementById('content')!;
-  expect(content.querySelector('.loading-state')).toBeNull();
+  expect(content.querySelector('.loading-state, .loading, .loading-skeleton')).toBeNull();
+  expect(content.getAttribute('aria-busy')).toBe('false');
   if (mode === 'RPC failure') {
     expect(content.querySelector('.error')?.textContent).toContain('Snapshot no disponible');
     expect(content.querySelector('.context-card')).toBeNull();
@@ -382,4 +383,28 @@ it('clones the newsletter test form and enables bulk delivery only after the cur
   send.click();
   await vi.advanceTimersByTimeAsync(0);
   expect(run.sendNewsletter).toHaveBeenLastCalledWith('mx-current', 'qa-grant');
+});
+
+
+it.each([20, 30, 200])('explains the effective published gap threshold without recalculating it (%s)', async (min_n) => {
+  const publication = deferredSnapshot('calendar_month_v1');
+  const gaps = {
+    comparison_basis: 'same_topic_previous_month_v1',
+    min_n, base_label: 'Octubre 2026', figure: null, table: min_n === 30 ? [] : [{value: 'Acceso', n: 1, valid_n: 1, base_n: 1, gap_vs_base: null, comparison_status: 'insufficient_sample'}],
+    subtitle: 'Solo se compara si ambos meses alcanzan el mínimo del mismo tópico.',
+    empty_state: 'No hay tópicos comparables en este snapshot.',
+  };
+  await open({}, JSON.stringify({...publication, screens: {...publication.screens, comments: {
+    controls: {channels: ['Web'], groups: ['Todos'], dimensions: ['Palanca'], defaults: {channel: 'Web', group: 'Todos', dimension: 'Palanca'}},
+    gaps: {Web: {Palanca: gaps}},
+  }}}));
+  document.querySelector<HTMLButtonElement>('#primary-nav [data-view="nps-analysis"]')!.click();
+  document.querySelector<HTMLButtonElement>('#content [data-detail="gaps"]')!.click();
+  const text = document.getElementById('content')!.textContent;
+  expect(text).toContain(`Mínimo: ${min_n} respuestas válidas por tópico en cada mes.`);
+  expect(text).toContain('No hay tópicos comparables en este snapshot.');
+  if (min_n !== 30) {
+    expect(text).toContain('Acceso');
+    expect(text).toContain('Muestra insuficiente');
+  }
 });

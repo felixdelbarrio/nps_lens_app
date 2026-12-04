@@ -14,8 +14,12 @@ TOPIC_METRIC_CAPTION = (
 SIGNALS_TITLE = "Señales por tópico · todos los grupos NPS"
 GAP_METRIC_BASIS = (
     "Brecha = NPS del tópico del mes seleccionado − NPS del mismo tópico del mes anterior, "
-    "en puntos. Comentarios accionables de todos los grupos NPS del canal seleccionado. "
-    "Sin comparación si falta base o volumen mínimo."
+    "en puntos. Positivo: mejora; negativo: deterioro; cero: sin variación. "
+    "Incluye comentarios accionables de todos los grupos NPS del canal seleccionado. "
+    "Se compara solo si ambos meses alcanzan el mínimo de respuestas válidas del mismo tópico. "
+    "Si falta la base anterior o el volumen mínimo, no se calcula. "
+    "Es una señal descriptiva para priorizar la investigación, no una prueba de "
+    "significación estadística."
 )
 
 
@@ -33,6 +37,21 @@ def problem_scope_labels(group: str, limit: int = 10) -> dict[str, str]:
 
 def gap_metric_label(base_label: str) -> str:
     return f"Brecha NPS vs mismo tópico [{base_label}] (puntos)"
+
+
+def gap_empty_state(rows: pd.DataFrame, min_n: int) -> str:
+    """Explain absence of a comparable bar, without confusing it with loading."""
+    if rows.empty:
+        return "No hay comentarios accionables con tópico en el mes y canal seleccionados."
+    statuses = rows["comparison_status"]
+    if statuses.eq("comparable").any():
+        return ""
+    if statuses.eq("missing_baseline").all():
+        return "No hay tópicos comparables: no existen respuestas válidas del mismo tópico en el mes anterior."
+    return (
+        f"No hay tópicos comparables: se necesitan al menos {min_n} respuestas válidas "
+        "del mismo tópico en cada mes. Consulta los volúmenes y el estado de comparación en la tabla."
+    )
 
 
 def negative_gap_headline(rows: pd.DataFrame) -> str:

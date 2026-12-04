@@ -12,6 +12,53 @@ const icons = {
   "filter": "<svg class=\"filter-icon\" aria-hidden=\"true\" focusable=\"false\" width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" xmlns=\"http://www.w3.org/2000/svg\">\n<path d=\"M11.9999 8.1001C11.9999 8.5971 11.5969 9.0001 11.0999 9.0001C10.6029 9.0001 10.1999 8.5971 10.1999 8.1001C10.1999 7.6031 10.6029 7.2001 11.0999 7.2001C11.5969 7.2001 11.9999 7.6031 11.9999 8.1001ZM22.3999 7.2001H13.5999V8.8001H22.3999V7.2001ZM20.7999 11.2001H10.3499V12.8001H20.7999V11.2001ZM19.1999 15.2001H10.3499V16.8001H19.1999V15.2001ZM7.43391 14.6341L5.56091 16.5081V5.6001H4.03891V16.5081L2.16591 14.6341L1.03491 15.7651L4.80091 19.5311L8.56691 15.7651L7.43591 14.6341H7.43391Z\"/>\n</svg>"
 };
 
+// News Radar indicator and skeleton markup; lifecycle adapted to React and Apps Script.
+const activity = new WeakMap();
+const escapeLoadingLabel = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+
+function loadingMarkup(mode = 'replace', label = 'Cargando contenido…') {
+  return `<div class="loading" role="status" aria-live="polite"><span class="loading-spinner" aria-hidden="true"></span><span>${escapeLoadingLabel(label)}</span></div><div class="loading-skeleton" aria-hidden="true"${mode === 'replace' ? '' : ' hidden'}><span class="skeleton-heading"></span>${'<div class="skeleton-card"><span></span><span></span><span></span></div>'.repeat(3)}</div>`;
+}
+
+function resetLoading(root) {
+  const state = activity.get(root);
+  if (state) { state.indicator.remove(); state.skeleton.remove(); activity.delete(root); }
+  root.removeAttribute('data-loading');
+  root.setAttribute('aria-busy', 'false');
+}
+
+function beginLoading(root, mode = 'replace', label = 'Cargando contenido…') {
+  let state = activity.get(root);
+  // Replaced views own their own lifecycle; late completions cannot clear new loaders.
+  if (state && state.indicator.parentNode !== root) { resetLoading(root); state = undefined; }
+  if (!state) {
+    const template = document.createElement('template');
+    template.innerHTML = loadingMarkup(mode, label);
+    const [indicator, skeleton] = Array.from(template.content.children);
+    root.prepend(indicator, skeleton);
+    state = { indicator, skeleton, pending: new Map() };
+    activity.set(root, state);
+  }
+  const token = Symbol();
+  state.pending.set(token, {mode, label});
+  const refresh = () => {
+    const pending = Array.from(state.pending.values());
+    const active = pending.find(item => item.mode === 'replace') || pending.find(item => item.mode === 'append') || pending[0];
+    if (!active) { resetLoading(root); return; }
+    root.setAttribute('data-loading', active.mode);
+    root.setAttribute('aria-busy', 'true');
+    state.skeleton.hidden = active.mode !== 'replace';
+    state.indicator.lastElementChild.textContent = active.label;
+    if (active.mode === 'append') root.append(state.indicator);
+    else if (root.firstElementChild !== state.indicator) root.prepend(state.indicator, state.skeleton);
+  };
+  refresh();
+  return () => {
+    if (activity.get(root) !== state || !state.pending.delete(token)) return;
+    refresh();
+  };
+}
+
 
 // One controller for the React desktop and the Apps Script HTML application.
 // A field can be immutable (published snapshot) or depend on a second draft field.
@@ -215,7 +262,9 @@ function chartLayout(source = {}, width = 0, data = []) {
 // One lifecycle for both runtimes. Separate graph node prevents a late Plotly
 // promise from purging a new figure when a filter or geography changes.
 function mountChart(root, plotly, figure) {
+  resetLoading(root);
   const graph=document.createElement('div');graph.className='plotly-graph';root.replaceChildren(graph);
+  const finishLoading=beginLoading(root,'replace','Preparando visualización…');
   let disposed=false, rendering=false, rendered=false, lastWidth=0, frame=0;
   const config={displayModeBar:false,...figure.config,responsive:false};
   const schedule=()=>{if(!disposed&&!frame)frame=requestAnimationFrame(()=>{frame=0;void draw();});};
@@ -231,7 +280,7 @@ function mountChart(root, plotly, figure) {
     }catch(error){
       if(!disposed){graph.textContent='No se ha podido mostrar la visualización.';graph.className='plotly-graph empty-state';}
     }finally{
-      rendering=false;
+      rendering=false;finishLoading();
       if(disposed)plotly.purge(graph);
       else if(Math.floor(root.clientWidth)!==lastWidth)schedule();
     }
@@ -239,7 +288,7 @@ function mountChart(root, plotly, figure) {
   const observer=typeof ResizeObserver==='function'?new ResizeObserver(schedule):null;
   if(observer)observer.observe(root);else window.addEventListener('resize',schedule);
   schedule();
-  return ()=>{disposed=true;if(frame)cancelAnimationFrame(frame);observer?.disconnect();if(!observer)window.removeEventListener('resize',schedule);if(!rendering&&rendered)plotly.purge(graph);graph.remove();};
+  return ()=>{disposed=true;finishLoading();if(frame)cancelAnimationFrame(frame);observer?.disconnect();if(!observer)window.removeEventListener('resize',schedule);if(!rendering&&rendered)plotly.purge(graph);graph.remove();};
 }
 
 // Country artwork and labels from Market Pulse. Owner Support Company remains the query identity.
@@ -334,6 +383,6 @@ function tableLayout(kinds) {
   return { minWidth, columns: valid.map(kind => ({ kind, flexible: kind === flexible })) };
 }
 
-return {icons,mountFilters,chartLayout,mountChart,mountGeographies,geographyOptions,tableColumnKind,recordTableKinds,tableLayout};
+return {icons,loadingMarkup,beginLoading,resetLoading,mountFilters,chartLayout,mountChart,mountGeographies,geographyOptions,tableColumnKind,recordTableKinds,tableLayout};
 })();
 </script>
