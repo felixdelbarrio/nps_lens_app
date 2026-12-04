@@ -303,6 +303,9 @@ def test_dashboard_context_nps_and_dataset_views_are_restored(tmp_path: Path) ->
     assert "todos los grupos NPS" in dashboard_payload["overview"]["topic_scope"]["title"]
     assert "tópico > problema" in dashboard_payload["overview"]["topic_scope"]["subtitle"]
     assert "NPS del mismo tópico del mes anterior" in dashboard_payload["gaps"]["subtitle"]
+    assert "ambos meses" in dashboard_payload["gaps"]["subtitle"]
+    assert "significación estadística" in dashboard_payload["gaps"]["subtitle"]
+    assert dashboard_payload["gaps"]["min_n"] == 20
     assert dashboard_payload["kpis"]["samples"] > 0
     assert dashboard_payload["kpis"]["neutral_rate"] is not None
     assert "Canal: Todos" in dashboard_payload["context_pills"]
@@ -1246,3 +1249,29 @@ def test_views_share_canonical_evidence(tmp_path, monkeypatch):
     assert len(calls) == 1
     assert first["core"] is second["core"]
     assert set(first["core"]["links_df"]["classification_signature"]) == {"source-artifact"}
+
+
+def test_empty_dashboard_keeps_filter_controls(tmp_path: Path) -> None:
+    app = create_app(_settings(tmp_path))
+    with TestClient(app) as client:
+        _upload_nps_link_evidence(client)
+        response = client.get(
+            "/api/dashboard/nps",
+            params={
+                "service_origin": "BBVA México",
+                "survey_type": "termico",
+                "pop_year": "2025",
+                "pop_month": "08",
+                "min_n": 30,
+                "min_n_cross": 40,
+            },
+        )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["empty_state"]
+    assert payload["kpis"]["samples"] == 0
+    assert payload["controls"]["dimensions"] == ["Palanca", "Subpalanca"]
+    assert payload["controls"]["cohort_rows"]
+    assert payload["controls"]["cohort_columns"]
+    assert payload["controls"]["min_n"] == 30
+    assert payload["controls"]["min_n_cross"] == 40

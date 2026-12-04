@@ -239,6 +239,7 @@ ci:
 	@test -x "$(PY)" && test -x "$(RUFF)" && test -x "$(BLACK)" || "$(MAKE)" python-dev
 	$(RUFF) check --no-fix .
 	$(BLACK) --check $(PYTHON_FORMAT_PATHS)
+	$(PY) scripts/sync_design_system.py --check
 	"$(MAKE)" frontend-test
 	"$(MAKE)" frontend-build
 	"$(MAKE)" frontend-e2e

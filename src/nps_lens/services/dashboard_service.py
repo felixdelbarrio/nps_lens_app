@@ -1160,6 +1160,13 @@ class DashboardService:
             context_label=context_label,
         )
 
+        controls = {
+            "dimensions": _DEFAULT_DIMENSIONS,
+            "cohort_rows": list(_COHORT_ROW_DIMENSIONS.keys()),
+            "cohort_columns": list(_COHORT_COLUMN_DIMENSIONS.keys()),
+            "min_n": min_n,
+            "min_n_cross": min_n_cross,
+        }
         if scope_current_df.empty:
             return {
                 "context_label": context_label,
@@ -1186,6 +1193,7 @@ class DashboardService:
                 "overview": {},
                 "cohorts": {},
                 "gaps": {},
+                "controls": controls,
                 "empty_state": "No hay datos cargados para el contexto y filtros seleccionados.",
             }
 
@@ -1271,13 +1279,7 @@ class DashboardService:
                 channel=resolved_channel,
                 min_n=min_n,
             ),
-            "controls": {
-                "dimensions": _DEFAULT_DIMENSIONS,
-                "cohort_rows": list(_COHORT_ROW_DIMENSIONS.keys()),
-                "cohort_columns": list(_COHORT_COLUMN_DIMENSIONS.keys()),
-                "min_n": min_n,
-                "min_n_cross": min_n_cross,
-            },
+            "controls": controls,
             "empty_state": "",
         }
 
@@ -2882,16 +2884,18 @@ class DashboardService:
         if frame.empty or "Fecha" not in frame.columns:
             return frame
 
-        result = frame.copy()
-        result["Fecha"] = pd.to_datetime(result["Fecha"], errors="coerce")
+        dates = pd.to_datetime(frame["Fecha"], errors="coerce")
         start, end, month_filter = population_date_window(pop_year, pop_month)
+        mask = pd.Series(True, index=frame.index)
         if start is not None:
-            result = result.loc[result["Fecha"] >= pd.Timestamp(start)]
+            mask &= dates >= pd.Timestamp(start)
         if end is not None:
             end_boundary = pd.Timestamp(end) + pd.Timedelta(days=1)
-            result = result.loc[result["Fecha"] < end_boundary]
+            mask &= dates < end_boundary
         if month_filter:
-            result = result.loc[result["Fecha"].dt.month == int(str(month_filter).strip().zfill(2))]
+            mask &= dates.dt.month == int(str(month_filter).strip().zfill(2))
+        result = frame.loc[mask].copy()
+        result["Fecha"] = dates.loc[mask]
         return result
 
     def _apply_score_channel_filter(

@@ -10,7 +10,10 @@ function loadPlotlyRenderer() {
   if (!plotlyModulePromise) {
     plotlyModulePromise = import("plotly.js-cartesian-dist-min").then(
       (module) => (module.default ?? module) as PlotlyRenderer
-    );
+    ).catch(error => {
+      plotlyModulePromise = null;
+      throw error;
+    });
   }
   return plotlyModulePromise;
 }

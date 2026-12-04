@@ -988,8 +988,8 @@ export function App() {
     if (showChannel) fields.push({key:"channel",label:mainArea==="taxonomy"?"Canal de clasificación y vinculación":"Canal",options:ANALYSIS_CHANNELS[surveyType],optionsBy:ANALYSIS_CHANNELS,dependsOn:"surveyType",clear:"Todos",always:true,testId:"score-channel-select"});
     if (groupView) fields.push({key:"group",label:"Grupo Score",options:filterOptions(config?.nps_groups || ["Todos"]),clear:"Todos",always:true,testId:"score-group-select"});
     if (linkingView) fields.push({key:"method",label:"Método de agrupación",options:causalMethodOptions,always:true});
-    if (gapsView) fields.push({key:"dimension",label:"Dimensión",options:filterOptions(dashboard?.controls.dimensions || [gapDimension]),always:true});
-    if (cohortsView) fields.push({key:"row",label:"Filas",options:filterOptions(dashboard?.controls.cohort_rows || [cohortRow]),always:true},{key:"column",label:"Columnas",options:filterOptions(dashboard?.controls.cohort_columns || [cohortCol]),always:true});
+    if (gapsView) fields.push({key:"dimension",label:"Dimensión",options:filterOptions(dashboard?.controls?.dimensions || [gapDimension]),always:true});
+    if (cohortsView) fields.push({key:"row",label:"Filas",options:filterOptions(dashboard?.controls?.cohort_rows || [cohortRow]),always:true},{key:"column",label:"Columnas",options:filterOptions(dashboard?.controls?.cohort_columns || [cohortCol]),always:true});
     const initial = inInsights ? initialFilters : initialAdminFilters;
     if (config && serviceOrigin && !initial.current) initial.current = {...values,surveyType:"canal",ingestChannel:"Web",deleteChannel:"Todos",channel:"Todos"};
     return <FilterPanel testId="analysis-filters" fields={fields} values={values} initial={initial.current || values} disabled={actionsDisabled || !serviceOrigin} commit={next=>{
@@ -1052,6 +1052,9 @@ export function App() {
   }
 
   function renderGapsPanel() {
+    if (dashboard?.empty_state) {
+      return <p className="empty-state">{dashboard.empty_state}</p>;
+    }
     const gapColumnLabel = dashboard?.gaps.gap_column_label || "Brecha vs Base";
     const periodLabel = compactPeriodLabel(dashboard?.context_label || "Periodo");
     const gapRows = (dashboard?.gaps.table || []).map((row) => ({
