@@ -22,7 +22,13 @@ from nps_lens.analytics.taxonomy import signature
 from nps_lens.domain.models import UploadContext
 from nps_lens.domain.survey_scope import filter_channels
 from nps_lens.platform.downloads import persist_download
-from nps_lens.services.analysis_horizon import required_comments
+from nps_lens.services.analysis_horizon import (
+    calendar_months,
+    classification_month,
+    classification_month_horizon,
+    monthly_coverage,
+    required_comments,
+)
 from nps_lens.services.classification_protocol import (
     CLASSIFICATION_BATCH_BYTES,
     CLASSIFICATION_BATCH_ROWS,
@@ -536,6 +542,39 @@ class TaxonomyExchange:
         artifact: dict[str, Any],
     ) -> dict[str, Any]:
         shared = self._artifact_assignments(frame, fingerprint, artifact)
+        if len(shared) == len(frame):
+            return shared
+        # A reload can temporarily omit previously classified observations. The
+        # latest artifact contains the live corpus, not the whole durable history.
+        # Recover only missing decisions from compatible immutable artifacts.
+        with self.repository._connect() as db:
+            archived = (
+                db.execute(
+                    "SELECT signature FROM taxonomy_artifacts WHERE context=? AND mode=? "
+                    "AND json_extract(payload,'$.taxonomy_fingerprint')=? "
+                    "AND json_extract(payload,'$.config.instructions_version')=? "
+                    "ORDER BY rowid DESC",
+                    (
+                        context_key(context),
+                        mode,
+                        fingerprint,
+                        COMMENT_CLASSIFIER_INSTRUCTIONS_VERSION,
+                    ),
+                ).fetchall()
+                if artifact
+                else []
+            )
+        for (sig,) in archived:
+            if sig == artifact.get("signature"):
+                continue
+            missing = frame.loc[~frame["_business_key"].isin(shared)]
+            if missing.empty:
+                return shared
+            shared.update(
+                self._artifact_assignments(missing, fingerprint, self.taxonomy.artifact(sig) or {})
+            )
+        if len(shared) == len(frame):
+            return shared
         prefix = context_key(context) + ":channel:"
         with self.repository._connect() as db:
             rows = db.execute(
@@ -599,11 +638,9 @@ class TaxonomyExchange:
         retained = {}
         for key, comment in comments.items():
             fingerprint = comment_classification_fingerprint(comment)
-            value = (
-                by_key.get(key)
-                if hashes.get(key) == fingerprint
-                else by_fingerprint.get(fingerprint)
-            )
+            value = by_key.get(key) if hashes.get(key) == fingerprint else None
+            if value is None:
+                value = by_fingerprint.get(fingerprint)
             if value is not None:
                 retained[key] = value
         equivalent = {
@@ -616,14 +653,30 @@ class TaxonomyExchange:
         )
         for key, comment in comments.items():
             value = equivalent.get(digest(canonical_comment_key(comment)))
-            if value is not None:
+            if value is not None and key not in retained:
                 retained[key] = value
         return retained
 
+    @staticmethod
+    def _classification_scope(frame: Any, **scope: Any) -> tuple[Any, Any]:
+        month = scope.get("classification_month")
+        if month is not None:
+            month = classification_month(month)
+            horizon = classification_month_horizon(month)
+            return frame.loc[calendar_months(frame["Fecha"]).eq(month)], horizon
+        selected, horizon = required_comments(frame, **scope)
+        return filter_channels(selected, scope.get("score_channel")), horizon
+
+    def monthly_coverage(self, context: UploadContext, mode: str) -> dict[str, dict[str, int]]:
+        frame = self._frame(context)
+        assignments = self.assignments(context, frame, mode)
+        return monthly_coverage(
+            calendar_months(frame["Fecha"]), frame["_business_key"].isin(assignments)
+        )
+
     def progress(self, context: UploadContext, **scope: Any) -> dict[str, Any]:
         full_frame = self._frame(context)
-        frame, horizon = required_comments(full_frame, **scope)
-        frame = filter_channels(frame, scope.get("score_channel"))
+        frame, horizon = self._classification_scope(full_frame, **scope)
         state = self.taxonomy.state(context)
         mode = state["active"]
         catalog = self.taxonomy.catalog(context, mode)
@@ -688,8 +741,7 @@ class TaxonomyExchange:
         full_frame = frame
         horizon = None
         if pending:
-            frame, horizon = required_comments(full_frame, **scope)
-            frame = filter_channels(frame, scope.get("score_channel"))
+            frame, horizon = self._classification_scope(full_frame, **scope)
         horizon_keys = frame["_business_key"].tolist() if pending else []
         state = self.taxonomy.state(context)
         mode = state["active"] if pending else "DISCOVERED"
@@ -956,6 +1008,13 @@ class TaxonomyExchange:
         if frozen_hashes is not None:
             # Validate precisely the observations sent for classification. A new
             # ingestion in another channel must not invalidate an in-flight ZIP.
+            submitted_keys = {
+                business_key
+                for batch in files
+                if batch in allowed_batches
+                for row in job["batches"][batch]
+                for business_key in job["groups"][row["id"]]
+            }
             submitted = frame.loc[frame["_business_key"].isin(frozen_hashes)]
             current_hashes = {
                 key: comment_classification_fingerprint(comment)
@@ -963,7 +1022,9 @@ class TaxonomyExchange:
                     submitted["_business_key"], submitted["Comment"].fillna(""), strict=True
                 )
             }
-            corpus_matches = current_hashes == frozen_hashes
+            corpus_matches = all(
+                current_hashes.get(key) == frozen_hashes.get(key) for key in submitted_keys
+            )
         else:
             # Legacy manifests have no per-comment evidence; keep their original
             # strict validation rather than silently accepting changed texts.
@@ -1044,6 +1105,12 @@ class TaxonomyExchange:
                 for row in strict_json(payload.encode())["classifications"]:
                     value = {key: value for key, value in row.items() if key != "id"}
                     for business_key in job["groups"][row["id"]]:
+                        # Earlier sibling results can become stale after they were
+                        # imported. Do not reapply them to changed or absent rows.
+                        if frozen_hashes is not None and current_hashes.get(
+                            business_key
+                        ) != frozen_hashes.get(business_key):
+                            continue
                         if business_key in merged and merged[business_key] != value:
                             raise ValueError(
                                 "Un comentario ya tiene una respuesta diferente para esa taxonomía."
