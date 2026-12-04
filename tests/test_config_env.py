@@ -178,6 +178,36 @@ def test_ui_pref_and_persist_ui_prefs_roundtrip(tmp_path: Path, monkeypatch):
         settings_module.os.environ.pop(env_key, None)
 
 
+def test_persist_ui_prefs_only_writes_changed_values(tmp_path, monkeypatch):
+    clear_dotenv_test_keys(monkeypatch)
+    dotenv_path = tmp_path / ".env"
+    dotenv_path.write_text("# Preserve this comment\nUNRELATED_SETTING=keep\n", encoding="utf-8")
+    preferences = {"theme_mode": "dark", "min_n_nps_gaps": 20, "pop_month": "08"}
+    for key in preferences:
+        monkeypatch.setenv(settings_module.UI_PREF_ENV_KEYS[key], "")
+    persist_ui_prefs(dotenv_path, preferences)
+    original = dotenv_path.read_bytes()
+    calls = []
+    set_key = settings_module.set_key
+
+    def counted(path, key, value, **kwargs):
+        calls.append((key, value))
+        return set_key(path, key, value, **kwargs)
+
+    monkeypatch.setattr(settings_module, "set_key", counted)
+    monkeypatch.setenv("NPS_LENS_UI_THEME_MODE", "light")
+    persist_ui_prefs(dotenv_path, preferences)
+    assert calls == []
+    assert dotenv_path.read_bytes() == original
+    assert ui_pref("theme_mode") == "dark"
+    persist_ui_prefs(dotenv_path, {**preferences, "min_n_nps_gaps": 35})
+    assert calls == [("NPS_LENS_UI_MIN_N_NPS_GAPS", "35")]
+    assert dotenv_values(dotenv_path)["UNRELATED_SETTING"] == "keep"
+    assert dotenv_values(dotenv_path)["NPS_LENS_UI_MIN_N_NPS_GAPS"] == "35"
+    assert "# Preserve this comment" in dotenv_path.read_text(encoding="utf-8")
+    assert ui_pref("min_n_nps_gaps") == "35"
+
+
 def test_taxonomy_discovery_settings_are_local_and_validated(tmp_path: Path, monkeypatch) -> None:
     clear_dotenv_test_keys(monkeypatch)
     monkeypatch.setenv("NPS_LENS_SERVICE_ORIGIN_BUUG", "Bank")

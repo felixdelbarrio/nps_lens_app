@@ -163,6 +163,7 @@ tests/test_nps_parser.py
 tests/test_nps_score_classification.py
 tests/test_nps_selective_deletion.py
 tests/test_numbered_exchange.py
+tests/test_period_filter_regression.py
 tests/test_period_kpis.py
 tests/test_platform_resources.py
 tests/test_plotly_theme.py

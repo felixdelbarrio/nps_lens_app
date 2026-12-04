@@ -5,6 +5,7 @@ import os
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import Lock
 from typing import Mapping, Optional
 from urllib.parse import urlsplit
 
@@ -374,12 +375,28 @@ def normalize_chatgpt_project_url(value: object) -> str:
     return raw
 
 
+# Preference autosave and business settings share the same dotenv file.
+_ENV_WRITE_LOCK = Lock()
+
+
+def _persist_env_values(dotenv_path: Path, values: Mapping[str, str]) -> None:
+    """Persist only changed literal values, preserving unrelated dotenv entries."""
+    with _ENV_WRITE_LOCK:
+        dotenv_path.parent.mkdir(parents=True, exist_ok=True)
+        if not dotenv_path.exists():
+            dotenv_path.touch()
+        persisted = dotenv_values(dotenv_path, interpolate=False)
+        for env_key, value in values.items():
+            if persisted.get(env_key) != value:
+                set_key(str(dotenv_path), env_key, value, quote_mode="auto")
+            # Runtime overrides can differ even when the file is unchanged.
+            os.environ[env_key] = value
+
+
 def persist_ui_prefs(dotenv_path: Optional[Path], values: Mapping[str, object]) -> None:
     if dotenv_path is None:
         return
-    dotenv_path.parent.mkdir(parents=True, exist_ok=True)
-    if not dotenv_path.exists():
-        dotenv_path.touch()
+    normalized: dict[str, str] = {}
     for name, raw_value in values.items():
         env_key = UI_PREF_ENV_KEYS.get(str(name))
         if not env_key:
@@ -406,8 +423,8 @@ def persist_ui_prefs(dotenv_path: Optional[Path], values: Mapping[str, object]) 
             value = normalize_chatgpt_project_url(raw_value)
         else:
             value = str(raw_value)
-        os.environ[env_key] = value
-        set_key(str(dotenv_path), env_key, value, quote_mode="auto")
+        normalized[env_key] = value
+    _persist_env_values(dotenv_path, normalized)
 
 
 def persist_service_origin_hierarchy(
@@ -421,9 +438,6 @@ def persist_service_origin_hierarchy(
 ) -> None:
     if dotenv_path is None:
         return
-    dotenv_path.parent.mkdir(parents=True, exist_ok=True)
-    if not dotenv_path.exists():
-        dotenv_path.touch()
     payloads = {
         "NPS_LENS_SERVICE_ORIGIN_BUUG": ", ".join(service_origins),
         "NPS_LENS_SERVICE_ORIGIN_N1": json.dumps(service_origin_n1_map, ensure_ascii=False),
@@ -431,10 +445,7 @@ def persist_service_origin_hierarchy(
         "NPS_LENS_DEFAULT_SERVICE_ORIGIN": default_service_origin,
         "NPS_LENS_DEFAULT_SERVICE_ORIGIN_N1": default_service_origin_n1,
     }
-    for env_key, raw_value in payloads.items():
-        value = str(raw_value)
-        os.environ[env_key] = value
-        set_key(str(dotenv_path), env_key, value, quote_mode="auto")
+    _persist_env_values(dotenv_path, payloads)
 
 
 def _service_origin_hierarchy_from_env() -> tuple[list[str], dict[str, list[str]]]:
