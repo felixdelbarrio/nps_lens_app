@@ -44,10 +44,11 @@ from nps_lens.analytics.linking_policy import (
     LINK_MIN_SHARED_TERMS,
     LINK_MIN_SIMILARITY,
     LINK_TOP_K_PER_INCIDENT,
+    accepted_evidence_pairs,
     evaluation_diagnostic,
     pairable_comment_mask,
 )
-from nps_lens.analytics.nps_gaps import nps_gaps, select_gap_population
+from nps_lens.analytics.nps_gaps import COMPARISON_BASIS, nps_gaps, select_gap_population
 from nps_lens.analytics.nps_helix_link import (
     annotate_incident_link_quality,
     build_incident_display_text,
@@ -96,7 +97,7 @@ from nps_lens.domain.survey_scope import (
     survey_label,
 )
 from nps_lens.ingest.base import ValidationIssue
-from nps_lens.ingest.helix_dates import incident_occurrence_dates
+from nps_lens.ingest.helix_dates import incident_creation_dates
 from nps_lens.ingest.helix_incidents import deduplicate_helix_incidents, read_helix_incidents_excel
 from nps_lens.platform.downloads import persist_download
 from nps_lens.platform.publication import (
@@ -576,6 +577,7 @@ class DashboardService:
             ),
             assignments,
             comments=nps,
+            require_channel_mapping=channel != POP_ALL,
         )
         return nps, history, eligible, resolved
 
@@ -1124,9 +1126,9 @@ class DashboardService:
         all_records = self._load_nps_df(context)
         resolved_channel = self._resolve_score_channel(all_records, score_channel)
         resolved_group = self._resolve_nps_group(all_records, nps_group)
-        scope_history_df = all_records
+        scope_history_df = self._apply_score_channel_filter(all_records, resolved_channel)
         scope_current_df = self._apply_population_filters(scope_history_df, pop_year, pop_month)
-        channel_history_df = self._apply_score_channel_filter(scope_history_df, resolved_channel)
+        channel_history_df = scope_history_df
         analysis_history_df = filter_by_nps_group(channel_history_df, resolved_group)
         analysis_current_df = self._apply_population_filters(
             analysis_history_df,
@@ -1254,6 +1256,7 @@ class DashboardService:
                 theme,
                 base_window=gap_population.base_window,
                 channel=resolved_channel,
+                min_n=min_n,
             ),
             "controls": {
                 "dimensions": _DEFAULT_DIMENSIONS,
@@ -1274,8 +1277,9 @@ class DashboardService:
         *,
         base_window: PeriodWindow | None = None,
         channel: str = "Todos",
+        min_n: int = 1,
     ) -> dict[str, object]:
-        gaps = nps_gaps(current_df, base_df, dimension, channel=channel)
+        gaps = nps_gaps(current_df, base_df, dimension, channel=channel, min_n=min_n)
         base_nps = gaps.base_nps
         base_label = (
             selected_month_label(
@@ -1303,6 +1307,8 @@ class DashboardService:
         stats = gaps.rows
         return {
             "dimension": dimension,
+            "comparison_basis": COMPARISON_BASIS,
+            "min_n": min_n,
             "base_nps": base_nps,
             "base_label": base_label,
             "base_range": base_range,
@@ -1322,6 +1328,7 @@ class DashboardService:
         pop_month: str,
         theme_mode: str = "light",
         score_channel: Optional[str] = None,
+        min_n: int = 200,
     ) -> dict[str, object]:
         """Materialize the requested channels; publications use one shared analysis scope."""
         theme = get_theme(theme_mode)
@@ -1343,9 +1350,11 @@ class DashboardService:
 
         topics: dict[str, dict[str, object]] = {}
         gaps: dict[str, dict[str, object]] = {}
-        gap_population = select_gap_population(history_df, pop_year=pop_year, pop_month=pop_month)
         for channel in channels:
             channel_history = self._apply_score_channel_filter(history_df, channel)
+            gap_population = select_gap_population(
+                channel_history, pop_year=pop_year, pop_month=pop_month
+            )
             topics[channel] = {}
             gaps[channel] = {}
             for dimension in dimensions:
@@ -1356,6 +1365,7 @@ class DashboardService:
                     theme,
                     base_window=gap_population.base_window,
                     channel=channel,
+                    min_n=min_n,
                 )
             for group in groups:
                 analysis_history = filter_by_nps_group(channel_history, group)
@@ -1525,7 +1535,7 @@ class DashboardService:
                         missing_link_classification(nps_slice)
                         & pairable_comment_mask(
                             nps_slice.get("Fecha", pd.Series(pd.NaT, index=nps_slice.index)),
-                            incident_occurrence_dates(helix_window)[0],
+                            incident_creation_dates(helix_window),
                             max_days_apart,
                         )
                     ).any()
@@ -1589,6 +1599,12 @@ class DashboardService:
                 eligible=helix_slice,
                 requested_scope=list(assignments),
             )
+            if requested_channel != POP_ALL and not assignments:
+                base["diagnostics"] = linking_diagnostics(**diagnostic_inputs, links=pd.DataFrame())
+                cast(dict[str, object], base["diagnostics"]).update(
+                    evaluation_diagnostic(reason="channel_mapping_missing")
+                )
+                return base
             if pending_labels:
                 base["diagnostics"] = linking_diagnostics(**diagnostic_inputs, links=pd.DataFrame())
                 cast(dict[str, object], base["diagnostics"]).update(
@@ -2172,6 +2188,7 @@ class DashboardService:
         max_days_apart: int = LINK_MAX_DAYS_APART,
         touchpoint_source: str = "",
         report_dimension_analysis: str = "",
+        min_n: int = 200,
     ) -> BusinessPptResult:
         context = replace(context, service_origin_n1="", service_origin_n2="")
         report_context = self._report_classification_context(
@@ -2189,6 +2206,7 @@ class DashboardService:
             score_channel or DEFAULT_UI_SCORE_CHANNEL,
         )
         resolved_group = self._resolve_nps_group(scope_history_df, nps_group or POP_ALL)
+        scope_history_df = self._apply_score_channel_filter(scope_history_df, topic_channel)
         descriptive_current_df = selected_month_frame(scope_history_df, pop_year, pop_month)
         if not descriptive_current_df.empty:
             anchor = pd.to_datetime(descriptive_current_df["Fecha"], errors="coerce").max()
@@ -2275,6 +2293,7 @@ class DashboardService:
             linking_diagnostics=cast(dict[str, object], causal["diagnostics"]),
             report_context=report_context,
             evidence_channel=str(causal.get("resolved_channel") or topic_channel),
+            min_n=min_n,
             gap_population=select_gap_population(
                 scope_history_df, pop_year=pop_year, pop_month=pop_month
             ),
@@ -2304,6 +2323,7 @@ class DashboardService:
         nps_group: Optional[str] = None,
         score_channel: Optional[str] = None,
         min_n: int = 200,
+        min_n_cross: int = 30,
         min_similarity: float = LINK_MIN_SIMILARITY,
         max_days_apart: int = LINK_MAX_DAYS_APART,
         touchpoint_source: str = "",
@@ -2318,7 +2338,11 @@ class DashboardService:
                 history_df, score_channel or context.taxonomy_channel
             )
             if pop_year == POP_ALL or pop_month == POP_ALL:
-                available = self._apply_population_filters(history_df, pop_year, pop_month)
+                available = self._apply_population_filters(
+                    self._apply_score_channel_filter(history_df, requested_channel),
+                    pop_year,
+                    pop_month,
+                )
                 current_window, _ = default_windows(available)
                 if current_window is None:
                     raise ValueError("No hay respuestas NPS en el periodo seleccionado.")
@@ -2348,6 +2372,7 @@ class DashboardService:
                     nps_group=publish_group,
                     score_channel=publish_channel,
                     min_n=min_n,
+                    min_n_cross=min_n_cross,
                 )
             )
             comments = self._build_comments_snapshot(
@@ -2355,6 +2380,7 @@ class DashboardService:
                 pop_year=pop_year,
                 pop_month=pop_month,
                 score_channel=publish_channel,
+                min_n=min_n,
             )
             dashboard_overview = cast(dict[str, object], dashboard.get("overview", {}))
             dashboard["overview"] = {
@@ -2383,9 +2409,12 @@ class DashboardService:
                 max_days_apart=max_days_apart,
                 touchpoint_source=active_touchpoint_source,
                 report_dimension_analysis=report_dimension_analysis,
+                min_n=min_n,
             )
             generated_at = datetime.now(timezone.utc).isoformat()
-            newsletter_current = self._apply_population_filters(history_df, pop_year, pop_month)
+            newsletter_current = self._apply_population_filters(
+                self._apply_score_channel_filter(history_df, publish_channel), pop_year, pop_month
+            )
             newsletter_start, newsletter_end = self._period_bounds(newsletter_current)
             newsletter = build_executive_newsletter(
                 current_df=newsletter_current,
@@ -2414,6 +2443,7 @@ class DashboardService:
                     "nps_group": publish_group,
                     "score_channel": publish_channel,
                     "min_n": min_n,
+                    "min_n_cross": min_n_cross,
                     "min_similarity": min_similarity,
                     "max_days_apart": max_days_apart,
                     "touchpoint_source": active_touchpoint_source,
@@ -3133,7 +3163,7 @@ class DashboardService:
         imported_links: Optional[pd.DataFrame] = None,
     ) -> dict[str, object]:
         if imported_links is None:
-            assignments_df, links_df = link_incidents_to_nps_topics(
+            _, links_df = link_incidents_to_nps_topics(
                 focus_df,
                 helix_df,
                 min_similarity=min_similarity,
@@ -3141,25 +3171,17 @@ class DashboardService:
             )
         else:
             links_df = imported_links
-            assignments_df = links_df.sort_values(
-                "text_similarity", ascending=False
-            ).drop_duplicates(["incident_id", "nps_topic"])[
-                ["incident_id", "nps_topic", "text_similarity", "incident_topic"]
-            ]
-        links_df = links_df.copy()
+        links_df = accepted_evidence_pairs(
+            links_df,
+            comments=focus_df,
+            incidents=helix_df,
+            min_similarity=min_similarity,
+            max_days_apart=max_days_apart,
+        )
+        assignments_df = links_df.drop_duplicates(["incident_id", "nps_topic"])[
+            ["incident_id", "nps_topic", "text_similarity", "incident_topic"]
+        ]
         links_df["classification_signature"] = nps_df.attrs.get("classification_signature", "")
-        links_df["nps_date"] = links_df["nps_id"].map(
-            dict(zip(analytical_response_ids(nps_df), nps_df["Fecha"], strict=False))
-        )
-        links_df["incident_date"] = links_df["incident_id"].map(
-            dict(
-                zip(
-                    helix_df["Incident Number"].astype(str),
-                    incident_occurrence_dates(helix_df)[0],
-                    strict=False,
-                )
-            )
-        )
         links_df["evidence_id"] = [
             hashlib.sha256(f"{sig}|{inc}|{nps}".encode()).hexdigest()
             for sig, inc, nps in zip(

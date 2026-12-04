@@ -756,9 +756,12 @@ def chart_driver_bar(
     d = driver_df.copy()
     if "gap_vs_base" not in d.columns:
         raise ValueError("driver_df must include gap_vs_base")
+    d = d.loc[pd.to_numeric(d["gap_vs_base"], errors="coerce").notna()]
+    if d.empty:
+        return None
     d = d.sort_values(["gap_vs_base", "n"], ascending=[True, False]).head(top_k).copy()
     plot_df = d.iloc[::-1].copy()
-    gap_values = pd.to_numeric(plot_df["gap_vs_base"], errors="coerce").fillna(0.0)
+    gap_values = pd.to_numeric(plot_df["gap_vs_base"], errors="coerce")
     plot_df["gap_vs_base"] = gap_values
     plot_df["gap_direction"] = np.where(
         gap_values < 0.0,

@@ -152,6 +152,7 @@ def evaluation_diagnostic(
             "classification_pending": "clasificación de la lente activa pendiente",
             "evaluation_pending": "evaluación LLM pendiente",
             "no_candidates": "sin candidatos elegibles en la ventana",
+            "channel_mapping_missing": "falta configurar la correspondencia Helix N1/N2 del canal seleccionado",
         }.get(reason, reason),
     }
     return dict(
@@ -163,3 +164,42 @@ def evaluation_diagnostic(
         incidents_without_candidates=max(0, eligible - with_candidates),
         candidate_count=candidate_count,
     )
+
+
+def accepted_evidence_pairs(
+    links: Any, *, comments: Any, incidents: Any, min_similarity: float, max_days_apart: int
+) -> Any:
+    """Final business gate shared by lexical and LLM results, including cached imports."""
+    import math
+
+    import pandas as pd
+
+    from nps_lens.domain.record_identity import analytical_response_ids
+    from nps_lens.ingest.helix_dates import incident_creation_dates
+
+    if not math.isfinite(min_similarity) or not 0 <= min_similarity <= 1:
+        raise ValueError("La similitud mínima debe estar entre 0 y 1.")
+    if not 0 <= max_days_apart <= 365:
+        raise ValueError("La ventana de vinculación debe estar entre 0 y 365 días.")
+    comment_dates = dict(zip(analytical_response_ids(comments), comments["Fecha"], strict=False))
+    incident_dates = dict(
+        zip(
+            incidents["Incident Number"].astype(str),
+            incident_creation_dates(incidents),
+            strict=False,
+        )
+    )
+    result = links.copy()
+    result["nps_date"] = result["nps_id"].map(comment_dates)
+    result["incident_date"] = result["incident_id"].map(incident_dates)
+    similarity = pd.to_numeric(result["text_similarity"], errors="coerce")
+    valid = similarity.between(min_similarity, 1) & temporal_mask(
+        result["nps_date"], result["incident_date"], max_days_apart
+    )
+    result = result.loc[valid].copy()
+    result["text_similarity"] = similarity.loc[valid]
+    result = result.sort_values("text_similarity", ascending=False, kind="stable").drop_duplicates(
+        ["incident_id", "nps_id"]
+    )
+    result.attrs.update(links.attrs)
+    return result

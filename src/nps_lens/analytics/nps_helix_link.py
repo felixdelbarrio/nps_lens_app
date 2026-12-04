@@ -26,7 +26,7 @@ from nps_lens.core.nps_math import focus_mask, normalize_focus_group, valid_nps_
 from nps_lens.domain.comment_text import is_content_placeholder
 from nps_lens.domain.normalization import semantic_series
 from nps_lens.domain.record_identity import analytical_response_ids
-from nps_lens.ingest.helix_dates import incident_occurrence_dates
+from nps_lens.ingest.helix_dates import incident_creation_dates
 
 
 def build_nps_topic(df: pd.DataFrame) -> pd.Series:
@@ -333,7 +333,7 @@ def retrieve_incident_candidates(
         nps.get("Fecha", pd.Series([pd.NaT] * len(nps), index=nps.index)),
         errors="coerce",
     ).dt.normalize()
-    helix["incident_date"] = incident_occurrence_dates(helix)[0].dt.normalize()
+    helix["incident_date"] = incident_creation_dates(helix).dt.normalize()
 
     # Restrict the semantic search space before vectorisation.  Previously every incident in the
     # historical export competed for a period even when it could never pass the temporal policy.
@@ -666,7 +666,7 @@ def _period_aggregates(
 
     nps[date_col_nps] = pd.to_datetime(nps[date_col_nps], errors="coerce")
     helix[date_col_helix] = (
-        incident_occurrence_dates(helix)[0]
+        incident_creation_dates(helix)
         if date_col_helix == "Fecha"
         else pd.to_datetime(helix[date_col_helix], errors="coerce")
     )

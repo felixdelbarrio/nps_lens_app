@@ -33,7 +33,7 @@ from nps_lens.analytics.taxonomy import MODES
 from nps_lens.domain.models import UploadContext
 from nps_lens.domain.record_identity import analytical_response_ids
 from nps_lens.domain.survey_scope import canonical_channels, filter_channels
-from nps_lens.ingest.helix_dates import incident_occurrence_dates
+from nps_lens.ingest.helix_dates import incident_creation_dates
 from nps_lens.ingest.helix_incidents import deduplicate_helix_incidents
 from nps_lens.repositories.analysis_revision import ensure_analysis_revisions
 from nps_lens.services.analysis_horizon import analysis_horizon, eligible_helix
@@ -450,7 +450,14 @@ class HelixExchange:
         source = filter_channels(source, scope.get("score_channel"))
         all_incidents = deduplicate_helix_incidents(incidents)
         _, incidents = eligible_helix(
-            all_incidents, horizon, channel_assignments or [], comments=source
+            all_incidents,
+            horizon,
+            channel_assignments or [],
+            comments=source,
+            require_channel_mapping=bool(
+                scope.get("score_channel")
+                and str(scope["score_channel"]).casefold() not in {"todos", "all"}
+            ),
         )
         available = self.taxonomy.available(context, source, self.taxonomy.registry(context))
         frame = (
@@ -461,7 +468,7 @@ class HelixExchange:
         frame.attrs["classification_signature"] = frame.attrs.get(
             "classification_signature", digest([mode, "classification_pending"])
         )
-        incident_dates = incident_occurrence_dates(incidents)[0]
+        incident_dates = incident_creation_dates(incidents)
         pairable = pairable_comment_mask(
             frame.get("Fecha", pd.Series(pd.NaT, index=frame.index)),
             incident_dates,
@@ -488,7 +495,7 @@ class HelixExchange:
             {"id": key, "description": text}
             for key, text in zip(ids, incidents["_incident_semantic_text"], strict=False)
         ]
-        for row, date in zip(rows, incident_occurrence_dates(incidents)[0], strict=False):
+        for row, date in zip(rows, incident_creation_dates(incidents), strict=False):
             row["date"] = date.isoformat() if pd.notna(date) else ""
         labels = {
             mode: frame[["Palanca", "Subpalanca"]].to_numpy().tolist()
@@ -1013,7 +1020,7 @@ class HelixExchange:
             for key, text, stamp in zip(
                 original_frame["Incident Number"],
                 build_incident_text(original_frame),
-                incident_occurrence_dates(original_frame)[0],
+                incident_creation_dates(original_frame),
                 strict=False,
             )
         }
@@ -1227,7 +1234,7 @@ class HelixExchange:
         incident_dates = dict(
             zip(
                 incidents["Incident Number"].astype(str),
-                incident_occurrence_dates(incidents)[0],
+                incident_creation_dates(incidents),
                 strict=False,
             )
         )

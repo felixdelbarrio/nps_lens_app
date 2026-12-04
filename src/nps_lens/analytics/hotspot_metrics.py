@@ -19,7 +19,7 @@ from nps_lens.analytics.linking_policy import (
 from nps_lens.analytics.nps_helix_link import build_incident_display_text, build_nps_topic
 from nps_lens.analytics.signal_quality import actionable_rows
 from nps_lens.domain.record_identity import analytical_response_ids
-from nps_lens.ingest.helix_dates import incident_occurrence_dates
+from nps_lens.ingest.helix_dates import incident_creation_dates
 
 HOTSPOT_EVIDENCE_COLUMNS = [
     "incident_id",
@@ -257,7 +257,7 @@ def _prepare_helix_ref(helix_df: Optional[pd.DataFrame]) -> pd.DataFrame:
         "Incident Number", helix_ref.get("ID de la Incidencia", helix_ref.index)
     ).astype(str)
     helix_ref["incident_id"] = helix_ref["incident_id"].astype(str).str.strip()
-    helix_ref["incident_date"] = incident_occurrence_dates(helix_ref)[0]
+    helix_ref["incident_date"] = incident_creation_dates(helix_ref)
     helix_ref = helix_ref[helix_ref["incident_id"] != ""].copy()
     if helix_ref.empty:
         return pd.DataFrame(

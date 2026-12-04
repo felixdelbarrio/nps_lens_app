@@ -11,7 +11,7 @@ from nps_lens.ui.theme import get_theme
 
 @pytest.mark.parametrize("dimension", ["Palanca", "Subpalanca"])
 @pytest.mark.parametrize("channel", ["Todos", "Web", "App"])
-def test_app_and_ppt_use_identical_global_baseline_gaps(dimension, channel):
+def test_app_and_ppt_use_identical_same_topic_baseline_gaps(dimension, channel):
     current = pd.DataFrame(
         {
             "Fecha": pd.to_datetime(["2026-08-01"] * 4),
@@ -41,18 +41,20 @@ def test_app_and_ppt_use_identical_global_baseline_gaps(dimension, channel):
         baseline_source_period=baseline,
         topic_channel=channel,
     )
-    assert app["base_nps"] == ppt.base_nps == 50
-    assert ppt.base_n == 4
+    assert app["base_nps"] == ppt.base_nps == result.base_nps
+    assert ppt.base_n == result.base_n
     expected = result.rows.loc[result.rows.gap_vs_base.lt(0)].head(4).reset_index(drop=True)
     pd.testing.assert_frame_equal(ppt.gap_table_df.reset_index(drop=True), expected)
     for row in ppt.gap_table_df.to_dict("records"):
         actual = next(item for item in app["table"] if item["value"] == row["value"])
-        assert actual["gap_vs_base"] == row["gap_vs_base"] == row["nps"] - 50
+        assert actual["gap_vs_base"] == row["gap_vs_base"] == row["nps"] - row["base_nps"]
+    actual_rows = result.rows.set_index("value")
+    label = "A" if dimension == "Palanca" else "A > a"
     if channel != "App":
-        assert result.rows.value.tolist()[:2] == (
-            ["A", "Nuevo"] if dimension == "Palanca" else ["a", "nuevo"]
-        )
-        assert result.rows.gap_vs_base.tolist()[:2] == [-150, -150]
+        assert actual_rows.loc[label, "gap_vs_base"] == 0
+        assert actual_rows.loc[label, "base_nps"] == -100
+    else:
+        assert pd.isna(actual_rows.loc[label, "gap_vs_base"])
 
 
 def test_shared_gap_windows_use_latest_month_for_accumulated_scope():
@@ -71,12 +73,14 @@ def test_no_valid_historical_scores_produces_no_fabricated_gaps():
     current = pd.DataFrame({"NPS": [0, 10], "Palanca": ["A", "B"]})
     for baseline in [pd.DataFrame(), pd.DataFrame({"NPS": [None, -1, 11]})]:
         result = nps_gaps(current, baseline, "Palanca")
-        assert result.base_nps is None and result.base_n == 0 and result.rows.empty
+        assert (
+            result.base_nps is None and result.base_n == 0 and result.rows.gap_vs_base.isna().all()
+        )
 
 
 def test_valid_zero_baseline_is_not_treated_as_missing():
     current = pd.DataFrame({"NPS": [0], "Palanca": ["Nuevo"]})
-    baseline = pd.DataFrame({"NPS": [0, 10, None, 11], "Palanca": ["Otro"] * 4})
+    baseline = pd.DataFrame({"NPS": [0, 10, None, 11], "Palanca": ["Nuevo"] * 4})
     result = nps_gaps(current, baseline, "Palanca")
     assert result.base_nps == 0 and result.base_n == 2
     assert result.rows.gap_vs_base.tolist() == [-100]
@@ -87,7 +91,7 @@ def test_gap_population_is_used_without_replacing_full_period_topic_metrics():
         {
             "Fecha": pd.to_datetime(["2026-01-01", "2026-07-01", "2026-08-01"]),
             "NPS": [0, 10, 0],
-            "Palanca": ["Mixed CASE", "Otro", "Mixed CASE"],
+            "Palanca": ["Mixed CASE", "Mixed CASE", "Mixed CASE"],
             "Canal": ["Web", "Web", "Web"],
         }
     )
@@ -105,6 +109,6 @@ def test_gap_population_is_used_without_replacing_full_period_topic_metrics():
     assert result.gap_table_df.iloc[0]["gap_vs_base"] == -200
     assert result.base_n == 1
     assert (
-        result.topic_table_df.loc[result.topic_table_df["value"].eq("Mixed CASE"), "n"].item() == 2
+        result.topic_table_df.loc[result.topic_table_df["value"].eq("Mixed CASE"), "n"].item() == 3
     )
     assert result.topic_table_df["n"].sum() == 3
