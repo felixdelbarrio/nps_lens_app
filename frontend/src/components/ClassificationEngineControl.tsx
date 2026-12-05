@@ -1,4 +1,3 @@
-import { HelixClassifier } from "./HelixClassifier";
 import { useState } from "react";
 import useSWR from "swr";
 import { LoadingState } from "./LoadingState";
@@ -7,10 +6,9 @@ import { TAXONOMY_NAMES } from "../utils/taxonomy";
 import { formatVolume } from "../utils/numberFormat";
 
 export type EngineStatus = {selected_engine:"rules"|"llm";base_available:boolean;ready:boolean;linking_ready:boolean;reason:string;active:TaxonomyMode;received:number;total:number;link_received?:number;link_pending?:number;comment_total?:number;comment_pending?:number;excluded_without_temporal_pair?:number};
-export function ClassificationEngineControl({kind, context, disabled, onChange, allowPreparation = false}: {kind:"comments"|"helix";context:TaxonomyContext;disabled:boolean;onChange:()=>Promise<void>;allowPreparation?:boolean}) {
+export function ClassificationEngineControl({kind, context, disabled, onChange}: {kind:"comments"|"helix";context:TaxonomyContext;disabled:boolean;onChange:()=>Promise<void>}) {
   const path = `/${kind}/engine`;
   const {data, error, mutate, isValidating} = useSWR(taxonomyUrl(path,context),()=>taxonomyRequest<EngineStatus>(path,context),{revalidateOnFocus:true});
-  const [preparing,setPreparing] = useState(false);
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState("");
   async function change(engine: string) {
@@ -42,9 +40,5 @@ export function ClassificationEngineControl({kind, context, disabled, onChange, 
     {kind === "helix" && Boolean(data?.excluded_without_temporal_pair) ? <p className="field-hint">{formatVolume(data?.excluded_without_temporal_pair || 0)} incidencias de la ventana amplia sin pareja temporal posible no bloquean la activación.</p> : null}
     {kind === "helix" && !data?.linking_ready && data?.selected_engine === "llm" ? <p role="status">El método LLM sigue seleccionado; el análisis de este ámbito está pendiente. No se sustituye por TF-IDF automáticamente.</p> : null}
     {message || error ? <p role="status">{message || error.message}</p> : null}
-    {kind === "helix" && allowPreparation && data && (preparing || !data.linking_ready && data.total > 0) ? <>
-      <button className="button secondary" disabled={locked} aria-expanded={preparing} onClick={() => setPreparing(value => !value)}>{preparing ? "Cerrar preparación" : "Preparar vínculos de este ámbito"}</button>
-      {preparing ? <HelixClassifier key={taxonomyUrl("/helix",context)} context={context} mode={data.active} url="" compact disabled={disabled || busy} onChange={async () => {await mutate(); await onChange();}} /> : null}
-    </> : null}
   </div>;
 }

@@ -137,7 +137,7 @@ it("distinguishes the selected comment period from Helix lookback and pending de
   expect(screen.getByRole("button",{name:"Descargar todos los ZIP de incidencias pendientes"})).toBeEnabled();
 });
 
-it("prepares the exact blocked linking scope without exporting already classified categories", async () => {
+it("classifies the exact scope independently of the linking selector", async () => {
   const context = {service_origin:"Bank",pop_year:"2026",pop_month:"07",score_channel:"Todos",max_days_apart:"90"};
   let complete = false;
   const fetcher = vi.fn(async (url: string) => {
@@ -147,16 +147,18 @@ it("prepares the exact blocked linking scope without exporting already classifie
     return Response.json({active:"DISCOVERED",mode:"DISCOVERED",selected_engine:"rules",linking_ready:complete,ready:complete,total:2089,received:complete ? 2089 : 1559,pending:complete ? 0 : 530,link_pending:complete ? 0 : 1559,link_received:complete ? 2089 : 0,comment_total:812,comment_pending:0,taxonomy_fingerprint:"abcdef123456",classified:1559,unassigned:0,multiple:0,coverage:1559/2089,categories:[],taxonomies:{}});
   });
   vi.stubGlobal("fetch",fetcher);
-  render(<SWRConfig value={{provider: () => new Map()}}><ClassificationEngineControl kind="helix" allowPreparation context={context} disabled={false} onChange={async () => {}} /></SWRConfig>);
+  const {unmount} = render(<SWRConfig value={{provider: () => new Map()}}><HelixClassifier context={context} mode="DISCOVERED" url="" disabled={false} onChange={async () => {}} /></SWRConfig>);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button",{name:"Preparar vínculos de este ámbito"}));
   const download = await screen.findByRole("button",{name:"Descargar solo categorías de incidencias pendientes"});
   await waitFor(() => expect(download).toBeEnabled());
   await user.click(download);
   await waitFor(() => expect(fetcher).toHaveBeenCalledWith(expect.stringMatching(/\/helix\/export\?.*pop_year=2026&pop_month=07&score_channel=Todos&max_days_apart=90&categories_only=true/),expect.objectContaining({method:"POST"})));
-  expect(screen.getByRole("switch",{name:"Vinculación con LLM"})).toBeDisabled();
+  expect(screen.queryByRole("switch",{name:"Vinculación con LLM"})).not.toBeInTheDocument();
   const input = screen.getByLabelText("Importar ZIP de incidencias clasificadas");
   await waitFor(() => expect(input).toBeEnabled());
   await user.upload(input, new File(["ZIP"], "response.zip", {type:"application/zip"}));
+  await waitFor(() => expect(complete).toBe(true));
+  unmount();
+  render(<SWRConfig value={{provider: () => new Map()}}><ClassificationEngineControl kind="helix" context={context} disabled={false} onChange={async () => {}} /></SWRConfig>);
   await waitFor(() => expect(screen.getByRole("switch",{name:"Vinculación con LLM"})).toBeEnabled());
 });

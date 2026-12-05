@@ -14,7 +14,7 @@ import { PROJECT_NAMES, TAXONOMY_NAMES } from "../utils/taxonomy";
 const pendingAfterImport = (status: Status) => status.pending + status.link_pending;
 
 type Status = { analysis_horizon?: { link_comment_start: string | null; link_comment_end: string | null; helix_start: string | null; helix_end: string | null; link_windows?:Array<{comment_start:string;comment_end:string;helix_start:string}> }; comment_total?:number|null;comment_pending?:number;excluded_without_temporal_pair?:number;reason?:string;import_summary?:{evaluations_saved:number;categories_only:number;stale:number;unchanged:number}; link_received?:number; pending_by_month?:Array<{month:string;classification:number;linking:number}>; total:number; received:number; classified:number; unassigned:number; coverage:number; mode:TaxonomyMode; taxonomy_fingerprint:string; link_pending:number; multiple:number; categories:Array<{lever:string;sublever:string;count:number}>; pending: number; taxonomies: Partial<Record<TaxonomyMode, {received:number;pending:number}>> };
-export function HelixClassifier({ context, mode, url, disabled, onChange, compact = false }: { context: TaxonomyContext; mode: TaxonomyMode; url: string; disabled: boolean; onChange: () => Promise<void>; compact?: boolean }) {
+export function HelixClassifier({ context, mode, url, disabled, onChange }: { context: TaxonomyContext; mode: TaxonomyMode; url: string; disabled: boolean; onChange: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [exported, setExported] = useState<ClassificationExport | null>(null);
@@ -54,7 +54,7 @@ export function HelixClassifier({ context, mode, url, disabled, onChange, compac
   const reevaluate = !categoriesOnly && Boolean(data?.received) && pending === 0;
   const canExport = categoriesOnly ? Boolean(data?.pending) : Boolean(pending || data?.received);
   return <article className="settings-subsection"><h3>{PROJECT_NAMES.helix}</h3>
-    {!compact ? <ProjectUrlField context={context} field="helix_classifier_url" label={`URL · ${PROJECT_NAMES.helix}`} url={url} disabled={locked} /> : null}
+    <ProjectUrlField context={context} field="helix_classifier_url" label={`URL · ${PROJECT_NAMES.helix}`} url={url} disabled={locked} />
     <TaxonomyProjectInstructions role="helix" context={context} />
     <p>Lente activa: {TAXONOMY_NAMES[mode]} ({data?.mode || mode}) · fingerprint <code>{data?.taxonomy_fingerprint?.slice(0, 8)}</code>. Este intercambio clasifica las incidencias y evalúa sus vínculos con los comentarios. Cada lente conserva sus propios resultados.</p>
     {data?.analysis_horizon?.link_windows?.length ? <div className="field-hint">Ventanas del mes seleccionado por año: {data.analysis_horizon.link_windows.map(window => `${window.comment_start} a ${window.comment_end} (Helix desde ${window.helix_start})`).join(" · ")}</div> : data?.analysis_horizon?.link_comment_start ? <p className="field-hint">Periodo de comentarios: {data.analysis_horizon.link_comment_start} a {data.analysis_horizon.link_comment_end}. Ventana Helix: {data.analysis_horizon.helix_start} a {data.analysis_horizon.helix_end}.</p> : null}
