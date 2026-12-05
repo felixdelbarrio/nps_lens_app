@@ -225,7 +225,7 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   for (const classifierInput of classifierInputs) {
     const classifierOutput = classifierInput.replace(/\.zip$/, "-response.zip");
     responseZip(classifierInput, classifierOutput, "classifier");
-    await expect(classifierUpload).toBeEnabled({ timeout: 45000 });
+    await expect(classifierUpload, `Importación del lote ${path.basename(classifierInput)} (${classifierInputs.indexOf(classifierInput) + 1}/${classifierInputs.length})`).toBeEnabled({ timeout: 45000 });
     const [classificationImport] = await Promise.all([
       page.waitForResponse(response => response.url().includes("/discovery/classifier/import") && response.request().method() === "POST"),
       classifierUpload.setInputFiles(classifierOutput),

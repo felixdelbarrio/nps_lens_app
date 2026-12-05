@@ -1762,7 +1762,7 @@ export function App() {
 
           {config?.unassigned_nps_rows ? <section className="panel" role="status">{formatNumber(config.unassigned_nps_rows)} respuestas históricas sin tipo asignado. No participan en Canal ni Térmico; requieren una asignación explícita de su tipo.</section> : null}
           {inInsights && config && !viewPending && !insightFailed && dashboard ? renderInsightsArea() : null}
-          {canAdmin && mainArea === "taxonomy" && config ? <TaxonomyStudio key={JSON.stringify(taxonomyContext)} context={taxonomyContext} classificationContext={classificationContext} onChange={refreshTaxonomy} disabled={actionsDisabled} /> : null}
+          {canAdmin && mainArea === "taxonomy" && config ? <TaxonomyStudio key={JSON.stringify(taxonomyContext)} context={taxonomyContext} classificationContext={classificationContext} onChange={refreshTaxonomy} disabled={isMutating || isSavingHierarchy || isGeneratingReport || configLoading || !serviceOrigin} /> : null}
           {!mobile && canAdmin && mainArea === "ingest" && ingestTab === "new" && config ? <TaxonomyIngestNotice context={taxonomyContext} revision={latestNpsUpload?.upload_id || ""} onOpen={() => setMainArea("taxonomy")} /> : null}
           {!mobile && canAdmin && mainArea === "ingest" && config && !viewPending ? renderIngestArea() : null}
           {canAdmin && mainArea === "data" && config && !viewPending && !datasetError ? renderDataArea() : null}
