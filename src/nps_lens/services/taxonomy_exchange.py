@@ -852,10 +852,12 @@ class TaxonomyExchange:
             rows = []
             size = total = 0
             comments = frame["Comment"].astype("string").fillna("")
-            if stage == "designer":
-                # Discovery needs distinct evidence, not repeated survey rows.
+            if stage in ("designer", "semantic"):
+                # Both projects need distinct evidence, not repeated survey rows.
                 # Preserve exact text, including case, whitespace and negations.
                 comments = comments.drop_duplicates()
+            if stage == "semantic":
+                comments = comments[comments.str.strip().ne("")]
             for index, comment in enumerate(comments):
                 row = {"id": str(index + 1), "Comment": str(comment)}
                 cost = len(encode(row)) + 1
@@ -901,6 +903,13 @@ class TaxonomyExchange:
                 COMMENT_CLASSIFIER_INSTRUCTIONS_VERSION if pending else INSTRUCTIONS_VERSIONS[stage]
             ),
         }
+        if stage == "semantic":
+            job["previous_semantic_fingerprint"] = taxonomy_fingerprint(
+                self.taxonomy.catalog(context, mode)
+            )
+            result = self._write(job)
+            self._save(context, job)
+            return result
         if not pending:
             self._save(context, job)
             return self._write(job)
@@ -947,6 +956,8 @@ class TaxonomyExchange:
         frame = self._frame(context)
         if stage == "semantic":
             job = self._load(context, manifest["job_id"])
+            if job["stage"] != "semantic":
+                raise ValueError("El intercambio no corresponde a criterios semanticos.")
             mode = job["mode"]
             if manifest != self._manifest(job, stage) or job["corpus"] != self._corpus(
                 context, frame, job.get("legacy_corpus_context")
@@ -963,10 +974,17 @@ class TaxonomyExchange:
                 raise ValueError(
                     "Los criterios deben conservar exactamente todas las categorías exportadas."
                 )
-            comments = frame["Comment"].fillna("").astype(str).tolist()
+            comments = list(
+                dict.fromkeys(row["Comment"] for rows in job["batches"].values() for row in rows)
+            )
             if any(text.strip() for text in comments) and not semantic_response.review.quotes:
                 raise ValueError("La revisión requiere evidencia del corpus.")
-            quotes = _ground_designer_quotes(semantic_response.review.quotes, comments)
+            try:
+                quotes = _ground_designer_quotes(semantic_response.review.quotes, comments)
+            except ValueError:
+                raise ValueError(
+                    "La revisión contiene evidencia no verificable del corpus."
+                ) from None
             branches: dict[str, list[dict[str, str]]] = {}
             for key, category in categories.items():
                 branches.setdefault(category["lever"], []).append(
@@ -977,7 +995,20 @@ class TaxonomyExchange:
                     {"lever": lever, "sublevers": subs} for lever, subs in branches.items()
                 ]
             }
+            current = taxonomy_fingerprint(self.taxonomy.catalog(context, mode))
+            previous = job.get("previous_semantic_fingerprint", taxonomy_fingerprint(base))
+            proposed = taxonomy_fingerprint(enriched)
+            if current != previous and current != proposed:
+                raise ValueError("Los criterios semánticos han cambiado; exporta de nuevo.")
             state = self.taxonomy.state(context)
+            if current == proposed and state.get("semantic_catalogs", {}).get(mode, {}).get(
+                taxonomy_fingerprint(base)
+            ):
+                return {
+                    "stage": stage,
+                    "imported": True,
+                    **self.taxonomy.semantic_status(context, mode),
+                }
             state.setdefault("semantic_catalogs", {}).setdefault(mode, {})[
                 taxonomy_fingerprint(base)
             ] = {
