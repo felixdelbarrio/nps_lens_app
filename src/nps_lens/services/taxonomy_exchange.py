@@ -31,8 +31,9 @@ from nps_lens.services.analysis_horizon import (
 )
 from nps_lens.services.classification_protocol import (
     CLASSIFICATION_BATCH_BYTES,
-    CLASSIFICATION_BATCH_ROWS,
+    CLASSIFICATION_TARGET_BYTES,
     CLASSIFIER_SCHEMA,
+    COMMENT_CLASSIFICATION_BATCH_ROWS,
     HELIX_SCHEMA,
     CompactCommentResponse,
     canonical_comment_key,
@@ -63,16 +64,14 @@ MAX_MEMBERS = 4096
 BATCH_ROWS = 200
 BATCH_BYTES = 80_000
 MAX_RETAINED_JOBS = 3
-COMMENT_CLASSIFICATION_BATCH_ROWS = 75
-COMMENT_CLASSIFICATION_BATCH_BYTES = 48_000
 
 
 def bounded_batches(
     items: Iterable[dict[str, Any]],
     field: str,
     *,
-    max_rows: int = CLASSIFICATION_BATCH_ROWS,
-    target_bytes: int = CLASSIFICATION_BATCH_BYTES,
+    max_rows: int,
+    target_bytes: int = CLASSIFICATION_TARGET_BYTES,
     max_candidates: int | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     batches: dict[str, list[dict[str, Any]]] = {}
@@ -844,7 +843,7 @@ class TaxonomyExchange:
                 rows,
                 "comments",
                 max_rows=COMMENT_CLASSIFICATION_BATCH_ROWS,
-                target_bytes=COMMENT_CLASSIFICATION_BATCH_BYTES,
+                target_bytes=CLASSIFICATION_TARGET_BYTES,
             )
         else:
             if frame.empty:

@@ -268,18 +268,18 @@ PROJECT_INSTRUCTIONS["helix"] = (
         "Si category_only=true: links=[]. Valida campos, catálogo, citas, IDs y orden.",
     )
     .replace(
-        SEMANTIC_CRITERIA,
-        """
-CRITERIO COMÚN: aplica el criterion y significado explícito; respeta negaciones,
-correcciones y componentes validados. Valoración genérica: Experiencia global.
-Texto breve interpretable no es insuficiente. Tema claro sin encaje: Tema no cubierto.
-Mantén criterios entre lotes; no infieras problemas por sentimiento.
-""",
+        "Conserva tarea y síntoma breves y sin datos personales.\n",
+        "Tarea y síntoma breves, sin datos personales.\n",
+    )
+    .replace(
+        "Cada incidencia contiene description y candidates; solo estos admiten vínculos.",
+        "Vincula solo candidates de cada incidencia.",
+    )
+    .replace(
+        "manifest.taxonomy_fingerprint identifica exactamente el catálogo semántico utilizado.", ""
     )
     + """
-EJECUCIÓN: No pares tras validar. Lee bloques de 5 incidencias; guarda las decisiones
-semánticas en disco y continúa hasta completar el lote. links=[] nunca significa
-pendiente. Une, valida y crea el ZIP; responde con su enlace real, no un informe.
+EJECUCIÓN: Procesa bloques de 5, guarda decisiones en disco y continúa hasta completar el lote. links=[] no es pendiente. Entrega el ZIP real.
 """
 )
 

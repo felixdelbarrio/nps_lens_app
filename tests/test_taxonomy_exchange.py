@@ -78,7 +78,9 @@ def exchange_fixture(tmp_path, monkeypatch):
     )
     # Small batches keep these pre-existing partial/restart scenarios lightweight.
     # Production limits are exercised without this override in iteration31 tests.
-    monkeypatch.setattr("nps_lens.services.taxonomy_exchange.CLASSIFICATION_BATCH_ROWS", 200)
+    monkeypatch.setattr(
+        "nps_lens.services.taxonomy_exchange.COMMENT_CLASSIFICATION_BATCH_ROWS", 200
+    )
     app = create_app(settings)
     service = app.state.dashboard_service.taxonomy
     frame = pd.DataFrame(

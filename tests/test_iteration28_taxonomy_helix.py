@@ -204,16 +204,14 @@ def test_helix_partial_pending_atomic_and_stale(helix):
         handler.links(ctx, inputs, frame, incidents)
     request = exported(handler.export(ctx, inputs)["saved_paths"])
     response = helix_response(request, inputs["comments"][0]["id"])
-    partial = {
-        "manifest.json": response["manifest.json"],
-        "results/000001.json": response["results/000001.json"],
-    }
+    last_result = f"results/{request['manifest.json']['batches'][-1]['id']}.json"
+    partial = {name: value for name, value in response.items() if name != last_result}
     assert handler.import_response(ctx, inputs, zipped(partial))["pending"] == 1
     assert not handler.status(ctx, inputs)["ready"]
     pending = exported(handler.export(ctx, inputs)["saved_paths"])
     assert pending["incidents/000001.json"]["incidents"][0]["id"] == "INC-200"
     invalid = copy.deepcopy(response)
-    invalid["results/000002.json"]["classifications"][0]["primary"] = "Inventada"
+    invalid[last_result]["classifications"][0]["primary"] = "Inventada"
     with pytest.raises(ValueError, match="taxonomía"):
         handler.import_response(ctx, inputs, zipped(invalid))
     assert handler.status(ctx, inputs)["pending"] == 1

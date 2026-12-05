@@ -104,7 +104,7 @@ def test_unchanged_zip_imports_when_sibling_changed(period_exchange, monkeypatch
         "Comment": "Otro tema en septiembre",
     }
     exchange._clear_caches()
-    monkeypatch.setattr(taxonomy_exchange, "CLASSIFICATION_BATCH_ROWS", 1)
+    monkeypatch.setattr(taxonomy_exchange, "COMMENT_CLASSIFICATION_BATCH_ROWS", 1)
     paths = exchange.export(context, "classifier", classification_month="2026-09")["saved_paths"]
     assert len(paths) == 2
     responses = [_response(path) for path in paths]

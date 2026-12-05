@@ -46,6 +46,9 @@ from nps_lens.services.analysis_horizon import (
     monthly_coverage,
 )
 from nps_lens.services.classification_protocol import (
+    CLASSIFICATION_TARGET_BYTES,
+    HELIX_BATCH_CANDIDATES,
+    HELIX_CLASSIFICATION_BATCH_ROWS,
     HELIX_SCHEMA,
     CompactClassification,
     category_catalog,
@@ -285,6 +288,9 @@ class HelixExchange:
                 "contextual-retrieval/1",
                 days,
                 LINK_TOP_K_PER_INCIDENT,
+                CLASSIFICATION_TARGET_BYTES,
+                HELIX_BATCH_CANDIDATES,
+                HELIX_CLASSIFICATION_BATCH_ROWS,
                 HELIX_SCHEMA,
                 HELIX_INSTRUCTIONS_VERSION,
                 comments,
@@ -338,6 +344,9 @@ class HelixExchange:
                 category_scope,
                 days,
                 LINK_TOP_K_PER_INCIDENT,
+                CLASSIFICATION_TARGET_BYTES,
+                HELIX_BATCH_CANDIDATES,
+                HELIX_CLASSIFICATION_BATCH_ROWS,
                 HELIX_SCHEMA,
                 HELIX_INSTRUCTIONS_VERSION,
                 "contextual-retrieval/1",
@@ -996,7 +1005,11 @@ class HelixExchange:
             ),
         }
         batches = bounded_batches(
-            pending, "incidents", max_rows=25, target_bytes=48_000, max_candidates=125
+            pending,
+            "incidents",
+            max_rows=HELIX_CLASSIFICATION_BATCH_ROWS,
+            target_bytes=CLASSIFICATION_TARGET_BYTES,
+            max_candidates=HELIX_BATCH_CANDIDATES,
         )
         manifest = {
             "scope": inputs["scope"],
