@@ -883,9 +883,7 @@ class TaxonomyExchange:
                 size += cost
                 total += cost
                 if stage == "semantic" and total > MAX_EXPANDED_BYTES // 2:
-                    raise ValueError(
-                        "Corpus demasiado grande para un intercambio ZIP (64 MiB)."
-                    )
+                    raise ValueError("Corpus demasiado grande para un intercambio ZIP (64 MiB).")
             if rows:
                 batches[f"{len(batches) + 1:06d}"] = rows
         if not pending and (total > MAX_EXPANDED_BYTES // 2 or len(batches) > MAX_MEMBERS - 4):
