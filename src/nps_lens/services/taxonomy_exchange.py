@@ -63,28 +63,42 @@ MAX_MEMBERS = 4096
 BATCH_ROWS = 200
 BATCH_BYTES = 80_000
 MAX_RETAINED_JOBS = 3
+COMMENT_CLASSIFICATION_BATCH_ROWS = 75
+COMMENT_CLASSIFICATION_BATCH_BYTES = 48_000
 
 
 def bounded_batches(
     items: Iterable[dict[str, Any]],
     field: str,
+    *,
+    max_rows: int = CLASSIFICATION_BATCH_ROWS,
+    target_bytes: int = CLASSIFICATION_BATCH_BYTES,
+    max_candidates: int | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     batches: dict[str, list[dict[str, Any]]] = {}
     rows: list[dict[str, Any]] = []
     overhead = len(encode({field: []}))
     size = overhead
+    candidates = 0
     for row in items:
+        pairs = len(row.get("candidates", [])) if max_candidates is not None else 0
+        if max_candidates is not None and pairs > max_candidates:
+            raise ValueError("Una incidencia supera el presupuesto de candidatos.")
         cost = len(encode(row))
         if overhead + cost > CLASSIFICATION_BATCH_BYTES:
             raise ValueError(
                 f"Un elemento supera {CLASSIFICATION_BATCH_BYTES:,} bytes; no se truncará."
             )
         if rows and (
-            len(rows) >= CLASSIFICATION_BATCH_ROWS or size + 1 + cost > CLASSIFICATION_BATCH_BYTES
+            len(rows) >= max_rows
+            or size + 1 + cost > target_bytes
+            or (max_candidates is not None and candidates + pairs > max_candidates)
         ):
             batches[f"{len(batches) + 1:06d}"] = rows
             rows, size = [], overhead
+            candidates = 0
         size += cost + bool(rows)
+        candidates += pairs
         rows.append(row)
     if rows:
         batches[f"{len(batches) + 1:06d}"] = rows
@@ -826,7 +840,12 @@ class TaxonomyExchange:
                     "saved_directory": None,
                     "batches": 0,
                 }
-            batches = bounded_batches(rows, "comments")
+            batches = bounded_batches(
+                rows,
+                "comments",
+                max_rows=COMMENT_CLASSIFICATION_BATCH_ROWS,
+                target_bytes=COMMENT_CLASSIFICATION_BATCH_BYTES,
+            )
         else:
             if frame.empty:
                 raise ValueError("No hay comentarios que exportar.")

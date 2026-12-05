@@ -236,12 +236,22 @@ SEMANTIC_PROJECT_INSTRUCTIONS = {
 # Transport-only clarification: preserve the existing semantic contract, including
 # fingerprints of already accepted classifications and outstanding jobs.
 PROJECT_INSTRUCTIONS = dict(SEMANTIC_PROJECT_INSTRUCTIONS)
-PROJECT_INSTRUCTIONS["classifier"] = PROJECT_INSTRUCTIONS["classifier"].replace(
-    "Procesa todos los lotes completos posibles; ante un límite real devuelve solo los\n"
-    "terminados e indica fuera del ZIP cuántos faltan. Procesa únicamente este ZIP.",
-    "Cada ZIP es autónomo: procesa solo sus lotes, en cualquier orden de llegada, sin\n"
-    "esperar otros ZIP ni usar respuestas previas. Ante límite real devuelve lotes completos\n"
-    "e indica fuera del ZIP los pendientes. Copia manifest.json sin modificarlo.",
+PROJECT_INSTRUCTIONS["classifier"] = (
+    PROJECT_INSTRUCTIONS["classifier"].replace(
+        "Procesa todos los lotes completos posibles; ante un límite real devuelve solo los\n"
+        "terminados e indica fuera del ZIP cuántos faltan. Procesa únicamente este ZIP.",
+        "Cada ZIP es autónomo: procesa solo sus lotes, en cualquier orden de llegada, sin\n"
+        "esperar otros ZIP ni usar respuestas previas. Ante límite real devuelve lotes completos\n"
+        "e indica fuera del ZIP los pendientes. Copia manifest.json sin modificarlo.",
+    )
+    + """
+EJECUCIÓN: No pares tras validar. Lee bloques de 10 comentarios en orden; decide
+semánticamente cada ID y guarda las decisiones en disco antes de leer el siguiente
+bloque. Continúa hasta completar el lote. No uses Python para decidir categorías.
+Une las decisiones, valida cobertura exacta y crea el ZIP. Responde con el enlace
+real al archivo, no con un informe. Si un límite real impide completar el lote,
+no inventes decisiones ni entregues un lote incompleto como válido.
+"""
 )
 PROJECT_INSTRUCTIONS["helix"] = (
     PROJECT_INSTRUCTIONS["helix"]
@@ -257,6 +267,20 @@ PROJECT_INSTRUCTIONS["helix"] = (
         "Conserva manifiesto exacto e índice/total (_clasificadas.zip). Solo lotes completos.\n"
         "Si category_only=true: links=[]. Valida campos, catálogo, citas, IDs y orden.",
     )
+    .replace(
+        SEMANTIC_CRITERIA,
+        """
+CRITERIO COMÚN: aplica el criterion y significado explícito; respeta negaciones,
+correcciones y componentes validados. Valoración genérica: Experiencia global.
+Texto breve interpretable no es insuficiente. Tema claro sin encaje: Tema no cubierto.
+Mantén criterios entre lotes; no infieras problemas por sentimiento.
+""",
+    )
+    + """
+EJECUCIÓN: No pares tras validar. Lee bloques de 5 incidencias; guarda las decisiones
+semánticas en disco y continúa hasta completar el lote. links=[] nunca significa
+pendiente. Une, valida y crea el ZIP; responde con su enlace real, no un informe.
+"""
 )
 
 

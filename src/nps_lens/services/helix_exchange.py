@@ -995,7 +995,9 @@ class HelixExchange:
                 ),
             ),
         }
-        batches = bounded_batches(pending, "incidents")
+        batches = bounded_batches(
+            pending, "incidents", max_rows=25, target_bytes=48_000, max_candidates=125
+        )
         manifest = {
             "scope": inputs["scope"],
             "analysis_horizon": inputs["analysis_horizon"],
