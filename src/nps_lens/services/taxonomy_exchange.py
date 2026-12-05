@@ -142,7 +142,11 @@ _DESIGNER_QUOTE_MIN_SIMILARITY = 0.92
 _DESIGNER_QUOTE_MIN_MARGIN = 0.05
 
 
-def _ground_designer_quote(quote: str, comments: list[str]) -> str:
+def _ground_designer_quote(
+    quote: str,
+    comments: list[str],
+    normalized_comments: list[str] | None = None,
+) -> str:
     """Resolve a designer review quote to one source comment without accepting free paraphrase."""
     normalized_quote = canonical_comment_key(quote)
     if not normalized_quote:
@@ -151,8 +155,9 @@ def _ground_designer_quote(quote: str, comments: list[str]) -> str:
     for text in comments:
         if quote in text:
             return quote
-    for text in comments:
-        normalized_text = canonical_comment_key(text)
+    if normalized_comments is None:
+        normalized_comments = [canonical_comment_key(text) for text in comments]
+    for text, normalized_text in zip(comments, normalized_comments, strict=True):
         if normalized_quote == normalized_text or (
             len(normalized_quote.split()) >= 5 and normalized_quote in normalized_text
         ):
@@ -166,8 +171,7 @@ def _ground_designer_quote(quote: str, comments: list[str]) -> str:
 
     matches: list[tuple[float, str]] = []
     quote_words = set(re.findall(r"\w+", normalized_quote, flags=re.UNICODE))
-    for text in comments:
-        normalized_text = canonical_comment_key(text)
+    for text, normalized_text in zip(comments, normalized_comments, strict=True):
         text_words = set(re.findall(r"\w+", normalized_text, flags=re.UNICODE))
         if quote_words and len(quote_words & text_words) / len(quote_words) < 0.7:
             continue
@@ -878,6 +882,10 @@ class TaxonomyExchange:
                 rows.append(row)
                 size += cost
                 total += cost
+                if stage == "semantic" and total > MAX_EXPANDED_BYTES // 2:
+                    raise ValueError(
+                        "Corpus demasiado grande para un intercambio ZIP (64 MiB)."
+                    )
             if rows:
                 batches[f"{len(batches) + 1:06d}"] = rows
         if not pending and (total > MAX_EXPANDED_BYTES // 2 or len(batches) > MAX_MEMBERS - 4):
@@ -965,6 +973,25 @@ class TaxonomyExchange:
             "batches": len(job["batches"]),
         }
 
+    def _save_semantic_state(
+        self, context: UploadContext, state: dict[str, Any], expected_payload: str | None
+    ) -> None:
+        key = context_key(context)
+        payload = json.dumps(state, ensure_ascii=False, allow_nan=False)
+        with self.repository._connect() as db:
+            if expected_payload is None:
+                cursor = db.execute(
+                    "INSERT INTO taxonomy_state VALUES (?, ?) ON CONFLICT(context) DO NOTHING",
+                    (key, payload),
+                )
+            else:
+                cursor = db.execute(
+                    "UPDATE taxonomy_state SET payload=? WHERE context=? AND payload=?",
+                    (payload, key, expected_payload),
+                )
+            if cursor.rowcount != 1:
+                raise ValueError("Los criterios semánticos o la taxonomía han cambiado; reintenta.")
+
     def import_response(self, context: UploadContext, content: bytes, stage: str) -> dict[str, Any]:
         manifest, files = read_response(content, stage)
         frame = self._frame(context)
@@ -977,6 +1004,11 @@ class TaxonomyExchange:
                 context, frame, job.get("legacy_corpus_context")
             ):
                 raise ValueError("El manifiesto o el corpus ha cambiado; exporta de nuevo.")
+            with self.repository._connect() as db:
+                state_row = db.execute(
+                    "SELECT payload FROM taxonomy_state WHERE context=?", (context_key(context),)
+                ).fetchone()
+            expected_payload = state_row[0] if state_row is not None else None
             base = self.taxonomy.catalog(context, mode, semantic=False)
             if taxonomy_fingerprint(base) != taxonomy_fingerprint(job["taxonomy"]):
                 raise ValueError("La taxonomía ha cambiado; exporta de nuevo.")
@@ -997,8 +1029,9 @@ class TaxonomyExchange:
             ):
                 raise ValueError("La revisión requiere evidencia del corpus.")
             try:
+                normalized_comments = [canonical_comment_key(text) for text in semantic_comments]
                 grounded = {
-                    quote: _ground_designer_quote(quote, semantic_comments)
+                    quote: _ground_designer_quote(quote, semantic_comments, normalized_comments)
                     for quote in dict.fromkeys(semantic_response.review.quotes)
                 }
                 quotes = [grounded[quote] for quote in semantic_response.review.quotes]
@@ -1036,7 +1069,7 @@ class TaxonomyExchange:
                 "taxonomy": enriched,
                 "review": {**semantic_response.review.model_dump(), "quotes": quotes},
             }
-            self.taxonomy.save_state(context, state)
+            self._save_semantic_state(context, state, expected_payload)
             self._clear_caches()
             return {
                 "stage": stage,
