@@ -49,8 +49,8 @@ export function TaxonomyProject({ role, context, url, disabled, canExport, onCha
       return;
     }
     setExported(null);
-    try { setExported(await exportClassification(exchangeContext, "/discovery/classifier/export")); }
-    finally { await mutate(); await onChange(); }
+    // Export registers a job but does not change classification coverage.
+    setExported(await exportClassification(exchangeContext, "/discovery/classifier/export"));
   }
   async function importZip(file: File) {
     const body = new FormData();

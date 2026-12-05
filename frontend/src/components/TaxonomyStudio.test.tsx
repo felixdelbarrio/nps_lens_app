@@ -230,3 +230,32 @@ it("places semantic criteria after manual taxonomy and refreshes the selected ca
   expect(await screen.findByText("enriched")).toBeInTheDocument();
   expect(screen.getByText("0 pendientes")).toBeInTheDocument();
 });
+
+
+it("downloads only eligible monthly exchanges from coverage", async () => {
+  const counts = (total:number, received:number) => ({total,received,pending:total-received});
+  const fetcher = vi.fn(async (url:string, init?:RequestInit) => {
+    const query = new URL(url,"http://localhost").searchParams;
+    if (init?.method === "POST") return Response.json({saved_paths:["/Downloads/pending.zip"],saved_directory:"/Downloads",batches:1});
+    if (url.includes("/coverage?")) return Response.json({mode:"SOURCE",taxonomy_fingerprint:"source-fingerprint",months:[{month:"2026-08",comments:counts(2,2),incidents:counts(3,1)},{month:"2026-07",comments:counts(2,1),incidents:counts(3,3)}],undated:{comments:counts(0,0),incidents:counts(0,0)},unidentified_incidents:0});
+    if (url.includes("/helix?")) return Response.json(query.get("pop_month")==="08" ? {total:5,received:3,pending:2,comment_pending:0,link_received:0,link_pending:3,reason:"Clasifica incidencias"} : {total:5,received:5,pending:0,comment_pending:0,link_received:2,link_pending:3});
+    if (url.includes("/discovery?")) return Response.json({designer_url:"",classifier_url:"",helix_classifier_url:""});
+    return Response.json(status());
+  });
+  vi.stubGlobal("fetch",fetcher);
+  const user=userEvent.setup();
+  render(<SWRConfig value={{provider:()=>new Map()}}><TaxonomyStudio context={context} onChange={async()=>{}} /></SWRConfig>);
+  await user.click(await screen.findByRole("tab",{name:"Cobertura LLM"}));
+  const august=within((await screen.findByText("agosto de 2026")).closest("tr")!);
+  const july=within((await screen.findByText("julio de 2026")).closest("tr")!);
+  expect(august.getByRole("button",{name:"Descargar comentarios pendientes"})).toBeDisabled();
+  expect(august.getByRole("button",{name:"Descargar vínculos pendientes"})).toBeDisabled();
+  await waitFor(()=>expect(august.getByRole("button",{name:"Descargar incidencias pendientes"})).toBeEnabled());
+  expect(july.getByRole("button",{name:"Descargar incidencias pendientes"})).toBeDisabled();
+  await user.click(august.getByRole("button",{name:"Descargar incidencias pendientes"}));
+  await waitFor(()=>expect(fetcher.mock.calls.some(([url,init])=>init?.method==="POST" && url.includes("/helix/export?") && url.includes("classification_month=2026-08") && url.includes("categories_only=true"))).toBe(true));
+  await waitFor(()=>expect(july.getByRole("button",{name:"Descargar vínculos pendientes"})).toBeEnabled());
+  await user.click(july.getByRole("button",{name:"Descargar vínculos pendientes"}));
+  await waitFor(()=>expect(fetcher.mock.calls.some(([url,init])=>init?.method==="POST" && url.includes("links_only=true") && url.includes("pop_month=07"))).toBe(true));
+  expect(screen.getByRole("tab",{name:"Cobertura LLM"})).toHaveAttribute("aria-selected","true");
+});
