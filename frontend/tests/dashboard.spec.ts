@@ -204,6 +204,11 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await expect(classificationFramework).toHaveValue("DISCOVERED");
 
   let exportCount = 0;
+  let hiddenDashboardRequests = 0;
+  const countHiddenDashboard = (request: import("@playwright/test").Request) => {
+    if (new URL(request.url()).pathname === "/api/dashboard/nps") hiddenDashboardRequests++;
+  };
+  page.on("request", countHiddenDashboard);
   page.on("request", request => {
     if (request.url().includes("/discovery/classifier/export") && request.method() === "POST") exportCount++;
   });
@@ -236,6 +241,8 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   expect(previousPending).toBe(0);
   expect(exportCount).toBe(1);
   await expect(classifierUpload).toBeEnabled({ timeout: 45000 });
+  expect(hiddenDashboardRequests).toBe(0);
+  page.off("request", countHiddenDashboard);
   await expect(page.getByRole("button", { name: "Descargar todos los ZIP de comentarios pendientes" })).toBeDisabled();
   await expect(page.getByText("Explorar Descubierta por LLM", {exact:true})).toBeVisible();
 
