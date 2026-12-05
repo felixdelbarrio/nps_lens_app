@@ -237,6 +237,7 @@ it("downloads only eligible monthly exchanges from coverage", async () => {
   const fetcher = vi.fn(async (url:string, init?:RequestInit) => {
     const query = new URL(url,"http://localhost").searchParams;
     if (init?.method === "POST") return Response.json({saved_paths:["/Downloads/pending.zip"],saved_directory:"/Downloads",batches:1});
+    if (url.includes("/instructions")) return Response.json({versions:{designer:"test",classifier:"test",helix:"test",semantic:"test",normalizer:"test"},designer:"Reglas",classifier:"Reglas",helix:"Reglas",semantic:"Reglas",normalizer:"Reglas"});
     if (url.includes("/coverage?")) return Response.json({mode:"SOURCE",taxonomy_fingerprint:"source-fingerprint",months:[{month:"2026-08",comments:counts(2,2),incidents:counts(3,1)},{month:"2026-07",comments:counts(2,1),incidents:counts(3,3)}],undated:{comments:counts(0,0),incidents:counts(0,0)},unidentified_incidents:0});
     if (url.includes("/helix?")) return Response.json(query.get("pop_month")==="08" ? {total:5,received:3,pending:2,comment_pending:0,link_received:0,link_pending:3,reason:"Clasifica incidencias"} : {total:5,received:5,pending:0,comment_pending:0,link_received:2,link_pending:3});
     if (url.includes("/discovery?")) return Response.json({designer_url:"",classifier_url:"",helix_classifier_url:""});

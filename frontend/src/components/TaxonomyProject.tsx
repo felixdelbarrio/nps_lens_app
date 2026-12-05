@@ -49,8 +49,11 @@ export function TaxonomyProject({ role, context, url, disabled, canExport, onCha
       return;
     }
     setExported(null);
-    // Export registers a job but does not change classification coverage.
-    setExported(await exportClassification(exchangeContext, "/discovery/classifier/export"));
+    const result = await exportClassification(exchangeContext, "/discovery/classifier/export");
+    setExported(result);
+    // Export can resolve empty comments locally, even when it also creates ZIPs.
+    const updated = await mutate();
+    if (updated && updated.received !== progress?.received) await onChange();
   }
   async function importZip(file: File) {
     const body = new FormData();

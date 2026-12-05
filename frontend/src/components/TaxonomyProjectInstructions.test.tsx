@@ -55,3 +55,12 @@ it("reports loading errors instead of copying an empty template", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("No se pudieron cargar");
   expect(screen.getByRole("button", { name: /Copiar instrucciones/ })).toBeDisabled();
 });
+
+it("rejects incomplete instruction payloads without crashing or enabling copy", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({semantic:"Reglas"})));
+  render(<SWRConfig value={{ provider: () => new Map() }}>
+    <TaxonomyProjectInstructions role="semantic" context={context} />
+  </SWRConfig>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("No se pudieron cargar");
+  expect(screen.getByRole("button", {name:/Copiar instrucciones/})).toBeDisabled();
+});
