@@ -446,6 +446,9 @@ class TaxonomyExchange:
         )
 
     def _save(self, context: UploadContext, job: dict[str, Any]) -> None:
+        stage = job.get("stage") or job.get("manifest", {}).get("stage")
+        if stage not in ("designer", "classifier", "semantic", "normalizer"):
+            raise ValueError("Etapa de intercambio desconocida.")
         with self.repository._connect() as db:
             db.execute(
                 "INSERT OR REPLACE INTO taxonomy_exchange VALUES (?, ?, ?)",
@@ -454,10 +457,12 @@ class TaxonomyExchange:
             stale = [
                 row[0]
                 for row in db.execute(
-                    "SELECT id FROM taxonomy_exchange WHERE context=? AND json_extract(payload, '$.stage') = ? "
-                    "AND json_extract(payload, '$.stage') != 'classifier' "
+                    "SELECT id FROM taxonomy_exchange WHERE context=? "
+                    "AND COALESCE(json_extract(payload, '$.stage'), "
+                    "json_extract(payload, '$.manifest.stage')) = ? "
+                    "AND ? != 'classifier' "
                     "ORDER BY rowid DESC LIMIT -1 OFFSET ?",
-                    (context_key(context), job["stage"], MAX_RETAINED_JOBS),
+                    (context_key(context), stage, stage, MAX_RETAINED_JOBS),
                 ).fetchall()
             ]
             if stale:
