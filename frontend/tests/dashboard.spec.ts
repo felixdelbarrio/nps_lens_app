@@ -31,6 +31,7 @@ function prepareMarchFixture(target: string) {
   const script = `
 import sys
 from openpyxl import load_workbook, Workbook
+from nps_lens.services.classification_protocol import canonical_comment_key, COMMENT_CLASSIFICATION_BATCH_ROWS
 source, target = sys.argv[1:]
 with_source = load_workbook(source, read_only=True, data_only=True)
 try:
@@ -44,17 +45,23 @@ try:
     comment_index = headers.index("Comment")
     id_index = headers.index("ID")
     seen = set()
+    texts = set()
+    target_count = 3 * COMMENT_CLASSIFICATION_BATCH_ROWS
     for row in rows:
         if not row[date_index] or not str(row[comment_index] or "").strip():
             continue
         identity = row[id_index]
         if identity is None or identity in seen:
             continue
+        text_key = canonical_comment_key(str(row[comment_index]))
+        if text_key in texts:
+            continue
         seen.add(identity)
+        texts.add(text_key)
         dest.append(row)
-        if len(seen) == 225:
+        if len(texts) == target_count:
             break
-    assert len(seen) == 225, "Insufficient distinct comments in March fixture"
+    assert len(texts) == target_count, "Insufficient distinct canonical comments in March fixture"
     output.save(target)
 finally:
     with_source.close()
