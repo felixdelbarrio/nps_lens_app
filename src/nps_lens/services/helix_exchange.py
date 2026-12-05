@@ -279,7 +279,10 @@ class HelixExchange:
         classification_signature: str,
         days: int,
         comments: list[dict[str, Any]],
+        *,
+        legacy: bool = False,
     ) -> str:
+        # Historical v1 keys predate the bounded export protocol.
         return digest(
             [
                 category_scope,
@@ -288,9 +291,15 @@ class HelixExchange:
                 "contextual-retrieval/1",
                 days,
                 LINK_TOP_K_PER_INCIDENT,
-                CLASSIFICATION_TARGET_BYTES,
-                HELIX_BATCH_CANDIDATES,
-                HELIX_CLASSIFICATION_BATCH_ROWS,
+                *(
+                    []
+                    if legacy
+                    else [
+                        CLASSIFICATION_TARGET_BYTES,
+                        HELIX_BATCH_CANDIDATES,
+                        HELIX_CLASSIFICATION_BATCH_ROWS,
+                    ]
+                ),
                 HELIX_SCHEMA,
                 HELIX_INSTRUCTIONS_VERSION,
                 comments,
@@ -406,8 +415,11 @@ class HelixExchange:
         category_scope = inputs["classification_scopes"][mode]
         days = inputs["analysis_horizon"]["max_days_apart"]
         comments = inputs["comments"]
-        direct_scope = self._link_scope(category_scope, signature, days, comments)
-        yield direct_scope
+        direct_scopes = {
+            self._link_scope(category_scope, signature, days, comments, legacy=legacy)
+            for legacy in (False, True)
+        }
+        yield from sorted(direct_scopes)
         # Only the parent pointer may differ. Reconstruct the original signature
         # in its original field order; compare its digest, never just the labels.
         # Select metadata only, not the potentially large historical JSON payloads.
@@ -427,15 +439,19 @@ class HelixExchange:
                 parent = self.taxonomy.artifact(old_parent) or {}
                 if parent.get("config", {}).get("manual_revision", "") != manual_revision:
                     continue
-            legacy_scope = self._link_scope(category_scope, old_signature, days, comments)
-            if (
-                legacy_scope not in {direct_scope, inputs["scopes"][mode]}
-                and db.execute(
-                    "SELECT 1 FROM helix_incident_links WHERE context=? AND scope=? LIMIT 1",
-                    (context_key(context), legacy_scope),
-                ).fetchone()
-            ):
-                yield legacy_scope
+            for legacy in (False, True):
+                legacy_scope = self._link_scope(
+                    category_scope, old_signature, days, comments, legacy=legacy
+                )
+                if (
+                    legacy_scope not in direct_scopes
+                    and legacy_scope != inputs["scopes"][mode]
+                    and db.execute(
+                        "SELECT 1 FROM helix_incident_links WHERE context=? AND scope=? LIMIT 1",
+                        (context_key(context), legacy_scope),
+                    ).fetchone()
+                ):
+                    yield legacy_scope
 
     def inputs(
         self,
