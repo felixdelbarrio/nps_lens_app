@@ -84,8 +84,10 @@ it("places the global framework before both tabs and disables classification wit
   await userEvent.setup().click(screen.getByRole("tab", { name: "Análisis con LLM" }));
   expect(await screen.findByRole("button", { name: "Descargar todos los ZIP de comentarios pendientes" })).toBeDisabled();
   expect(screen.getByLabelText("Importar ZIP de comentarios clasificados")).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Descargar todos los ZIP de incidencias pendientes" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Descargar ZIP de incidencias pendientes" })).toBeDisabled();
   expect(screen.getByLabelText("Importar ZIP de incidencias clasificadas")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Descargar ZIP de vínculos pendientes" })).toBeDisabled();
+  expect(screen.getByLabelText("Importar ZIP de vínculos", { exact: true })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Exportar comentarios para crear taxonomía" })).toBeEnabled();
 });
 
@@ -105,7 +107,8 @@ it("previews and accepts a discovered proposal without changing the framework", 
   vi.stubGlobal("fetch", fetcher);
   render(<SWRConfig value={{ provider: () => new Map() }}><TaxonomyStudio context={context} onChange={async () => {}} /></SWRConfig>);
   await userEvent.setup().click(await screen.findByRole("tab", { name: "Análisis con LLM" }));
-  expect(await screen.findByText("source-f")).toBeInTheDocument();
+  const activeLens = screen.getByRole("heading", { name: "Lente activa" }).closest("article")!;
+  expect(within(activeLens).getByText("source-f")).toBeInTheDocument();
   const proposal = screen.getByRole("region", {name:"Propuesta DISCOVERED"});
   const details = proposal.querySelector("details")!;
   const project = proposal.closest("article")!;
