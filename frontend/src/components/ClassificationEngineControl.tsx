@@ -18,7 +18,7 @@ export function ClassificationEngineControl({kind, context, disabled, onChange}:
     finally {setBusy(false);}
   }
   const llmRequired = kind === "comments" && data?.active === "DISCOVERED";
-  const locked = disabled || busy || !data || isValidating;
+  const locked = disabled || busy || !data || isValidating || Boolean(error);
   return <div className="classification-engine">
     {!data && !error ? <LoadingState label="Consultando método de clasificación…" panel={false} mode="refresh" /> :
       busy || isValidating ? <LoadingState label="Actualizando clasificación…" panel={false} mode="refresh" /> : null}

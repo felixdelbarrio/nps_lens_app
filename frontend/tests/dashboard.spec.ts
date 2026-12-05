@@ -22,8 +22,55 @@ function fixtureExcel(name: string) {
   return path.join(fixturesDir, match);
 }
 
-const marchFixture = fixtureExcel("NPS Térmico Senda - 03Marzo.xlsx");
+const marchFixtureSource = fixtureExcel("NPS Térmico Senda - 03Marzo.xlsx");
 const marchFixtureSuffix = /03Marzo\.xlsx/;
+
+// Keep the schema-drift workbook and real multi-ZIP exchange, but bound the
+// functional browser scenario independently of the production corpus size.
+function prepareMarchFixture(target: string) {
+  const script = `
+import sys
+from openpyxl import load_workbook, Workbook
+from nps_lens.services.classification_protocol import canonical_comment_key, COMMENT_CLASSIFICATION_BATCH_ROWS
+source, target = sys.argv[1:]
+with_source = load_workbook(source, read_only=True, data_only=True)
+try:
+    sheet = with_source.active
+    rows = iter(sheet.values)
+    headers = next(rows)
+    output = Workbook(write_only=True)
+    dest = output.create_sheet(sheet.title)
+    dest.append(headers)
+    date_index = headers.index("Fecha")
+    comment_index = headers.index("Comment")
+    id_index = headers.index("ID")
+    seen = set()
+    texts = set()
+    target_count = 3 * COMMENT_CLASSIFICATION_BATCH_ROWS
+    for row in rows:
+        if not row[date_index] or not str(row[comment_index] or "").strip():
+            continue
+        identity = row[id_index]
+        if identity is None or identity in seen:
+            continue
+        text_key = canonical_comment_key(str(row[comment_index]))
+        if text_key in texts:
+            continue
+        seen.add(identity)
+        texts.add(text_key)
+        dest.append(row)
+        if len(texts) == target_count:
+            break
+    assert len(texts) == target_count, "Insufficient distinct canonical comments in March fixture"
+    output.save(target)
+finally:
+    with_source.close()
+`;
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  execFileSync(path.resolve(__dirname, "../../.venv/bin/python"), ["-c", script, marchFixtureSource, target]);
+  return target;
+}
+
 
 function responseZip(input: string, output: string, stage: "designer" | "classifier" | "semantic") {
   const script = `
@@ -67,8 +114,9 @@ async function exportedPath(page: import("@playwright/test").Page, title: string
   if (!match) throw new Error(`No se encontró la ruta del ZIP en: ${message}`);
   return match[1];
 }
-test("uploads a schema-drift file and shows cumulative results", async ({ page }) => {
+test("uploads a schema-drift file and shows cumulative results", async ({ page }, testInfo) => {
   test.setTimeout(600000);
+  const marchFixture = prepareMarchFixture(testInfo.outputPath(path.basename(marchFixtureSource)));
 
   // This scenario starts in desktop mode; later it explicitly exercises mobile.
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -175,9 +223,9 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
 
   await page.getByRole("tab",{name:"Análisis con LLM"}).click();
   await expect(page.getByRole("heading", {name:"Clasifica incidencias",exact:true})).toBeVisible();
-  await expect(page.getByRole("heading", {name:"Vinculación Helix ↔ VoC",exact:true})).toHaveCount(0);
+  await expect(page.getByRole("heading", {name:"Vincula Helix ↔ VoC",exact:true})).toBeVisible();
   await expect(page.getByRole("switch", {name:"Vinculación con LLM"})).toHaveCount(0);
-  await expect(page.getByLabel("Importar ZIP de vínculos evaluados")).toHaveCount(0);
+  await expect(page.getByLabel("Importar ZIP de vínculos", {exact:true})).toBeVisible();
   await expect(page.getByRole("button", { name: "Usar como lente" })).toHaveCount(0);
   await page.getByRole("button", { name: "Exportar comentarios para crear taxonomía" }).click();
   const designerInput = await exportedPath(page, "Crear Taxonomía");
@@ -204,6 +252,11 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   await expect(classificationFramework).toHaveValue("DISCOVERED");
 
   let exportCount = 0;
+  let hiddenDashboardRequests = 0;
+  const countHiddenDashboard = (request: import("@playwright/test").Request) => {
+    if (new URL(request.url()).pathname === "/api/dashboard/nps") hiddenDashboardRequests++;
+  };
+  page.on("request", countHiddenDashboard);
   page.on("request", request => {
     if (request.url().includes("/discovery/classifier/export") && request.method() === "POST") exportCount++;
   });
@@ -213,14 +266,14 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   ]);
   expect(classificationExport.ok(), await classificationExport.text()).toBeTruthy();
   const { saved_paths: classifierInputs } = await classificationExport.json();
-  expect(classifierInputs.length).toBeGreaterThan(0);
+  expect(classifierInputs.length).toBeGreaterThan(1);
   await expect(page.getByRole("region", { name: "ZIP preparados" })).toBeVisible();
   const classifierUpload = page.getByLabel("Importar ZIP de comentarios clasificados");
   let previousPending = Infinity;
   for (const classifierInput of classifierInputs) {
     const classifierOutput = classifierInput.replace(/\.zip$/, "-response.zip");
     responseZip(classifierInput, classifierOutput, "classifier");
-    await expect(classifierUpload).toBeEnabled({ timeout: 45000 });
+    await expect(classifierUpload, `Importación del lote ${path.basename(classifierInput)} (${classifierInputs.indexOf(classifierInput) + 1}/${classifierInputs.length})`).toBeEnabled({ timeout: 45000 });
     const [classificationImport] = await Promise.all([
       page.waitForResponse(response => response.url().includes("/discovery/classifier/import") && response.request().method() === "POST"),
       classifierUpload.setInputFiles(classifierOutput),
@@ -236,6 +289,8 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
   expect(previousPending).toBe(0);
   expect(exportCount).toBe(1);
   await expect(classifierUpload).toBeEnabled({ timeout: 45000 });
+  expect(hiddenDashboardRequests).toBe(0);
+  page.off("request", countHiddenDashboard);
   await expect(page.getByRole("button", { name: "Descargar todos los ZIP de comentarios pendientes" })).toBeDisabled();
   await expect(page.getByText("Explorar Descubierta por LLM", {exact:true})).toBeVisible();
 

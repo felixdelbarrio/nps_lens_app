@@ -26,7 +26,7 @@ from nps_lens.services.taxonomy_service import TaxonomyService
 
 @pytest.fixture(autouse=True)
 def production_batches(exchange, monkeypatch):
-    monkeypatch.setattr("nps_lens.services.taxonomy_exchange.CLASSIFICATION_BATCH_ROWS", 500)
+    monkeypatch.setattr("nps_lens.services.taxonomy_exchange.COMMENT_CLASSIFICATION_BATCH_ROWS", 75)
 
 
 def set_comments(exchange, monkeypatch, comments):
@@ -120,14 +120,14 @@ def test_classifier_all_pending_batches_fanout_and_restart(exchange, monkeypatch
     handler, ctx, frame = set_comments(exchange, monkeypatch, comments)
     request = exported(handler.export(ctx, "classifier")["saved_paths"])
     assert request["manifest.json"]["schema_version"] == "nps-lens-comments/5"
-    assert [b["count"] for b in request["manifest.json"]["batches"]] == [500] * 8 + [3]
+    assert [b["count"] for b in request["manifest.json"]["batches"]] == [75] * 53 + [28]
     assert request["manifest.json"]["taxonomy_sha256"] == digest(request["taxonomy.json"])
     for batch in request["manifest.json"]["batches"]:
         assert batch["sha256"] == digest(request[f"comments/{batch['id']}.json"])
     response = classifier_files(request["manifest.json"], request)
     response["results"] = {"000001": response["results"]["000001"]}
     result = handler.import_response(ctx, classifier_zip(response), "classifier")
-    assert result["progress"]["received"] == 501
+    assert result["progress"]["received"] == 76
     handler = restart(handler, frame, monkeypatch)
     next_request = exported(handler.export(ctx, "classifier")["saved_paths"])
     pending = [
@@ -136,8 +136,8 @@ def test_classifier_all_pending_batches_fanout_and_restart(exchange, monkeypatch
         if name.startswith("comments/")
         for row in batch["comments"]
     ]
-    assert len(pending) == 3_503
-    assert not set(pending).intersection(comments[:500])
+    assert len(pending) == 3_928
+    assert not set(pending).intersection(comments[:75])
     response = classifier_files(next_request["manifest.json"], next_request)
     assert (
         handler.import_response(ctx, classifier_zip(response), "classifier")["progress"]["pending"]
@@ -221,7 +221,7 @@ def test_helix_pending_excludes_empty_keeps_distinct_ids_and_restart(helix, monk
     inputs = handler.inputs(ctx, incidents, "SOURCE")
     request = exported(handler.export(ctx, inputs)["saved_paths"])
     assert request["manifest.json"]["schema_version"] == "nps-lens-helix/5"
-    assert [b["count"] for b in request["manifest.json"]["batches"]] == [500, 500, 500, 500, 4]
+    assert [b["count"] for b in request["manifest.json"]["batches"]] == [25] * 80 + [4]
     assert request["incidents/000001.json"]["incidents"][0]["id"] == "INC-1"
     assert handler.status(ctx, inputs)["received"] == 0
     assert not any(name.startswith("comments/") for name in request)
@@ -231,15 +231,15 @@ def test_helix_pending_excludes_empty_keeps_distinct_ids_and_restart(helix, monk
         for key, value in response.items()
         if key in ("manifest.json", "results/000001.json")
     }
-    assert handler.import_response(ctx, inputs, zipped(response))["received"] == 500
+    assert handler.import_response(ctx, inputs, zipped(response))["received"] == 25
     handler = restart(handler, frame, monkeypatch)
     next_request = exported(handler.export(ctx, inputs)["saved_paths"])
-    assert [b["count"] for b in next_request["manifest.json"]["batches"]] == [500, 500, 500, 4]
-    assert next_request["incidents/000001.json"]["incidents"][0]["id"] == "INC-501"
+    assert [b["count"] for b in next_request["manifest.json"]["batches"]] == [25] * 79 + [4]
+    assert next_request["incidents/000001.json"]["incidents"][0]["id"] == "INC-26"
     response = helix_response(next_request, inputs["comments"][0]["id"])
     assert handler.import_response(ctx, inputs, zipped(response))["ready"]
     assert handler.import_response(ctx, inputs, zipped(response))["ready"]
-    persisted = handler.current(ctx, inputs)["SOURCE"]["INC-501"]
+    persisted = handler.current(ctx, inputs)["SOURCE"]["INC-26"]
     assert persisted["lever"] == "Atención" and persisted["links"][0]["confidence"] == 0.9
     assert "rationale" not in persisted
 

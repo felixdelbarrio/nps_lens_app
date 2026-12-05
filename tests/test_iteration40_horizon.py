@@ -210,7 +210,9 @@ def test_compare_requires_classified_intersection(exchange, partial, monkeypatch
     handler.taxonomy.configure(ctx, {"accept_proposal": True})
     handler.taxonomy.configure(ctx, {"active": "DISCOVERED"})
     if partial:
-        monkeypatch.setattr("nps_lens.services.taxonomy_exchange.CLASSIFICATION_BATCH_ROWS", 1)
+        monkeypatch.setattr(
+            "nps_lens.services.taxonomy_exchange.COMMENT_CLASSIFICATION_BATCH_ROWS", 1
+        )
         request = exported(handler.export(ctx, "classifier")["saved_paths"])
         response = classifier_files(request["manifest.json"], request)
         response["results"] = dict(list(response["results"].items())[:2])
@@ -244,7 +246,7 @@ def test_comment_readiness_progress_export_require_baseline(exchange, monkeypatc
     handler, ctx, frame, client = exchange
     small_comments(frame)
     handler.taxonomy.configure(ctx, {"comment_engine": "llm"})
-    monkeypatch.setattr("nps_lens.services.taxonomy_exchange.CLASSIFICATION_BATCH_ROWS", 1)
+    monkeypatch.setattr("nps_lens.services.taxonomy_exchange.COMMENT_CLASSIFICATION_BATCH_ROWS", 1)
     request = exported(handler.export(ctx, "classifier", **SEPTEMBER)["saved_paths"])
     response = classifier_files(request["manifest.json"], request)
     response["results"] = {

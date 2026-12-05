@@ -23,6 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from nps_lens.analytics.linking_policy import LINK_MAX_DAYS_APART, LINK_MIN_SIMILARITY
+from nps_lens.analytics.nps_helix_link import missing_link_classification
 from nps_lens.api.schemas import (
     ColumnAliasRegistryRequest,
     ContextOptionsResponse,
@@ -1048,6 +1049,22 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                             raise ValueError("El mes exacto solo se aplica a la clasificación.")
                         coverage_scope(request, handler.taxonomy, context)
                         scope["classification_month"] = classification_month(month)
+                    if request.query_params.get("linking_only") == "true":
+                        if stage != "classifier" or month is not None:
+                            raise ValueError(
+                                "El ámbito de vinculación requiere clasificación de comentarios."
+                            )
+                        coverage_scope(request, handler.taxonomy, context)
+                        helix = HelixExchange(handler.taxonomy, handler.downloads)
+                        inputs = dashboard_layer.helix_classification_inputs(
+                            context, helix, **scope
+                        )
+                        relevant = inputs["link_frame"]
+                        scope["linking_comment_keys"] = set(
+                            relevant.loc[missing_link_classification(relevant), "_business_key"]
+                            .astype(str)
+                            .tolist()
+                        )
                     if stage == "semantic":
                         scope["semantic_mode"] = request.query_params.get(
                             "mode", handler.taxonomy.state(context)["active"]
@@ -1165,7 +1182,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         context = taxonomy_context(request)
         helix = HelixExchange(dashboard_layer.taxonomy, handler.downloads)
         month = request.query_params.get("classification_month")
-        if month is not None:
+        if month is not None or request.query_params.get("categories_only") == "true":
             mode, _ = coverage_scope(request, handler.taxonomy, context)
             return (
                 helix,
@@ -1174,7 +1191,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                     context,
                     dashboard_layer._load_helix_df(context),
                     mode,
-                    classification_month(month),
+                    classification_month(month) if month is not None else None,
                 ),
             )
         return (
@@ -1190,6 +1207,10 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         require_admin(request)
         require_local_taxonomy(request)
         try:
+            if request.query_params.get("categories_only") == "true":
+                with dashboard_layer._analytics_lock:
+                    handler, context, inputs = helix_exchange(request, dashboard_layer)
+                    return handler.status(context, inputs)
             return dashboard_layer.helix_exchange_status(
                 taxonomy_context(request), **engine_scope(request)
             )
@@ -1203,10 +1224,19 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         try:
             with dashboard_layer._analytics_lock:
                 handler, context, inputs = helix_exchange(request, dashboard_layer)
+                if request.query_params.get("links_only") == "true":
+                    coverage_scope(request, handler.taxonomy, context)
+                    if (
+                        request.query_params.get("pop_year", "Todos") == "Todos"
+                        or request.query_params.get("pop_month", "Todos") == "Todos"
+                    ):
+                        raise ValueError("Selecciona un mes concreto para vincular.")
                 return handler.export(
                     context,
                     inputs,
                     reevaluate=request.query_params.get("reevaluate") == "true",
+                    categories_only=request.query_params.get("categories_only") == "true",
+                    links_only=request.query_params.get("links_only") == "true",
                 )
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
