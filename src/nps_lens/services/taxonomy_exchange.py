@@ -986,7 +986,10 @@ class TaxonomyExchange:
             semantic_comments = list(
                 dict.fromkeys(row["Comment"] for rows in job["batches"].values() for row in rows)
             )
-            if any(text.strip() for text in semantic_comments) and not semantic_response.review.quotes:
+            if (
+                any(text.strip() for text in semantic_comments)
+                and not semantic_response.review.quotes
+            ):
                 raise ValueError("La revisión requiere evidencia del corpus.")
             try:
                 grounded = {
@@ -1014,9 +1017,9 @@ class TaxonomyExchange:
             if current != previous and current != proposed_fingerprint:
                 raise ValueError("Los criterios semánticos han cambiado; exporta de nuevo.")
             state = self.taxonomy.state(context)
-            if current == proposed_fingerprint and state.get("semantic_catalogs", {}).get(mode, {}).get(
-                taxonomy_fingerprint(base)
-            ):
+            if current == proposed_fingerprint and state.get("semantic_catalogs", {}).get(
+                mode, {}
+            ).get(taxonomy_fingerprint(base)):
                 return {
                     "stage": stage,
                     "imported": True,
