@@ -833,7 +833,12 @@ class TaxonomyExchange:
             batches = {}
             rows = []
             size = total = 0
-            for index, comment in enumerate(frame["Comment"].astype("string").fillna("")):
+            comments = frame["Comment"].astype("string").fillna("")
+            if stage == "designer":
+                # Discovery needs distinct evidence, not repeated survey rows.
+                # Preserve exact text, including case, whitespace and negations.
+                comments = comments.drop_duplicates()
+            for index, comment in enumerate(comments):
                 row = {"id": str(index + 1), "Comment": str(comment)}
                 cost = len(encode(row)) + 1
                 if cost > BATCH_BYTES:

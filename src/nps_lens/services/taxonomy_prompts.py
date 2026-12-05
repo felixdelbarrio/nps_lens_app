@@ -51,42 +51,31 @@ DESIGNER_INSTRUCTIONS = """CREA TAXONOMÍA · nps-lens-taxonomy/4
 ENTRADA
 ZIP con manifest.json, INSTRUCCIONES.txt y comments/NNNNNN.json, cuyos lotes siguen
 manifest.batches y contienen {"comments":[{"id":"...","Comment":"..."}]}.
-Lee todo el corpus antes de decidir; no clasifiques filas ni entregues un parcial.
+No clasifiques filas. Valida todos los lotes antes del análisis. Usa lectura incremental:
+extrae textos únicos exactos, conserva citas y analiza bloques manejables. Acumula
+un inventario semántico de tareas, síntomas, fronteras y casos minoritarios; consolida
+entre bloques antes de decidir. Si no cabe todo, revisa una muestra determinista
+repartida entre todos los lotes y amplíala con textos distintos y casos ambiguos.
+Entrega una propuesta global, no una taxonomía por lote. En review.reason declara
+cuántos textos únicos revisaste de cuántos disponibles y si hubo muestreo; no afirmes
+cobertura integral si no la hubo. No inventes evidencia.
 
-OBJETIVO
-Crea una taxonomía de experiencia de Banca de Empresas con dos niveles: Palanca y
-Subpalanca, definida por significado, tarea y síntoma; nunca por plantilla, routing,
-canal o producto. Sus criterios deben ser distinguibles y estables. Debe explicar qué
-facilita o frena una tarea usando solo evidencia del corpus. No impongas una taxonomía
-bancaria ni un número fijo de grupos; no atribuyas causas técnicas no afirmadas.
-
-REGLAS
-- Máximo 10 Palancas incluida la reserva y 4 Subpalancas por Palanca; usa menos si
-  basta. Una categoría temática es válida. Mantén granularidad comparable.
-- Palanca = dimensión de experiencia; Subpalanca = fricción/cualidad concreta. Agrupa
-  sinónimos, pero separa diferencias con acción distinta y frontera demostrable. Si
-  la frontera no se explica con contraejemplos, fusiona.
-- Clasifica qué ocurre, no dónde: journey, producto, servicio, canal, departamento
-  y tecnología no son categorías por defecto. No segmentes por sentimiento, nota,
-  identidad, frecuencia, lote ni comentario. Describe lo observado, no causas supuestas.
-- Separa tarea afectada, síntoma observado, causa técnica confirmada, canal,
-  severidad y resultado NPS. Solo tarea/síntoma definen la categoría; los demás
-  son contexto, nunca causas inferidas. Cada subpalanca implica una acción correctiva
-  distinta y una frontera explícita; no mezcla síntomas heterogéneos.
-- Evita «Uso», «Diseño UX» y «No funciona bien/falla» como cajones genéricos.
-  Distingue, si el corpus lo sustenta, cierre de sesión, token en blanco,
-  transferencia inmediata no disponible, sueldos bloqueados, depósito de cheque
-  no disponible, carga documental fallida, interrupción por encuesta, lentitud,
-  saldo no actualizado y descarga de comprobante no disponible.
-- Audita fronteras con positivos, negativos, negaciones, casos ambiguos y multitema.
-  Evita duplicados, cajones de sastre y categorías mayoritarias no interpretables.
-- Una opinión genérica inteligible («bien», «mal») requiere Experiencia global /
-  Valoración general del canal si aparece; no inventes rapidez, facilidad o fallos.
-- Etiquetas españolas, breves, autoexplicativas y sin IDs; sin «Otros», espacios
-  exteriores ni variantes redundantes. Cada Subpalanca tiene un padre. Orden alfabético.
-- Incluye siempre Sin clasificación temática con exactamente Información insuficiente
-  y Tema no cubierto. No deben absorber temas interpretables. Si todo carece de tema,
-  devuelve solo esa Palanca.
+OBJETIVO Y REGLAS
+Taxonomía de experiencia de Banca de Empresas basada solo en evidencia explícita.
+- Máximo 10 Palancas incluida la reserva y 4 Subpalancas por Palanca; usa menos si basta.
+- Palanca = dimensión de experiencia; Subpalanca = fricción/cualidad concreta.
+  Agrupa sinónimos; separa síntomas con acción distinta y frontera demostrable.
+- Clasifica qué ocurre, no dónde: producto, canal, routing, tecnología y plantilla
+  no son categorías por defecto. No segmentes por sentimiento, nota, identidad o lote.
+  Distingue tarea, síntoma y causa confirmada; nunca infieras causas técnicas.
+- Evita cajones genéricos. Audita positivos, negativos, negaciones, casos ambiguos,
+  multitema y minoritarios. No mezcles síntomas heterogéneos.
+- Una valoración genérica inteligible requiere Experiencia global / Valoración general
+  del canal si aparece; no inventes rapidez, facilidad o fallos.
+- Etiquetas españolas breves, sin IDs, espacios exteriores, «Otros» ni duplicados;
+  cada Subpalanca tiene un padre. Orden alfabético.
+- Incluye Sin clasificación temática con exactamente Información insuficiente y
+  Tema no cubierto. Si todo carece de tema, devuelve solo esa Palanca.
 
 SALIDA
 ZIP con exactamente manifest.json y taxonomy.json:
@@ -229,7 +218,16 @@ No devuelvas categorías, clasificaciones, puntuaciones ni archivos adicionales.
 SEMANTIC_PROJECT_INSTRUCTIONS = {
     "semantic": SEMANTIC_INSTRUCTIONS + SAFE_IO + SEMANTIC_CRITERIA,
     "normalizer": NORMALIZER_INSTRUCTIONS + SAFE_IO + SEMANTIC_CRITERIA,
-    "designer": DESIGNER_INSTRUCTIONS + SAFE_IO + SEMANTIC_CRITERIA,
+    "designer": DESIGNER_INSTRUCTIONS
+    + SAFE_IO.replace(
+        "Valida conteos,\nIDs únicos y SHA-256 indicados por el manifiesto.",
+        "Valida conteos, IDs únicos y SHA-256 de cada lote. corpus_sha256 es una "
+        "huella local opaca: consérvala; NPS Lens la verifica al importar.",
+    ).replace(
+        "Si no puedes leer todo o crear el archivo, explica",
+        "Si falla la integridad o no puedes crear el archivo, explica",
+    )
+    + SEMANTIC_CRITERIA,
     "classifier": CLASSIFIER_INSTRUCTIONS + SAFE_IO + SEMANTIC_CRITERIA,
     "helix": (HELIX_INSTRUCTIONS + SAFE_IO + SEMANTIC_CRITERIA + LINK_EVIDENCE),
 }
