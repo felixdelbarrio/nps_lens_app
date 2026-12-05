@@ -296,11 +296,96 @@ def read_zip(content: bytes) -> dict[str, Any]:
         raise ValueError("ZIP corrupto o no compatible.") from exc
 
 
+def _read_numbered_responses(content: bytes, stage: str) -> dict[str, Any]:
+    """Merge sibling responses before the existing job validation and persistence."""
+    if len(content) > MAX_ZIP_BYTES:
+        raise ValueError("ZIP demasiado grande (máximo 32 MiB).")
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            members = archive.infolist()
+            names = [item.filename for item in members]
+            if not any(name.endswith(".zip") for name in names):
+                return read_zip(content)
+            if (
+                not members
+                or len(members) > MAX_MEMBERS
+                or len(names) != len(set(names))
+                or sum(item.file_size for item in members) > MAX_EXPANDED_BYTES
+            ):
+                raise ValueError("ZIP agrupado fuera de límites o con duplicados.")
+            merged: dict[str, Any] = {}
+            batches: list[Any] = []
+            batch_ids: set[str] = set()
+            expanded = sum(item.file_size for item in members)
+            member_count = len(members)
+            for item in members:
+                name = item.filename
+                if (
+                    name.startswith("/")
+                    or "\\" in name
+                    or any(part in ("", ".", "..") for part in name.split("/"))
+                    or stat.S_ISLNK(item.external_attr >> 16)
+                    or item.flag_bits & 1
+                    or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                ):
+                    raise ValueError("El ZIP contiene una entrada no permitida.")
+                if re.fullmatch(r"__MACOSX/\._[^/]+\.zip", name):
+                    if item.file_size > MAX_MEMBER_BYTES:
+                        raise ValueError("Metadatos ZIP fuera de límites.")
+                    continue
+                if not re.fullmatch(r"[^/:]+\.zip", name) or item.file_size > MAX_ZIP_BYTES:
+                    raise ValueError("El ZIP agrupado solo admite ZIP de respuesta.")
+                with archive.open(item) as handle:
+                    raw = handle.read(MAX_ZIP_BYTES + 1)
+                if len(raw) > MAX_ZIP_BYTES:
+                    raise ValueError("ZIP de respuesta demasiado grande.")
+                with zipfile.ZipFile(io.BytesIO(raw)) as child:
+                    entries = child.infolist()
+                    expanded += sum(entry.file_size for entry in entries)
+                    member_count += len(entries)
+                if expanded > MAX_EXPANDED_BYTES or member_count > MAX_MEMBERS:
+                    raise ValueError("ZIP agrupado fuera de límites.")
+                manifest, files = _validate_response_files(read_zip(raw), stage)
+                current = manifest.pop("batches", None)
+                if not isinstance(current, list) or not current:
+                    raise ValueError("Manifiesto sin lotes.")
+                if "manifest.json" in merged and merged["manifest.json"] != manifest:
+                    raise ValueError("Los manifiestos no pertenecen al mismo intercambio.")
+                merged["manifest.json"] = manifest
+                ids: set[str] = set()
+                for batch in current:
+                    key = batch.get("id") if isinstance(batch, dict) else None
+                    if not isinstance(key, str) or key in ids or key in batch_ids:
+                        raise ValueError("Lote duplicado o inválido.")
+                    ids.add(key)
+                if set(files) != {f"results/{key}.json" for key in ids}:
+                    raise ValueError("Los resultados no coinciden con los lotes del manifiesto.")
+                batch_ids.update(ids)
+                batches.extend(current)
+                merged.update(files)
+            if "manifest.json" not in merged:
+                raise ValueError("ZIP agrupado sin respuestas.")
+            merged["manifest.json"]["batches"] = batches
+            return merged
+    except (zipfile.BadZipFile, RuntimeError, EOFError, NotImplementedError, zlib.error) as exc:
+        raise ValueError("ZIP corrupto o no compatible.") from exc
+
+
 def read_response(content: bytes, stage: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """Bounded ZIP contracts; each project validates its own JSON payload."""
     if stage not in ("designer", "classifier", "helix", "normalizer", "semantic"):
         raise ValueError("Proyecto desconocido.")
-    files = read_zip(content)
+    files = (
+        _read_numbered_responses(content, stage)
+        if stage in ("classifier", "helix")
+        else read_zip(content)
+    )
+    return _validate_response_files(files, stage)
+
+
+def _validate_response_files(
+    files: dict[str, Any], stage: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
     manifest = files.pop("manifest.json", None)
     schema = {
         "classifier": CLASSIFIER_SCHEMA,
