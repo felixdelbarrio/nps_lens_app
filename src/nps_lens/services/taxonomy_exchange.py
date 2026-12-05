@@ -10,6 +10,7 @@ import tempfile
 import uuid
 import zipfile
 import zlib
+from contextlib import suppress
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -453,9 +454,10 @@ class TaxonomyExchange:
             stale = [
                 row[0]
                 for row in db.execute(
-                    "SELECT id FROM taxonomy_exchange WHERE context=? AND json_extract(payload, '$.stage') != 'classifier' "
+                    "SELECT id FROM taxonomy_exchange WHERE context=? AND json_extract(payload, '$.stage') = ? "
+                    "AND json_extract(payload, '$.stage') != 'classifier' "
                     "ORDER BY rowid DESC LIMIT -1 OFFSET ?",
-                    (context_key(context), MAX_RETAINED_JOBS),
+                    (context_key(context), job["stage"], MAX_RETAINED_JOBS),
                 ).fetchall()
             ]
             if stale:
@@ -858,6 +860,8 @@ class TaxonomyExchange:
                 comments = comments.drop_duplicates()
             if stage == "semantic":
                 comments = comments[comments.str.strip().ne("")]
+                if comments.empty:
+                    raise ValueError("No hay comentarios con texto para definir criterios.")
             for index, comment in enumerate(comments):
                 row = {"id": str(index + 1), "Comment": str(comment)}
                 cost = len(encode(row)) + 1
@@ -908,7 +912,12 @@ class TaxonomyExchange:
                 self.taxonomy.catalog(context, mode)
             )
             result = self._write(job)
-            self._save(context, job)
+            try:
+                self._save(context, job)
+            except Exception:
+                with suppress(OSError):
+                    Path(result["saved_path"]).unlink(missing_ok=True)
+                raise
             return result
         if not pending:
             self._save(context, job)
@@ -974,13 +983,17 @@ class TaxonomyExchange:
                 raise ValueError(
                     "Los criterios deben conservar exactamente todas las categorías exportadas."
                 )
-            comments = list(
+            semantic_comments = list(
                 dict.fromkeys(row["Comment"] for rows in job["batches"].values() for row in rows)
             )
-            if any(text.strip() for text in comments) and not semantic_response.review.quotes:
+            if any(text.strip() for text in semantic_comments) and not semantic_response.review.quotes:
                 raise ValueError("La revisión requiere evidencia del corpus.")
             try:
-                quotes = _ground_designer_quotes(semantic_response.review.quotes, comments)
+                grounded = {
+                    quote: _ground_designer_quote(quote, semantic_comments)
+                    for quote in dict.fromkeys(semantic_response.review.quotes)
+                }
+                quotes = [grounded[quote] for quote in semantic_response.review.quotes]
             except ValueError:
                 raise ValueError(
                     "La revisión contiene evidencia no verificable del corpus."
@@ -997,11 +1010,11 @@ class TaxonomyExchange:
             }
             current = taxonomy_fingerprint(self.taxonomy.catalog(context, mode))
             previous = job.get("previous_semantic_fingerprint", taxonomy_fingerprint(base))
-            proposed = taxonomy_fingerprint(enriched)
-            if current != previous and current != proposed:
+            proposed_fingerprint = taxonomy_fingerprint(enriched)
+            if current != previous and current != proposed_fingerprint:
                 raise ValueError("Los criterios semánticos han cambiado; exporta de nuevo.")
             state = self.taxonomy.state(context)
-            if current == proposed and state.get("semantic_catalogs", {}).get(mode, {}).get(
+            if current == proposed_fingerprint and state.get("semantic_catalogs", {}).get(mode, {}).get(
                 taxonomy_fingerprint(base)
             ):
                 return {
