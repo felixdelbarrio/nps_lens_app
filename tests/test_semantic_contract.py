@@ -83,7 +83,10 @@ def test_identical_incidents_cannot_drift_between_batches(helix):
             inputs,
             zipped({"manifest.json": response["manifest.json"], "results/000002.json": changed}),
         )
-    assert handler.status(context, inputs)["received"] == 200
+    assert (
+        handler.status(context, inputs)["received"]
+        == request["manifest.json"]["batches"][0]["count"]
+    )
 
 
 def test_designer_review_accepts_corpus_level_evidence_beyond_decision_limit(exchange):

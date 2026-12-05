@@ -84,8 +84,10 @@ it("places the global framework before both tabs and disables classification wit
   await userEvent.setup().click(screen.getByRole("tab", { name: "Análisis con LLM" }));
   expect(await screen.findByRole("button", { name: "Descargar todos los ZIP de comentarios pendientes" })).toBeDisabled();
   expect(screen.getByLabelText("Importar ZIP de comentarios clasificados")).toBeDisabled();
-  expect(screen.getByRole("button", { name: "Descargar todos los ZIP de incidencias pendientes" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Descargar ZIP de incidencias pendientes" })).toBeDisabled();
   expect(screen.getByLabelText("Importar ZIP de incidencias clasificadas")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Descargar ZIP de vínculos pendientes" })).toBeDisabled();
+  expect(screen.getByLabelText("Importar ZIP de vínculos", { exact: true })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Exportar comentarios para crear taxonomía" })).toBeEnabled();
 });
 
@@ -105,7 +107,8 @@ it("previews and accepts a discovered proposal without changing the framework", 
   vi.stubGlobal("fetch", fetcher);
   render(<SWRConfig value={{ provider: () => new Map() }}><TaxonomyStudio context={context} onChange={async () => {}} /></SWRConfig>);
   await userEvent.setup().click(await screen.findByRole("tab", { name: "Análisis con LLM" }));
-  expect(await screen.findByText("source-f")).toBeInTheDocument();
+  const activeLens = screen.getByRole("heading", { name: "Lente activa" }).closest("article")!;
+  expect(within(activeLens).getByText("source-f")).toBeInTheDocument();
   const proposal = screen.getByRole("region", {name:"Propuesta DISCOVERED"});
   const details = proposal.querySelector("details")!;
   const project = proposal.closest("article")!;
@@ -169,7 +172,7 @@ it("exports pending comments across the company by default and keeps the analyti
   expect(download()).toBeDisabled();
   await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.includes("/discovery/progress?") && params(url).get("pop_year") === "Todos" && params(url).get("pop_month") === "Todos")).toBe(true));
   expect(fetcher.mock.calls.some(([url])=>url.includes("/discovery/progress?") && !params(url).has("pop_month"))).toBe(true);
-  await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.includes("/helix?") && params(url).get("pop_month") === "09")).toBe(true));
+  await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.includes("/helix?") && params(url).get("categories_only") === "true")).toBe(true));
   await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.includes("/comments/engine?") && params(url).get("pop_month") === "09")).toBe(true));
 
   // An additional ingestion occurs while the classifier is unmounted. The same SWR
@@ -199,7 +202,7 @@ it("exports pending comments across the company by default and keeps the analyti
   await waitFor(()=>expect(download()).toBeEnabled());
   expect(await currentClassifier.findByText("1 pendientes")).toBeInTheDocument();
   rerender(<SWRConfig value={{provider}}><TaxonomyStudio context={context} classificationContext={{...scope,pop_month:"10"}} onChange={async()=>{}} /></SWRConfig>);
-  await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.includes("/helix?") && params(url).get("pop_month") === "10")).toBe(true));
+  await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.includes("/helix?") && params(url).get("categories_only") === "true" && params(url).get("pop_month") === "10")).toBe(true));
 });
 
 it("places semantic criteria after manual taxonomy and refreshes the selected catalog", async () => {
@@ -226,4 +229,34 @@ it("places semantic criteria after manual taxonomy and refreshes the selected ca
   await user.upload(screen.getByLabelText("Importar ZIP de criterios semánticos"),new File(["zip"],"response.zip",{type:"application/zip"}));
   expect(await screen.findByText("enriched")).toBeInTheDocument();
   expect(screen.getByText("0 pendientes")).toBeInTheDocument();
+});
+
+
+it("downloads only eligible monthly exchanges from coverage", async () => {
+  const counts = (total:number, received:number) => ({total,received,pending:total-received});
+  const fetcher = vi.fn(async (url:string, init?:RequestInit) => {
+    const query = new URL(url,"http://localhost").searchParams;
+    if (init?.method === "POST") return Response.json({saved_paths:["/Downloads/pending.zip"],saved_directory:"/Downloads",batches:1});
+    if (url.includes("/instructions")) return Response.json({versions:{designer:"test",classifier:"test",helix:"test",semantic:"test",normalizer:"test"},designer:"Reglas",classifier:"Reglas",helix:"Reglas",semantic:"Reglas",normalizer:"Reglas"});
+    if (url.includes("/coverage?")) return Response.json({mode:"SOURCE",taxonomy_fingerprint:"source-fingerprint",months:[{month:"2026-08",comments:counts(2,2),incidents:counts(3,1)},{month:"2026-07",comments:counts(2,1),incidents:counts(3,3)}],undated:{comments:counts(0,0),incidents:counts(0,0)},unidentified_incidents:0});
+    if (url.includes("/helix?")) return Response.json(query.get("pop_month")==="08" ? {total:5,received:3,pending:2,comment_pending:0,link_received:0,link_pending:3,reason:"Clasifica incidencias"} : {total:5,received:5,pending:0,comment_pending:0,link_received:2,link_pending:3});
+    if (url.includes("/discovery?")) return Response.json({designer_url:"",classifier_url:"",helix_classifier_url:""});
+    return Response.json(status());
+  });
+  vi.stubGlobal("fetch",fetcher);
+  const user=userEvent.setup();
+  render(<SWRConfig value={{provider:()=>new Map()}}><TaxonomyStudio context={context} onChange={async()=>{}} /></SWRConfig>);
+  await user.click(await screen.findByRole("tab",{name:"Cobertura LLM"}));
+  const august=within((await screen.findByText("agosto de 2026")).closest("tr")!);
+  const july=within((await screen.findByText("julio de 2026")).closest("tr")!);
+  expect(august.getByRole("button",{name:"Descargar comentarios pendientes"})).toBeDisabled();
+  expect(august.getByRole("button",{name:"Descargar vínculos pendientes"})).toBeDisabled();
+  await waitFor(()=>expect(august.getByRole("button",{name:"Descargar incidencias pendientes"})).toBeEnabled());
+  expect(july.getByRole("button",{name:"Descargar incidencias pendientes"})).toBeDisabled();
+  await user.click(august.getByRole("button",{name:"Descargar incidencias pendientes"}));
+  await waitFor(()=>expect(fetcher.mock.calls.some(([url,init])=>init?.method==="POST" && url.includes("/helix/export?") && url.includes("classification_month=2026-08") && url.includes("categories_only=true"))).toBe(true));
+  await waitFor(()=>expect(july.getByRole("button",{name:"Descargar vínculos pendientes"})).toBeEnabled());
+  await user.click(july.getByRole("button",{name:"Descargar vínculos pendientes"}));
+  await waitFor(()=>expect(fetcher.mock.calls.some(([url,init])=>init?.method==="POST" && url.includes("links_only=true") && url.includes("pop_month=07"))).toBe(true));
+  expect(screen.getByRole("tab",{name:"Cobertura LLM"})).toHaveAttribute("aria-selected","true");
 });

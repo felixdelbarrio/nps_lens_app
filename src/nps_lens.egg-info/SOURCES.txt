@@ -173,6 +173,9 @@ tests/test_publication_llm_regressions.py
 tests/test_publication_scope.py
 tests/test_semantic_contract.py
 tests/test_semantic_credibility.py
+tests/test_semantic_exchange_additional.py
+tests/test_semantic_exchange_regressions.py
+tests/test_semantic_retention_contract.py
 tests/test_snapshot_telemetry.py
 tests/test_store_parquet_resilience.py
 tests/test_survey_scope_refactor.py

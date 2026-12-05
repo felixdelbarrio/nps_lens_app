@@ -1013,7 +1013,7 @@ describe("App", () => {
     });
   });
 
-  it("keeps the linking toggle inside country-specific Evidence and persists the selected method", async () => {
+  it.each([false, true])("keeps Evidence free of preparation controls and respects linking readiness=%s", async (ready) => {
     const fetchMock = globalThis.fetch as ReturnType<typeof vi.fn>;
     const fetcher = fetchMock.getMockImplementation() as (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
     let engine = "rules";
@@ -1021,7 +1021,7 @@ describe("App", () => {
       const url = String(input);
       if (url.includes("/api/taxonomy/helix/engine")) {
         if (init?.method === "PUT") engine = new URL(url, "http://localhost").searchParams.get("engine")!;
-        return Response.json({active:"SOURCE",selected_engine:engine,ready:true,linking_ready:true,total:2,received:2,reason:""});
+        return Response.json({active:"SOURCE",selected_engine:engine,ready,linking_ready:ready,total:2,received:ready ? 2 : 1,reason:ready ? "" : "Clasificación pendiente"});
       }
       return fetcher(input, init);
     });
@@ -1031,9 +1031,16 @@ describe("App", () => {
     expect(screen.queryByRole("switch", {name:"Vinculación con LLM"})).not.toBeInTheDocument();
     await clickReady(user, "button", "Evidencia Helix ↔ VoC");
     const toggle = await screen.findByRole("switch", {name:"Vinculación con LLM"});
-    await waitFor(() => expect(toggle).toBeEnabled());
+    await screen.findByText(/Marco:/);
+    if (ready) await waitFor(() => expect(toggle).toBeEnabled());
+    else expect(toggle).toBeDisabled();
+    expect(screen.queryByRole("button", {name:"Preparar vínculos de este ámbito"})).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", {name:"Cerrar preparación"})).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", {name:"Clasifica incidencias"})).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Importar ZIP de incidencias clasificadas")).not.toBeInTheDocument();
     expect(toggle.closest(".classification-engine")).toBeInTheDocument();
     expect(toggle.closest('[data-testid="analysis-filters"]')).toBeNull();
+    if (!ready) return;
     await user.click(toggle);
     await waitFor(() => expect(toggle).toBeChecked());
     expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/helix\/engine\?.*engine=llm/), expect.objectContaining({method:"PUT"}));

@@ -10,6 +10,7 @@ import tempfile
 import uuid
 import zipfile
 import zlib
+from contextlib import suppress
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -31,8 +32,9 @@ from nps_lens.services.analysis_horizon import (
 )
 from nps_lens.services.classification_protocol import (
     CLASSIFICATION_BATCH_BYTES,
-    CLASSIFICATION_BATCH_ROWS,
+    CLASSIFICATION_TARGET_BYTES,
     CLASSIFIER_SCHEMA,
+    COMMENT_CLASSIFICATION_BATCH_ROWS,
     HELIX_SCHEMA,
     CompactCommentResponse,
     canonical_comment_key,
@@ -68,23 +70,35 @@ MAX_RETAINED_JOBS = 3
 def bounded_batches(
     items: Iterable[dict[str, Any]],
     field: str,
+    *,
+    max_rows: int,
+    target_bytes: int = CLASSIFICATION_TARGET_BYTES,
+    max_candidates: int | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     batches: dict[str, list[dict[str, Any]]] = {}
     rows: list[dict[str, Any]] = []
     overhead = len(encode({field: []}))
     size = overhead
+    candidates = 0
     for row in items:
+        pairs = len(row.get("candidates", [])) if max_candidates is not None else 0
+        if max_candidates is not None and pairs > max_candidates:
+            raise ValueError("Una incidencia supera el presupuesto de candidatos.")
         cost = len(encode(row))
         if overhead + cost > CLASSIFICATION_BATCH_BYTES:
             raise ValueError(
                 f"Un elemento supera {CLASSIFICATION_BATCH_BYTES:,} bytes; no se truncará."
             )
         if rows and (
-            len(rows) >= CLASSIFICATION_BATCH_ROWS or size + 1 + cost > CLASSIFICATION_BATCH_BYTES
+            len(rows) >= max_rows
+            or size + 1 + cost > target_bytes
+            or (max_candidates is not None and candidates + pairs > max_candidates)
         ):
             batches[f"{len(batches) + 1:06d}"] = rows
             rows, size = [], overhead
+            candidates = 0
         size += cost + bool(rows)
+        candidates += pairs
         rows.append(row)
     if rows:
         batches[f"{len(batches) + 1:06d}"] = rows
@@ -128,7 +142,11 @@ _DESIGNER_QUOTE_MIN_SIMILARITY = 0.92
 _DESIGNER_QUOTE_MIN_MARGIN = 0.05
 
 
-def _ground_designer_quote(quote: str, comments: list[str]) -> str:
+def _ground_designer_quote(
+    quote: str,
+    comments: list[str],
+    normalized_comments: list[str] | None = None,
+) -> str:
     """Resolve a designer review quote to one source comment without accepting free paraphrase."""
     normalized_quote = canonical_comment_key(quote)
     if not normalized_quote:
@@ -137,8 +155,9 @@ def _ground_designer_quote(quote: str, comments: list[str]) -> str:
     for text in comments:
         if quote in text:
             return quote
-    for text in comments:
-        normalized_text = canonical_comment_key(text)
+    if normalized_comments is None:
+        normalized_comments = [canonical_comment_key(text) for text in comments]
+    for text, normalized_text in zip(comments, normalized_comments, strict=True):
         if normalized_quote == normalized_text or (
             len(normalized_quote.split()) >= 5 and normalized_quote in normalized_text
         ):
@@ -152,8 +171,7 @@ def _ground_designer_quote(quote: str, comments: list[str]) -> str:
 
     matches: list[tuple[float, str]] = []
     quote_words = set(re.findall(r"\w+", normalized_quote, flags=re.UNICODE))
-    for text in comments:
-        normalized_text = canonical_comment_key(text)
+    for text, normalized_text in zip(comments, normalized_comments, strict=True):
         text_words = set(re.findall(r"\w+", normalized_text, flags=re.UNICODE))
         if quote_words and len(quote_words & text_words) / len(quote_words) < 0.7:
             continue
@@ -432,6 +450,9 @@ class TaxonomyExchange:
         )
 
     def _save(self, context: UploadContext, job: dict[str, Any]) -> None:
+        stage = job.get("stage") or job.get("manifest", {}).get("stage")
+        if stage not in ("designer", "classifier", "semantic", "normalizer"):
+            raise ValueError("Etapa de intercambio desconocida.")
         with self.repository._connect() as db:
             db.execute(
                 "INSERT OR REPLACE INTO taxonomy_exchange VALUES (?, ?, ?)",
@@ -440,9 +461,12 @@ class TaxonomyExchange:
             stale = [
                 row[0]
                 for row in db.execute(
-                    "SELECT id FROM taxonomy_exchange WHERE context=? AND json_extract(payload, '$.stage') != 'classifier' "
+                    "SELECT id FROM taxonomy_exchange WHERE context=? "
+                    "AND COALESCE(json_extract(payload, '$.stage'), "
+                    "json_extract(payload, '$.manifest.stage')) = ? "
+                    "AND ? != 'classifier' "
                     "ORDER BY rowid DESC LIMIT -1 OFFSET ?",
-                    (context_key(context), MAX_RETAINED_JOBS),
+                    (context_key(context), stage, stage, MAX_RETAINED_JOBS),
                 ).fetchall()
             ]
             if stale:
@@ -733,7 +757,14 @@ class TaxonomyExchange:
         out.attrs["taxonomy_mode"] = mode
         return out
 
-    def export(self, context: UploadContext, stage: str, **scope: Any) -> dict[str, Any]:
+    def export(
+        self,
+        context: UploadContext,
+        stage: str,
+        *,
+        linking_comment_keys: set[str] | None = None,
+        **scope: Any,
+    ) -> dict[str, Any]:
         if stage not in ("designer", "classifier", "semantic"):
             raise ValueError("Proyecto desconocido.")
         pending = stage == "classifier"
@@ -742,6 +773,9 @@ class TaxonomyExchange:
         horizon = None
         if pending:
             frame, horizon = self._classification_scope(full_frame, **scope)
+            if linking_comment_keys is not None:
+                frame = frame.loc[frame["_business_key"].isin(linking_comment_keys)]
+                scope["linking_only"] = True
         horizon_keys = frame["_business_key"].tolist() if pending else []
         state = self.taxonomy.state(context)
         mode = state["active"] if pending else "DISCOVERED"
@@ -816,14 +850,28 @@ class TaxonomyExchange:
                     "saved_directory": None,
                     "batches": 0,
                 }
-            batches = bounded_batches(rows, "comments")
+            batches = bounded_batches(
+                rows,
+                "comments",
+                max_rows=COMMENT_CLASSIFICATION_BATCH_ROWS,
+                target_bytes=CLASSIFICATION_TARGET_BYTES,
+            )
         else:
             if frame.empty:
                 raise ValueError("No hay comentarios que exportar.")
             batches = {}
             rows = []
             size = total = 0
-            for index, comment in enumerate(frame["Comment"].astype("string").fillna("")):
+            comments = frame["Comment"].astype("string").fillna("")
+            if stage in ("designer", "semantic"):
+                # Both projects need distinct evidence, not repeated survey rows.
+                # Preserve exact text, including case, whitespace and negations.
+                comments = comments.drop_duplicates()
+            if stage == "semantic":
+                comments = comments[comments.str.strip().ne("")]
+                if comments.empty:
+                    raise ValueError("No hay comentarios con texto para definir criterios.")
+            for index, comment in enumerate(comments):
                 row = {"id": str(index + 1), "Comment": str(comment)}
                 cost = len(encode(row)) + 1
                 if cost > BATCH_BYTES:
@@ -834,6 +882,8 @@ class TaxonomyExchange:
                 rows.append(row)
                 size += cost
                 total += cost
+                if stage == "semantic" and total > MAX_EXPANDED_BYTES // 2:
+                    raise ValueError("Corpus demasiado grande para un intercambio ZIP (64 MiB).")
             if rows:
                 batches[f"{len(batches) + 1:06d}"] = rows
         if not pending and (total > MAX_EXPANDED_BYTES // 2 or len(batches) > MAX_MEMBERS - 4):
@@ -868,6 +918,18 @@ class TaxonomyExchange:
                 COMMENT_CLASSIFIER_INSTRUCTIONS_VERSION if pending else INSTRUCTIONS_VERSIONS[stage]
             ),
         }
+        if stage == "semantic":
+            job["previous_semantic_fingerprint"] = taxonomy_fingerprint(
+                self.taxonomy.catalog(context, mode)
+            )
+            result = self._write(job)
+            try:
+                self._save(context, job)
+            except Exception:
+                with suppress(OSError):
+                    Path(result["saved_path"]).unlink(missing_ok=True)
+                raise
+            return result
         if not pending:
             self._save(context, job)
             return self._write(job)
@@ -909,16 +971,42 @@ class TaxonomyExchange:
             "batches": len(job["batches"]),
         }
 
+    def _save_semantic_state(
+        self, context: UploadContext, state: dict[str, Any], expected_payload: str | None
+    ) -> None:
+        key = context_key(context)
+        payload = json.dumps(state, ensure_ascii=False, allow_nan=False)
+        with self.repository._connect() as db:
+            if expected_payload is None:
+                cursor = db.execute(
+                    "INSERT INTO taxonomy_state VALUES (?, ?) ON CONFLICT(context) DO NOTHING",
+                    (key, payload),
+                )
+            else:
+                cursor = db.execute(
+                    "UPDATE taxonomy_state SET payload=? WHERE context=? AND payload=?",
+                    (payload, key, expected_payload),
+                )
+            if cursor.rowcount != 1:
+                raise ValueError("Los criterios semánticos o la taxonomía han cambiado; reintenta.")
+
     def import_response(self, context: UploadContext, content: bytes, stage: str) -> dict[str, Any]:
         manifest, files = read_response(content, stage)
         frame = self._frame(context)
         if stage == "semantic":
             job = self._load(context, manifest["job_id"])
+            if job["stage"] != "semantic":
+                raise ValueError("El intercambio no corresponde a criterios semanticos.")
             mode = job["mode"]
             if manifest != self._manifest(job, stage) or job["corpus"] != self._corpus(
                 context, frame, job.get("legacy_corpus_context")
             ):
                 raise ValueError("El manifiesto o el corpus ha cambiado; exporta de nuevo.")
+            with self.repository._connect() as db:
+                state_row = db.execute(
+                    "SELECT payload FROM taxonomy_state WHERE context=?", (context_key(context),)
+                ).fetchone()
+            expected_payload = state_row[0] if state_row is not None else None
             base = self.taxonomy.catalog(context, mode, semantic=False)
             if taxonomy_fingerprint(base) != taxonomy_fingerprint(job["taxonomy"]):
                 raise ValueError("La taxonomía ha cambiado; exporta de nuevo.")
@@ -930,10 +1018,25 @@ class TaxonomyExchange:
                 raise ValueError(
                     "Los criterios deben conservar exactamente todas las categorías exportadas."
                 )
-            comments = frame["Comment"].fillna("").astype(str).tolist()
-            if any(text.strip() for text in comments) and not semantic_response.review.quotes:
+            semantic_comments = list(
+                dict.fromkeys(row["Comment"] for rows in job["batches"].values() for row in rows)
+            )
+            if (
+                any(text.strip() for text in semantic_comments)
+                and not semantic_response.review.quotes
+            ):
                 raise ValueError("La revisión requiere evidencia del corpus.")
-            quotes = _ground_designer_quotes(semantic_response.review.quotes, comments)
+            try:
+                normalized_comments = [canonical_comment_key(text) for text in semantic_comments]
+                grounded = {
+                    quote: _ground_designer_quote(quote, semantic_comments, normalized_comments)
+                    for quote in dict.fromkeys(semantic_response.review.quotes)
+                }
+                quotes = [grounded[quote] for quote in semantic_response.review.quotes]
+            except ValueError:
+                raise ValueError(
+                    "La revisión contiene evidencia no verificable del corpus."
+                ) from None
             branches: dict[str, list[dict[str, str]]] = {}
             for key, category in categories.items():
                 branches.setdefault(category["lever"], []).append(
@@ -944,14 +1047,27 @@ class TaxonomyExchange:
                     {"lever": lever, "sublevers": subs} for lever, subs in branches.items()
                 ]
             }
+            current = taxonomy_fingerprint(self.taxonomy.catalog(context, mode))
+            previous = job.get("previous_semantic_fingerprint", taxonomy_fingerprint(base))
+            proposed_fingerprint = taxonomy_fingerprint(enriched)
+            if current != previous and current != proposed_fingerprint:
+                raise ValueError("Los criterios semánticos han cambiado; exporta de nuevo.")
             state = self.taxonomy.state(context)
+            if current == proposed_fingerprint and state.get("semantic_catalogs", {}).get(
+                mode, {}
+            ).get(taxonomy_fingerprint(base)):
+                return {
+                    "stage": stage,
+                    "imported": True,
+                    **self.taxonomy.semantic_status(context, mode),
+                }
             state.setdefault("semantic_catalogs", {}).setdefault(mode, {})[
                 taxonomy_fingerprint(base)
             ] = {
                 "taxonomy": enriched,
                 "review": {**semantic_response.review.model_dump(), "quotes": quotes},
             }
-            self.taxonomy.save_state(context, state)
+            self._save_semantic_state(context, state, expected_payload)
             self._clear_caches()
             return {
                 "stage": stage,

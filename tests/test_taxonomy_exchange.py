@@ -78,7 +78,9 @@ def exchange_fixture(tmp_path, monkeypatch):
     )
     # Small batches keep these pre-existing partial/restart scenarios lightweight.
     # Production limits are exercised without this override in iteration31 tests.
-    monkeypatch.setattr("nps_lens.services.taxonomy_exchange.CLASSIFICATION_BATCH_ROWS", 200)
+    monkeypatch.setattr(
+        "nps_lens.services.taxonomy_exchange.COMMENT_CLASSIFICATION_BATCH_ROWS", 200
+    )
     app = create_app(settings)
     service = app.state.dashboard_service.taxonomy
     frame = pd.DataFrame(
@@ -718,3 +720,21 @@ def test_api_helix_export_uses_numbered_zips_without_recalculating_analytics(exc
         len(exported(path)["manifest.json"]["batches"]) == 1
         for path in result.json()["saved_paths"]
     )
+
+
+def test_designer_exact_duplicates_preserve_distinct_evidence(exchange):
+    handler, context, frame, _ = exchange
+    frame.loc[0:4, "Comment"] = ["Lento", "Lento", "lento", "No es lento", "Lento "]
+    request = exported(handler.export(context, "designer")["saved_path"])
+    rows = [
+        row
+        for name, payload in request.items()
+        if name.startswith("comments/")
+        for row in payload["comments"]
+    ]
+    assert [row["Comment"] for row in rows] == list(dict.fromkeys(frame["Comment"]))
+    assert len(rows) == len(frame) - 1
+    assert request["manifest.json"]["corpus_sha256"] == handler._corpus(
+        context, handler._frame(context)
+    )
+    handler.import_response(context, designer_zip(handler, context), "designer")
