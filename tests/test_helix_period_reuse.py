@@ -248,3 +248,25 @@ def test_legacy_recovery_does_not_restore_incident_with_changed_date(period_exch
     status = handler.status(context, updated)
     assert (status["received"], status["link_received"], status["link_pending"]) == (2, 1, 1)
     assert set(handler.current(context, updated)[MODE]) == {"INC-2"}
+
+
+def test_link_export_requires_existing_categories(period_exchange):
+    handler, context, _, incidents, _ = period_exchange
+    inputs = handler.inputs(context, incidents, MODE, **AUGUST)
+    with pytest.raises(ValueError, match="Completa la clasificación"):
+        handler.export(context, inputs, links_only=True)
+    inventory = handler.classification_inputs(context, incidents, MODE)
+    inventory["all_incident_frame"] = incidents
+    evaluate(handler, context, inventory)
+    assert handler.status(context, inventory)["received"] == 3
+    assert handler.status(context, inputs)["link_received"] == 0
+    result = handler.export(context, inputs, links_only=True)
+    assert result["pending"] == 2
+    for path in result["saved_paths"]:
+        with zipfile.ZipFile(path) as request:
+            for name in request.namelist():
+                if name.startswith("incidents/"):
+                    assert all(
+                        "classification" in row
+                        for row in json.loads(request.read(name))["incidents"]
+                    )

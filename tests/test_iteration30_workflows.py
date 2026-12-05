@@ -117,7 +117,8 @@ def test_helix_toggle_uses_visible_window_and_llm_links_obey_dates(helix, monkey
     inputs = handler.inputs(ctx, incidents, "SOURCE")
     files = exported(handler.export(ctx, inputs)["saved_paths"])
     response = helix_response(files, inputs["comments"][0]["id"])
-    partial = {name: value for name, value in response.items() if name != "results/000002.json"}
+    last_result = f"results/{files['manifest.json']['batches'][-1]['id']}.json"
+    partial = {name: value for name, value in response.items() if name != last_result}
     handler.import_response(ctx, inputs, zipped(partial))
     params = {
         "service_origin": "Bank",

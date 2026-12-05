@@ -18,7 +18,7 @@ export function HelixClassifier({ context, mode, url, disabled, onChange }: { co
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [exported, setExported] = useState<ClassificationExport | null>(null);
-  const { data, error, mutate } = useSWR([taxonomyUrl("/helix", context), mode], () => taxonomyRequest<Status>("/helix", context), { shouldRetryOnError: false });
+  const { data, error, mutate, isValidating } = useSWR([taxonomyUrl("/helix", context), mode], () => taxonomyRequest<Status>("/helix", context), { shouldRetryOnError: false });
   async function run(action: () => Promise<void>) {
     setBusy(true); setMessage("");
     try { await action(); }
@@ -42,7 +42,13 @@ export function HelixClassifier({ context, mode, url, disabled, onChange }: { co
       setMessage(`${confirmation} La importación se ha guardado, pero no se pudo actualizar el ámbito actual; vuelve a consultar el estado.`);
     }
   }
-  const locked = disabled || busy;
+  async function importComments(file: File) {
+    const body = new FormData(); body.append("file", file);
+    await taxonomyRequest("/discovery/classifier/import", context, {method:"POST", body});
+    setMessage("Comentarios importados. Actualizando el ámbito de vinculación.");
+    await mutate(); await onChange();
+  }
+  const locked = disabled || busy || isValidating || Boolean(error);
   const pending = data ? pendingAfterImport(data) : 0;
   const categoriesOnly = Boolean(data?.comment_pending);
   const reevaluate = !categoriesOnly && Boolean(data?.received) && pending === 0;
@@ -59,11 +65,12 @@ export function HelixClassifier({ context, mode, url, disabled, onChange }: { co
     {data && typeof data.link_received === "number" ? <p><strong>{formatVolume(data.link_received)} de {formatVolume(data.total)}</strong> incidencias con evaluación LLM vigente en el periodo seleccionado.</p> : null}
     {typeof data?.comment_total === "number" ? <p className="field-hint">Comentarios con pareja temporal posible: {formatVolume(data.comment_total - (data.comment_pending || 0))} de {formatVolume(data.comment_total)} clasificados. {data.reason}</p> : null}
     {Boolean(data?.excluded_without_temporal_pair) ? <p className="field-hint">{formatVolume(data?.excluded_without_temporal_pair || 0)} incidencias sin pareja temporal posible quedan fuera de la evaluación, no de los datos operativos.</p> : null}
+    {categoriesOnly ? <><TaxonomyProjectInstructions role="classifier" context={context} /><div className="inline-actions"><button className="button secondary" disabled={locked} onClick={() => void run(async () => {setExported(null); setExported(await exportClassification({...context, linking_only:"true", taxonomy_fingerprint:data!.taxonomy_fingerprint}, "/discovery/classifier/export")); await mutate(); await onChange();})}>Descargar comentarios pendientes de este ámbito</button><label>Importar ZIP de comentarios del ámbito<input type="file" accept=".zip,application/zip" disabled={locked} onChange={e => {const file = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (file) void run(() => importComments(file));}} /></label></div></> : null}
     {categoriesOnly ? <p role="status">Puedes clasificar las incidencias pendientes ahora. La evaluación de vínculos se exportará cuando estén clasificados los comentarios relevantes; no se pierde ninguna categoría.</p> : null}
-    {data ? <p>{data.link_pending} incidencias pendientes de evaluar vínculos. Las categorías existentes se conservan exactamente. El método de vinculación se elige en los filtros de Insights · Evidencia Helix ↔ VoC.</p> : null}
+    {data ? <p>{formatVolume(data.pending + data.link_pending)} incidencias sin evaluación vigente (incluye {formatVolume(data.pending)} sin categoría). Las categorías existentes se conservan exactamente. El método de vinculación se elige en los filtros de Insights · Evidencia Helix ↔ VoC.</p> : null}
     {data?.pending_by_month?.length ? <details><summary>Pendientes por mes de la incidencia Helix</summary><RecordTable label="Pendientes por mes de la incidencia Helix" rows={data.pending_by_month.map(row => ({ Mes: row.month, "Clasificación pendiente": row.classification, "Evaluación LLM pendiente": row.linking }))} emptyMessage="Sin incidencias pendientes." /></details> : null}
     {error ? <p role="status">{error.message}</p> : null}
-    <div className="inline-actions"><button className="button primary" disabled={locked || !canExport} onClick={() => void run(async () => { setExported(null); setExported(await exportClassification({...context, reevaluate: String(reevaluate)}, "/helix/export")); })}>{categoriesOnly ? "Descargar ZIP de categorías pendientes (sin vínculos)" : reevaluate ? "Reevaluar vínculos conservando categorías" : "Descargar todos los ZIP de incidencias pendientes"}</button>
+    <div className="inline-actions">{!categoriesOnly && Boolean(data?.pending) ? <button className="button secondary" disabled={locked} onClick={() => void run(async () => {setExported(null); setExported(await exportClassification({...context, categories_only: "true"}, "/helix/export"));})}>Descargar solo categorías de incidencias pendientes</button> : null}<button className="button primary" disabled={locked || !canExport} onClick={() => void run(async () => { setExported(null); setExported(await exportClassification({...context, reevaluate: String(reevaluate)}, "/helix/export")); })}>{categoriesOnly ? "Descargar ZIP de categorías pendientes (sin vínculos)" : reevaluate ? "Reevaluar vínculos conservando categorías" : "Descargar todos los ZIP de incidencias pendientes"}</button>
     <label>Importar ZIP de incidencias clasificadas<input type="file" accept=".zip,application/zip" disabled={locked} onChange={e => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (file) void run(() => importZip(file)); }} /></label></div>
     <ExchangeFiles result={exported} />
     {message ? <p role="status">{message}</p> : null}

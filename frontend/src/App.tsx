@@ -3,7 +3,7 @@ import { icons } from "./design/icons.js";
 import biaLogo from "./assets/brand/bia.svg";
 import { ClassificationEngineControl } from "./components/ClassificationEngineControl";
 import { startTransition, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 
 import {
   DEFAULT_MIN_N_NPS_GAPS,
@@ -422,8 +422,11 @@ export function App() {
     ]
   );
 
+  // Taxonomy Studio has its own progress queries; do not rebuild hidden Insights
+  // after each numbered classification ZIP.
+  const { mutate: mutateCache } = useSWRConfig();
   const dashboardKey =
-    serviceOrigin ? ["dashboard", ...Object.values(dashboardQuery)] : null;
+    serviceOrigin && mainArea !== "taxonomy" ? ["dashboard", ...Object.values(dashboardQuery)] : null;
   const {
     data: dashboard,
     error: dashboardError,
@@ -809,6 +812,15 @@ export function App() {
   const taxonomyContext = { service_origin: serviceOrigin, service_origin_n1: serviceOriginN1, service_origin_n2: serviceOriginN2, survey_type:surveyType };
   const classificationContext = {...taxonomyContext,pop_year:mainArea === "taxonomy" ? "Todos" : popYear,pop_month:mainArea === "taxonomy" ? "Todos" : popMonth,score_channel:effectiveChannel,nps_group:npsGroup,max_days_apart:String(maxDaysApart)};
   async function refreshTaxonomy() {
+    if (mainArea === "taxonomy") {
+      // Invalidate cached analytical scopes without fetching a hidden dashboard.
+      // Returning to Insights mounts its query again with fresh data.
+      await Promise.all([
+        mutateConfig(),
+        mutateCache(key => Array.isArray(key) && ["dashboard", "linking", "dataset"].includes(key[0]), undefined, { revalidate: false }),
+      ]);
+      return;
+    }
     await Promise.all([mutateConfig(), mutateDashboard(), mutateDataset(), mutateLinking()]);
   }
 
@@ -1750,7 +1762,7 @@ export function App() {
 
           {config?.unassigned_nps_rows ? <section className="panel" role="status">{formatNumber(config.unassigned_nps_rows)} respuestas históricas sin tipo asignado. No participan en Canal ni Térmico; requieren una asignación explícita de su tipo.</section> : null}
           {inInsights && config && !viewPending && !insightFailed && dashboard ? renderInsightsArea() : null}
-          {canAdmin && mainArea === "taxonomy" && config ? <TaxonomyStudio key={JSON.stringify(taxonomyContext)} context={taxonomyContext} classificationContext={classificationContext} onChange={refreshTaxonomy} disabled={actionsDisabled} /> : null}
+          {canAdmin && mainArea === "taxonomy" && config ? <TaxonomyStudio key={JSON.stringify(taxonomyContext)} context={taxonomyContext} classificationContext={classificationContext} onChange={refreshTaxonomy} disabled={isMutating || isSavingHierarchy || isGeneratingReport || configLoading || !serviceOrigin} /> : null}
           {!mobile && canAdmin && mainArea === "ingest" && ingestTab === "new" && config ? <TaxonomyIngestNotice context={taxonomyContext} revision={latestNpsUpload?.upload_id || ""} onOpen={() => setMainArea("taxonomy")} /> : null}
           {!mobile && canAdmin && mainArea === "ingest" && config && !viewPending ? renderIngestArea() : null}
           {canAdmin && mainArea === "data" && config && !viewPending && !datasetError ? renderDataArea() : null}

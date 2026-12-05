@@ -46,6 +46,9 @@ from nps_lens.services.analysis_horizon import (
     monthly_coverage,
 )
 from nps_lens.services.classification_protocol import (
+    CLASSIFICATION_TARGET_BYTES,
+    HELIX_BATCH_CANDIDATES,
+    HELIX_CLASSIFICATION_BATCH_ROWS,
     HELIX_SCHEMA,
     CompactClassification,
     category_catalog,
@@ -276,7 +279,10 @@ class HelixExchange:
         classification_signature: str,
         days: int,
         comments: list[dict[str, Any]],
+        *,
+        legacy: bool = False,
     ) -> str:
+        # Historical v1 keys predate the bounded export protocol.
         return digest(
             [
                 category_scope,
@@ -285,6 +291,15 @@ class HelixExchange:
                 "contextual-retrieval/1",
                 days,
                 LINK_TOP_K_PER_INCIDENT,
+                *(
+                    []
+                    if legacy
+                    else [
+                        CLASSIFICATION_TARGET_BYTES,
+                        HELIX_BATCH_CANDIDATES,
+                        HELIX_CLASSIFICATION_BATCH_ROWS,
+                    ]
+                ),
                 HELIX_SCHEMA,
                 HELIX_INSTRUCTIONS_VERSION,
                 comments,
@@ -338,6 +353,9 @@ class HelixExchange:
                 category_scope,
                 days,
                 LINK_TOP_K_PER_INCIDENT,
+                CLASSIFICATION_TARGET_BYTES,
+                HELIX_BATCH_CANDIDATES,
+                HELIX_CLASSIFICATION_BATCH_ROWS,
                 HELIX_SCHEMA,
                 HELIX_INSTRUCTIONS_VERSION,
                 "contextual-retrieval/1",
@@ -397,8 +415,11 @@ class HelixExchange:
         category_scope = inputs["classification_scopes"][mode]
         days = inputs["analysis_horizon"]["max_days_apart"]
         comments = inputs["comments"]
-        direct_scope = self._link_scope(category_scope, signature, days, comments)
-        yield direct_scope
+        direct_scopes = {
+            self._link_scope(category_scope, signature, days, comments, legacy=legacy)
+            for legacy in (False, True)
+        }
+        yield from sorted(direct_scopes)
         # Only the parent pointer may differ. Reconstruct the original signature
         # in its original field order; compare its digest, never just the labels.
         # Select metadata only, not the potentially large historical JSON payloads.
@@ -418,15 +439,19 @@ class HelixExchange:
                 parent = self.taxonomy.artifact(old_parent) or {}
                 if parent.get("config", {}).get("manual_revision", "") != manual_revision:
                     continue
-            legacy_scope = self._link_scope(category_scope, old_signature, days, comments)
-            if (
-                legacy_scope not in {direct_scope, inputs["scopes"][mode]}
-                and db.execute(
-                    "SELECT 1 FROM helix_incident_links WHERE context=? AND scope=? LIMIT 1",
-                    (context_key(context), legacy_scope),
-                ).fetchone()
-            ):
-                yield legacy_scope
+            for legacy in (False, True):
+                legacy_scope = self._link_scope(
+                    category_scope, old_signature, days, comments, legacy=legacy
+                )
+                if (
+                    legacy_scope not in direct_scopes
+                    and legacy_scope != inputs["scopes"][mode]
+                    and db.execute(
+                        "SELECT 1 FROM helix_incident_links WHERE context=? AND scope=? LIMIT 1",
+                        (context_key(context), legacy_scope),
+                    ).fetchone()
+                ):
+                    yield legacy_scope
 
     def inputs(
         self,
@@ -846,7 +871,7 @@ class HelixExchange:
                     "Clasifica primero todas las incidencias Helix de la lente activa."
                     if len(rows) < total
                     else (
-                        "Evalúa los vínculos pendientes desde Clasifica incidencias."
+                        "Evalúa los vínculos pendientes desde Análisis con LLM."
                         if not ready
                         else ""
                     )
@@ -889,11 +914,24 @@ class HelixExchange:
         inputs: dict[str, Any],
         *,
         reevaluate: bool = False,
+        categories_only: bool = False,
+        links_only: bool = False,
     ) -> dict[str, Any]:
         for mode in inputs["modes"]:
             self.taxonomy.guard_export(context, mode)
         categories = self.classifications(context, inputs)
-        category_only = bool(inputs.get("category_only") or inputs.get("comment_pending"))
+        category_only = bool(
+            categories_only or inputs.get("category_only") or inputs.get("comment_pending")
+        )
+        if links_only and (
+            category_only
+            or any(len(categories[mode]) != len(inputs["incidents"]) for mode in inputs["modes"])
+        ):
+            raise ValueError(
+                "Completa la clasificación de comentarios e incidencias del ámbito antes de vincular."
+            )
+        if category_only and reevaluate:
+            raise ValueError("No se pueden reevaluar vínculos en una exportación de categorías.")
         known = self.current(context, inputs, categories=categories) if not category_only else {}
         pending = []
         for row in inputs["incidents"]:
@@ -990,7 +1028,13 @@ class HelixExchange:
                 ),
             ),
         }
-        batches = bounded_batches(pending, "incidents")
+        batches = bounded_batches(
+            pending,
+            "incidents",
+            max_rows=HELIX_CLASSIFICATION_BATCH_ROWS,
+            target_bytes=CLASSIFICATION_TARGET_BYTES,
+            max_candidates=HELIX_BATCH_CANDIDATES,
+        )
         manifest = {
             "scope": inputs["scope"],
             "analysis_horizon": inputs["analysis_horizon"],

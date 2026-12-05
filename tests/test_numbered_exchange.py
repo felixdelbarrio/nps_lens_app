@@ -16,7 +16,8 @@ from nps_lens.services.taxonomy_service import TaxonomyService
 @pytest.fixture(params=["classifier", "helix"])
 def numbered(request, exchange, monkeypatch):
     handler, ctx, _, _ = exchange
-    monkeypatch.setattr("nps_lens.services.taxonomy_exchange.CLASSIFICATION_BATCH_ROWS", 2)
+    monkeypatch.setattr("nps_lens.services.taxonomy_exchange.COMMENT_CLASSIFICATION_BATCH_ROWS", 2)
+    monkeypatch.setattr("nps_lens.services.helix_exchange.HELIX_CLASSIFICATION_BATCH_ROWS", 2)
     frame = pd.DataFrame(
         {
             "_business_key": [f"key-{i}" for i in range(9)],
