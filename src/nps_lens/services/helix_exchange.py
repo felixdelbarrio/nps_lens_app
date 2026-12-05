@@ -871,7 +871,7 @@ class HelixExchange:
                     "Clasifica primero todas las incidencias Helix de la lente activa."
                     if len(rows) < total
                     else (
-                        "Evalúa los vínculos pendientes desde Clasifica incidencias."
+                        "Evalúa los vínculos pendientes desde Análisis con LLM."
                         if not ready
                         else ""
                     )
@@ -915,6 +915,7 @@ class HelixExchange:
         *,
         reevaluate: bool = False,
         categories_only: bool = False,
+        links_only: bool = False,
     ) -> dict[str, Any]:
         for mode in inputs["modes"]:
             self.taxonomy.guard_export(context, mode)
@@ -922,6 +923,13 @@ class HelixExchange:
         category_only = bool(
             categories_only or inputs.get("category_only") or inputs.get("comment_pending")
         )
+        if links_only and (
+            category_only
+            or any(len(categories[mode]) != len(inputs["incidents"]) for mode in inputs["modes"])
+        ):
+            raise ValueError(
+                "Completa la clasificación de comentarios e incidencias del ámbito antes de vincular."
+            )
         if category_only and reevaluate:
             raise ValueError("No se pueden reevaluar vínculos en una exportación de categorías.")
         known = self.current(context, inputs, categories=categories) if not category_only else {}

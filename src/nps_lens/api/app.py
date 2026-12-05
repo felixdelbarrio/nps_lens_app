@@ -1182,7 +1182,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         context = taxonomy_context(request)
         helix = HelixExchange(dashboard_layer.taxonomy, handler.downloads)
         month = request.query_params.get("classification_month")
-        if month is not None:
+        if month is not None or request.query_params.get("categories_only") == "true":
             mode, _ = coverage_scope(request, handler.taxonomy, context)
             return (
                 helix,
@@ -1191,7 +1191,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                     context,
                     dashboard_layer._load_helix_df(context),
                     mode,
-                    classification_month(month),
+                    classification_month(month) if month is not None else None,
                 ),
             )
         return (
@@ -1207,6 +1207,10 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         require_admin(request)
         require_local_taxonomy(request)
         try:
+            if request.query_params.get("categories_only") == "true":
+                with dashboard_layer._analytics_lock:
+                    handler, context, inputs = helix_exchange(request, dashboard_layer)
+                    return handler.status(context, inputs)
             return dashboard_layer.helix_exchange_status(
                 taxonomy_context(request), **engine_scope(request)
             )
@@ -1220,11 +1224,19 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         try:
             with dashboard_layer._analytics_lock:
                 handler, context, inputs = helix_exchange(request, dashboard_layer)
+                if request.query_params.get("links_only") == "true":
+                    coverage_scope(request, handler.taxonomy, context)
+                    if (
+                        request.query_params.get("pop_year", "Todos") == "Todos"
+                        or request.query_params.get("pop_month", "Todos") == "Todos"
+                    ):
+                        raise ValueError("Selecciona un mes concreto para vincular.")
                 return handler.export(
                     context,
                     inputs,
                     reevaluate=request.query_params.get("reevaluate") == "true",
                     categories_only=request.query_params.get("categories_only") == "true",
+                    links_only=request.query_params.get("links_only") == "true",
                 )
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc

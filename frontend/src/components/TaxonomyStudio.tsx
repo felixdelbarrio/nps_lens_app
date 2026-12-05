@@ -8,7 +8,7 @@ import { TAXONOMY_NAMES as NAMES } from "../utils/taxonomy";
 import { ManualTaxonomyEditor } from "./ManualTaxonomyEditor";
 import { NavigationTabs } from "./NavigationTabs";
 import { TaxonomyCoverage } from "./TaxonomyCoverage";
-import { HelixClassifier } from "./HelixClassifier";
+import { HelixWorkflow } from "./HelixWorkflow";
 import { TaxonomyProject } from "./TaxonomyProject";
 import { TaxonomyDownload } from "./TaxonomyDownload";
 const COMPARE_COLUMNS: readonly TableColumn[] = [["Origen", "category"], ["Destino", "category"], ["Volumen", "metric"], ["% del origen", "metric"]];
@@ -21,6 +21,8 @@ export function TaxonomyStudio({ context, classificationContext = context, onCha
   const { data, error, mutate } = useSWR(taxonomyUrl("", context), () => taxonomyRequest<TaxonomyStatus>("", context));
   const { data: discovery } = useSWR(data?.discovery_local_available ? taxonomyUrl("/discovery", context) : null, () => taxonomyRequest<TaxonomyDiscoverySettings>("/discovery", context));
   const [tab, setTab] = useState("static");
+  const [linkMonth,setLinkMonth] = useState(() => /^\d{4}$/.test(classificationContext.pop_year || "") && /^\d{2}$/.test(classificationContext.pop_month || "") ? `${classificationContext.pop_year}-${classificationContext.pop_month}` : "");
+  const [incidentMonth,setIncidentMonth] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [left, setLeft] = useState<TaxonomyMode>("SOURCE");
@@ -51,7 +53,7 @@ export function TaxonomyStudio({ context, classificationContext = context, onCha
     <div className="panel-heading"><div><p className="eyebrow">Análisis local · mismo corpus</p><h2>Taxonomy Studio</h2><p>{formatVolume(data.detection.rows)} respuestas</p></div></div>
       <section className="taxonomy-lens"><p className="eyebrow">Marco de clasificación</p><p>Se aplica a Insights, comentarios, incidencias y presentaciones. La taxonomía es común a todos los canales, años y meses del país y tipo de NPS. El filtro de canal limita la clasificación de comentarios y la evaluación de vínculos; no cambia el catálogo ni duplica las categorías Helix.</p><label>Marco de clasificación<select value={hasFramework ? activeMode : ""} disabled={locked || !available.length} onChange={e => void action(() => taxonomyRequest("/settings",context,jsonRequest("PUT",{active:e.target.value})))}><option value="" disabled>No hay una taxonomía seleccionada</option>{available.map(item => <option key={item.mode} value={item.mode}>{NAMES[item.mode]}</option>)}</select></label></section>
     <NavigationTabs items={[{id:"static",label:"Análisis estático"},{id:"llm",label:"Análisis con LLM"},{id:"coverage",label:"Cobertura LLM"}]} value={tab} onChange={setTab} />
-    {tab === "coverage" ? (data.discovery_local_available && discovery && !data.restored && hasFramework ? <TaxonomyCoverage key={`${exchangeKey}:${data.active_fingerprint}`} context={context} classificationContext={classificationContext} fingerprint={data.active_fingerprint} helixUrl={discovery.helix_classifier_url} disabled={locked} onChange={refresh} /> : <p>Selecciona una taxonomía disponible en el dataset local para consultar la cobertura.</p>) : tab === "static" ? <div className="settings-section-stack">
+    {tab === "coverage" ? (data.discovery_local_available && discovery && !data.restored && hasFramework ? <TaxonomyCoverage key={`${exchangeKey}:${data.active_fingerprint}`} context={context} classificationContext={classificationContext} fingerprint={data.active_fingerprint} disabled={locked} onPrepare={month=>{setLinkMonth(month);setTab("llm");}} /> : <p>Selecciona una taxonomía disponible en el dataset local para consultar la cobertura.</p>) : tab === "static" ? <div className="settings-section-stack">
       {data.taxonomies.filter(item => item.mode !== "DISCOVERED").map(item => <article className="settings-subsection" key={item.mode}>
         <h3>{NAMES[item.mode]}</h3>
         {item.available && item.selectable !== false ? <><p>{item.levers} Palancas · {item.sublevers} Subpalancas · {formatPercentage(item.coverage || 0)} cobertura</p><TaxonomyExplorer key={`${item.mode}-${item.created_at || ""}`} context={context} mode={item.mode} /></> : <p>{item.stale ? "Los datos han cambiado; revisa esta taxonomía." : "Aún no disponible."}</p>}
@@ -66,14 +68,15 @@ export function TaxonomyStudio({ context, classificationContext = context, onCha
       {data.discovery_local_available && discovery && !data.restored ? <>
         <TaxonomyProject role="designer" proposal={data.proposed_discovered_taxonomy} proposalFingerprint={data.proposed_discovered_fingerprint} review={data.designer_review} context={context} url={discovery.designer_url} disabled={locked} canExport={data.detection.rows > 0} onChange={refresh} />
         <TaxonomyProject key={`classifier:${exchangeKey}`} role="classifier" context={classificationContext} url={discovery.classifier_url} disabled={locked || !hasFramework} canExport={hasFramework} onChange={refresh} />
-        <HelixClassifier key={`helix:${exchangeKey}`} context={classificationContext} mode={activeMode} url={discovery.helix_classifier_url} disabled={locked || !hasFramework} onChange={refresh} />
+        <HelixWorkflow key={`helix:${exchangeKey}`} context={classificationContext} fingerprint={data.active_fingerprint} url={discovery.helix_classifier_url} disabled={locked || !hasFramework} linking={false} month={incidentMonth} onMonth={setIncidentMonth} onChange={refresh} />
+        <HelixWorkflow key={`links:${exchangeKey}`} context={classificationContext} fingerprint={data.active_fingerprint} url={discovery.helix_classifier_url} disabled={locked || !hasFramework} linking={true} month={linkMonth} onMonth={setLinkMonth} onChange={refresh} />
       </> : <p>Los intercambios LLM están disponibles en el dataset local.</p>}
       {available.some(item => item.mode === "DISCOVERED") ? <TaxonomyExplorer context={context} mode="DISCOVERED" /> : null}
     </div>}
-    <details className="settings-subsection taxonomy-comparison"><summary>Comparar taxonomías</summary><div className="field-grid">
+    {tab !== "coverage" ? <details className="settings-subsection taxonomy-comparison"><summary>Comparar taxonomías</summary><div className="field-grid">
       <label>Taxonomía de partida<select value={left} onChange={e => setLeft(e.target.value as TaxonomyMode)}>{available.map(item => <option key={item.mode} value={item.mode}>{NAMES[item.mode]}</option>)}</select></label>
       <label>Comparar con<select value={right} onChange={e => setRight(e.target.value as TaxonomyMode)}>{data.taxonomies.map(item => <option key={item.mode} value={item.mode} disabled={!item.available || item.selectable === false}>{NAMES[item.mode]}</option>)}</select></label>
-    </div>{available.some(item => item.mode === right) && available.some(item => item.mode === left) ? <TaxonomyExplorer key={`${left}-${right}`} context={context} left={left} right={right} /> : null}</details>
+    </div>{available.some(item => item.mode === right) && available.some(item => item.mode === left) ? <TaxonomyExplorer key={`${left}-${right}`} context={context} left={left} right={right} /> : null}</details> : null}
     {busy ? <LoadingState mode="refresh" label="Procesando…" panel={false} /> : null}{message ? <p role="status">{message}</p> : null}
   </section>;
 }

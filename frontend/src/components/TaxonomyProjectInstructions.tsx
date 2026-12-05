@@ -5,7 +5,7 @@ import { taxonomyRequest, taxonomyUrl, type TaxonomyContext, type TaxonomyProjec
 
 import { PROJECT_NAMES } from "../utils/taxonomy";
 
-export function TaxonomyProjectInstructions({ role, context }: { role: keyof typeof PROJECT_NAMES; context: TaxonomyContext }) {
+export function TaxonomyProjectInstructions({ role, context, label }: { role: keyof typeof PROJECT_NAMES; context: TaxonomyContext; label?: string }) {
   const { data, error, mutate } = useSWR(
     taxonomyUrl("/discovery/instructions", context),
     () => taxonomyRequest<Instructions>("/discovery/instructions", context),
@@ -13,7 +13,7 @@ export function TaxonomyProjectInstructions({ role, context }: { role: keyof typ
   );
   const [expanded, setExpanded] = useState(false);
   const [message, setMessage] = useState("");
-  const title = PROJECT_NAMES[role];
+  const title = label || PROJECT_NAMES[role];
 
   async function copy() {
     if (!data) return;

@@ -169,7 +169,7 @@ it("exports pending comments across the company by default and keeps the analyti
   expect(download()).toBeDisabled();
   await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.includes("/discovery/progress?") && params(url).get("pop_year") === "Todos" && params(url).get("pop_month") === "Todos")).toBe(true));
   expect(fetcher.mock.calls.some(([url])=>url.includes("/discovery/progress?") && !params(url).has("pop_month"))).toBe(true);
-  await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.includes("/helix?") && params(url).get("pop_month") === "09")).toBe(true));
+  await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.includes("/helix?") && params(url).get("categories_only") === "true")).toBe(true));
   await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.includes("/comments/engine?") && params(url).get("pop_month") === "09")).toBe(true));
 
   // An additional ingestion occurs while the classifier is unmounted. The same SWR
@@ -199,7 +199,7 @@ it("exports pending comments across the company by default and keeps the analyti
   await waitFor(()=>expect(download()).toBeEnabled());
   expect(await currentClassifier.findByText("1 pendientes")).toBeInTheDocument();
   rerender(<SWRConfig value={{provider}}><TaxonomyStudio context={context} classificationContext={{...scope,pop_month:"10"}} onChange={async()=>{}} /></SWRConfig>);
-  await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.includes("/helix?") && params(url).get("pop_month") === "10")).toBe(true));
+  await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url.includes("/helix?") && params(url).get("categories_only") === "true" && params(url).get("pop_month") === "10")).toBe(true));
 });
 
 it("places semantic criteria after manual taxonomy and refreshes the selected catalog", async () => {

@@ -175,9 +175,9 @@ test("uploads a schema-drift file and shows cumulative results", async ({ page }
 
   await page.getByRole("tab",{name:"Análisis con LLM"}).click();
   await expect(page.getByRole("heading", {name:"Clasifica incidencias",exact:true})).toBeVisible();
-  await expect(page.getByRole("heading", {name:"Vinculación Helix ↔ VoC",exact:true})).toHaveCount(0);
+  await expect(page.getByRole("heading", {name:"Vincula Helix ↔ VoC",exact:true})).toBeVisible();
   await expect(page.getByRole("switch", {name:"Vinculación con LLM"})).toHaveCount(0);
-  await expect(page.getByLabel("Importar ZIP de vínculos evaluados")).toHaveCount(0);
+  await expect(page.getByLabel("Importar ZIP de vínculos", {exact:true})).toBeVisible();
   await expect(page.getByRole("button", { name: "Usar como lente" })).toHaveCount(0);
   await page.getByRole("button", { name: "Exportar comentarios para crear taxonomía" }).click();
   const designerInput = await exportedPath(page, "Crear Taxonomía");
